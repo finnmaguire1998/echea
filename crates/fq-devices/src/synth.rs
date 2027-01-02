@@ -56,7 +56,8 @@ pub struct Synth {
     voices: Voices,
     /// Made by `prepare`.
     sound: Option<Box<Sound>>,
-    /// Gets what goes into the filters of all notes together, and what comes out.
+    /// Gets what goes into the filters of all notes together, what comes out, and the whole
+    /// sound.
     scope: Arc<Scope>,
 }
 
@@ -73,20 +74,38 @@ pub struct NoteNow {
     /// How many turns the sweep has made since the note began, and where it is, from -1 to 1.
     pub sweep_turns: f32,
     pub sweep: f32,
+    /// The same as the two of the filter, for the volume. How hard the key was hit does not count.
+    pub volume_place: f32,
+    pub volume_level: f32,
+    /// How far the pitch wheel and the note's own line bend it, in semitones.
+    pub bend: f32,
+    /// How far vibrato moves each wave, in semitones.
+    pub vibrato: [f32; MOST_WAVES],
+    /// How often its whole sound repeats, or nearly does.
+    pub hertz: f32,
+    /// Another number for each new note. They start again after a few thousand.
+    pub note: f32,
 }
 
 impl NoteNow {
     /// `None` while no note sounds. Give it the synth's own [`Scope`].
     pub fn read(scope: &Scope) -> Option<Self> {
+        let numbers = scope.numbers();
+        let [cutoff_hertz, q, filter_place, filter_level, ..] = numbers;
+        let [_, _, _, _, sweep_turns, sweep, ..] = numbers;
         let [
-            cutoff_hertz,
-            q,
-            filter_place,
-            filter_level,
-            sweep_turns,
-            sweep,
             ..,
-        ] = scope.numbers();
+            volume_place,
+            volume_level,
+            bend,
+            v1,
+            v2,
+            v3,
+            v4,
+            hertz,
+            note,
+            _,
+        ] = numbers;
         (cutoff_hertz > 0.0).then_some(Self {
             cutoff_hertz,
             q,
@@ -94,26 +113,33 @@ impl NoteNow {
             filter_level,
             sweep_turns,
             sweep,
+            volume_place,
+            volume_level,
+            bend,
+            vibrato: [v1, v2, v3, v4],
+            hertz,
+            note,
         })
     }
 
     fn numbers(self) -> [f32; NUMBERS] {
-        let Self {
-            cutoff_hertz,
-            q,
-            filter_place,
-            filter_level,
-            sweep_turns,
-            sweep,
-        } = self;
+        let [v1, v2, v3, v4] = self.vibrato;
         [
-            cutoff_hertz,
-            q,
-            filter_place,
-            filter_level,
-            sweep_turns,
-            sweep,
-            0.0,
+            self.cutoff_hertz,
+            self.q,
+            self.filter_place,
+            self.filter_level,
+            self.sweep_turns,
+            self.sweep,
+            self.volume_place,
+            self.volume_level,
+            self.bend,
+            v1,
+            v2,
+            v3,
+            v4,
+            self.hertz,
+            self.note,
             0.0,
         ]
     }
@@ -741,6 +767,8 @@ struct Sound {
     voices: Vec<Voice>,
     /// The one that started last, or last went to another key.
     newest: usize,
+    /// How many notes have started, which begins again after a while.
+    notes: u16,
 }
 
 impl Sound {
@@ -786,6 +814,7 @@ impl Sound {
             keys: KeyLines::new(),
             voices: vec![Voice::new(rate); PLACES],
             newest: 0,
+            notes: 0,
         };
         sound.jump(values, wheels);
         sound
@@ -943,6 +972,7 @@ impl Sound {
                 }
                 voice.changed_key = self.clock;
                 self.newest = place;
+                self.notes = self.notes.wrapping_add(1);
                 voice.move_on(&self.settings, self.pull, self.heard, self.clock);
                 voice.gain.jump(voice.gain.to);
             }
@@ -1074,7 +1104,35 @@ impl Sound {
             filter_level: voice.filter_level,
             sweep_turns: voice.sweep_turns as f32 + voice.sweep.place(),
             sweep: voice.sweep_now,
+            volume_place: voice.volume.place(),
+            volume_level: voice.volume_level,
+            bend: self.pull.bend + voice.lines.pitch.at(self.clock),
+            vibrato: voice.vibrato,
+            hertz: hertz(self.main_pitch(voice)),
+            note: f32::from(self.notes),
         })
+    }
+
+    /// The pitch that the whole sound of a note repeats with, or nearly: that of its lowest wave
+    /// that is not much quieter than the loudest. Of two that are only a little apart, it is
+    /// the louder one's.
+    fn main_pitch(&self, voice: &Voice) -> f32 {
+        let gains = self.tones.map(|[left, right]| left.to + right.to);
+        let waves = gains.into_iter().zip(voice.tone_pitches).zip(self.heard);
+        let waves = || {
+            waves
+                .clone()
+                .filter(|(_, heard)| *heard)
+                .map(|(wave, _)| wave)
+        };
+        let loudest = waves().fold(0.0, |most, (gain, _)| f32::max(most, gain));
+        let counts = waves().filter(|(gain, _)| *gain >= 0.25 * loudest);
+        let Some(lowest) = counts.map(|(_, pitch)| pitch).reduce(f32::min) else {
+            return voice.pitch;
+        };
+        let near = waves().filter(|(_, pitch)| (pitch - lowest).abs() < 1.0);
+        let first = near.reduce(|best, next| if next.0 > best.0 { next } else { best });
+        first.map_or(lowest, |(_, pitch)| pitch)
     }
 
     /// Adds the sound to two blocks of the same length, which must be silent. Sends what the
@@ -1146,6 +1204,10 @@ impl Sound {
             voice.stop_if_silent();
         }
         let output: [f32; STEP] = at(self.output);
+        for ((left, right), output) in left.iter_mut().zip(right.iter_mut()).zip(output) {
+            *left = ceiling(*left * output);
+            *right = ceiling(*right * output);
+        }
         if let (Some(scope), Some(mut seen)) = (scope, seen) {
             let both = seen.before.iter_mut().zip(&mut seen.after);
             for ((before, after), output) in both.zip(output) {
@@ -1154,11 +1216,9 @@ impl Sound {
                 *after *= 0.5 * output;
             }
             let frames = left.len().min(STEP);
+            let whole = left.iter().zip(&*right).map(|(l, r)| 0.5 * (l + r));
+            scope.write_whole(whole);
             scope.write(&seen.before[..frames], &seen.after[..frames]);
-        }
-        for ((left, right), output) in left.iter_mut().zip(right).zip(output) {
-            *left = ceiling(*left * output);
-            *right = ceiling(*right * output);
         }
     }
 
@@ -1307,6 +1367,8 @@ struct Voice {
     filter_level: f32,
     sweep_now: f32,
     sweep_turns: u32,
+    /// For drawing too: how far vibrato moves each wave now, in semitones.
+    vibrato: Waves,
     starting: bool,
     /// From how hard the key was pressed, and how loud the note is by itself.
     gain: Ramp,
@@ -1365,6 +1427,7 @@ impl Voice {
             filter_level: 0.0,
             sweep_now: 0.0,
             sweep_turns: 0,
+            vibrato: [0.0; MOST_WAVES],
             starting: false,
             gain: Ramp::default(),
             still: Still::default(),
@@ -1574,6 +1637,7 @@ impl Voice {
 
         // The wheel is for every wave, whichever Movement has.
         let vibrato = settings.vibrato.map(|own| (own + pull.vibrato) * lfo);
+        self.vibrato = vibrato;
         let bent = self.pitch + pull.bend;
         self.still.tuning = array::from_fn(|i| pull.bend + settings.tuning[i] + vibrato[i]);
         if self.has_moved {

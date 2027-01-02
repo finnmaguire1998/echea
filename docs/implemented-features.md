@@ -160,6 +160,8 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Send both waves through Movement and the Filter, or only one of them, such as a filtered wave above a deep and steady one. The map shows which wave goes where. With three or four waves, choose any of them.
 - The Filter shows what it keeps, where it goes during each note, and a slow sweep, in three tabs. Each has a picture that you can drag.
 - While it plays, the Filter's picture shows the sound behind the curve: grey for what goes in, and the track's colour for what comes out. A thin line and a small dot show where the newest note is.
+- See what moves a sound. A faint second hand on Cutoff, Tuning and Fine tuning shows where each is now, and a dot goes along the picture of the note as it starts, holds and ends.
+- See the wave that the synth makes now, in the top line of its card. It changes shape as you turn a dial.
 - A map above the cards shows the way the sound takes, from the waves to the speakers. Press a name to go to its card.
 - "Plain waves" starts a sound of your own from two waves alone.
 - Play many notes at once, or one note at a time with glide (add Slide).

@@ -7,8 +7,10 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 /// How many of the newest samples can be read. At 192 kHz that is still 85 ms.
 pub const KEPT: usize = 16_384;
+/// The same for the whole sound. At 192 kHz it has two turns of the lowest key.
+pub const KEPT_WHOLE: usize = 65_536;
 /// How many numbers a device can send beside its sound.
-pub const NUMBERS: usize = 8;
+pub const NUMBERS: usize = 16;
 
 /// The newest samples of a device before and after what it does, and a few numbers that say
 /// where it is, such as how far a filter is open. It only costs anything while someone watches.
@@ -21,7 +23,10 @@ pub struct Scope {
     watched: AtomicBool,
     /// The bits of two `f32`, before and after. Made when someone first watches, away from the
     /// audio thread.
-    samples: OnceLock<Box<[AtomicU64]>>,
+    samples: OnceLock<Box<[AtomicU64; KEPT]>>,
+    /// The bits of one `f32` each, from devices whose whole sound is more than those two. Made
+    /// at the same time.
+    whole: OnceLock<Box<[AtomicU32; KEPT_WHOLE]>>,
     /// How many samples were ever written. It wraps round after thousands of years.
     written: AtomicU64,
     /// The same when someone last started to watch.
@@ -43,8 +48,24 @@ impl Scope {
         self.add(before.iter().copied().zip(after.iter().copied()));
     }
 
+    /// Sends the whole sound of a device that has more of it than goes into
+    /// [`write`](Self::write). Call this first, with as many samples. Real-time safe.
+    pub fn write_whole(&self, samples: impl Iterator<Item = f32>) {
+        let Some(ring) = self.whole.get() else {
+            return;
+        };
+        // Relaxed: only this thread changes it.
+        let written = self.written.load(Ordering::Relaxed);
+        for (i, sample) in samples.enumerate() {
+            let place = &ring[written.wrapping_add(i as u64) as usize % KEPT_WHOLE];
+            // Relaxed: `written` tells the other thread about it, once `write` has moved it on.
+            place.store(sample.to_bits(), Ordering::Relaxed);
+        }
+    }
+
     /// Adds this many silent samples. Real-time safe, as [`write`](Self::write).
     pub fn write_silence(&self, count: usize) {
+        self.write_whole(iter::repeat_n(0.0, count));
         self.add(iter::repeat_n((0.0, 0.0), count));
     }
 
@@ -53,13 +74,16 @@ impl Scope {
             return;
         };
         // Relaxed: only this thread changes it.
-        let mut written = self.written.load(Ordering::Relaxed);
+        let written = self.written.load(Ordering::Relaxed);
+        let mut count = 0;
         for (before, after) in samples {
+            let place = &ring[written.wrapping_add(count) as usize % KEPT];
             let bits = u64::from(before.to_bits()) << 32 | u64::from(after.to_bits());
             // Relaxed: `written` tells the other thread about it.
-            ring[written as usize % KEPT].store(bits, Ordering::Relaxed);
-            written = written.wrapping_add(1);
+            place.store(bits, Ordering::Relaxed);
+            count += 1;
         }
+        let written = written.wrapping_add(count);
         // Release, so that whoever sees the number sees these samples too.
         self.written.store(written, Ordering::Release);
     }
@@ -78,9 +102,10 @@ impl Scope {
         if on {
             // The system hands out memory only once something is written to it, which must not be
             // the audio thread. `black_box` keeps the compiler from leaving these zeros out.
-            let empty = || AtomicU64::new(black_box(0));
             self.samples
-                .get_or_init(|| iter::repeat_with(empty).take(KEPT).collect());
+                .get_or_init(|| ring(|| AtomicU64::new(black_box(0))));
+            self.whole
+                .get_or_init(|| ring(|| AtomicU32::new(black_box(0))));
             if !self.is_watched() {
                 // Relaxed: only this thread uses `from`.
                 let written = self.written.load(Ordering::Relaxed);
@@ -119,12 +144,39 @@ impl Scope {
         written
     }
 
+    /// The same for the whole sound, of a device that sends it.
+    pub fn read_whole(&self, whole: &mut [f32]) -> u64 {
+        whole.fill(0.0);
+        // Acquire: see `add`.
+        let written = self.written.load(Ordering::Acquire);
+        let Some(ring) = self.whole.get() else {
+            return written;
+        };
+        // Relaxed: only this thread changes it.
+        let heard = written.wrapping_sub(self.from.load(Ordering::Relaxed));
+        let count = heard.min(KEPT_WHOLE as u64);
+        for (back, sample) in (1..=count).zip(whole.iter_mut().rev()) {
+            // Relaxed: see `read`.
+            let place = written.wrapping_sub(back) as usize % KEPT_WHOLE;
+            *sample = f32::from_bits(ring[place].load(Ordering::Relaxed));
+        }
+        written
+    }
+
     /// The last numbers that the device sent. All are 0 before the first.
     pub fn numbers(&self) -> [f32; NUMBERS] {
         // Relaxed: each stands alone.
         let read = |number: &AtomicU32| f32::from_bits(number.load(Ordering::Relaxed));
         self.numbers.each_ref().map(read)
     }
+}
+
+/// A ring of silence. Its length is part of its type, so that the audio thread need not check
+/// each place.
+fn ring<T, const N: usize>(empty: impl Fn() -> T) -> Box<[T; N]> {
+    let ring: Box<[T]> = iter::repeat_with(empty).take(N).collect();
+    let ring = ring.try_into();
+    ring.unwrap_or_else(|_| unreachable!("it has as many as were asked for"))
 }
 
 #[cfg(test)]
@@ -163,6 +215,35 @@ mod tests {
         scope.read(&mut before, &mut after);
         assert_eq!(before, long[count - KEPT..]);
         assert_eq!(after, before);
+    }
+
+    #[test]
+    fn the_whole_sound_goes_beside_the_two() {
+        let scope = Scope::default();
+        let send = |from: usize, count: usize| {
+            let samples: Vec<_> = (from..from + count).map(|i| i as f32).collect();
+            scope.write_whole(samples.iter().copied());
+            scope.write(&samples, &samples);
+        };
+        send(0, 3);
+        scope.watch(true);
+        let calls = heap_calls(|| {
+            scope.write_whole([1.0, 2.0].into_iter());
+            scope.write(&[0.0; 2], &[0.0; 2]);
+            scope.write_silence(1);
+        });
+        assert_eq!(calls, 0);
+        let mut whole = [9.0; 5];
+        assert_eq!(scope.read_whole(&mut whole), 3);
+        assert_eq!(whole, [0.0, 0.0, 1.0, 2.0, 0.0]);
+        // More than fits, in odd blocks.
+        let count = KEPT_WHOLE / 333 + 5;
+        (0..count).for_each(|block| send(block * 333, 333));
+        let mut whole = vec![0.0; KEPT_WHOLE];
+        scope.read_whole(&mut whole);
+        let last = (count * 333) as f32;
+        assert_eq!(whole[KEPT_WHOLE - 1], last - 1.0);
+        assert_eq!(whole[0], last - KEPT_WHOLE as f32);
     }
 
     #[test]

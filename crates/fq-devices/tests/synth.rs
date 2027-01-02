@@ -1844,3 +1844,96 @@ fn the_newest_note_says_where_its_filter_is() {
     assert!((heard[9].unwrap().filter_place - 3.5).abs() < 0.03);
     assert_eq!(heard[199], None);
 }
+
+#[test]
+fn the_newest_note_says_how_loud_and_how_bent_it_is() {
+    let values = with(
+        &two_waves(),
+        &[
+            (MOVEMENT_PANEL, PANEL_ON),
+            (VIBRATO, 50.0),
+            (LFO_SPEED, 4.0),
+            (MOVEMENT_WAVES, ONLY_WAVE_2),
+            (TUNING_1, 0.0),
+            (TUNING_2, 12.0),
+            (BEND_RANGE, 2.0),
+            (VOLUME_ATTACK, 100.0),
+            (VOLUME_DECAY, 100.0),
+            (VOLUME_SUSTAIN, 50.0),
+            (VOLUME_RELEASE, 200.0),
+        ],
+    );
+    let mut synth = ready(&values, RATE, 480);
+    let scope = synth.scope().unwrap();
+    scope.watch(true);
+    let quiet: &[TimedEvent] = &[];
+    let start = [on(0, 1, 69, 100)];
+    let mut blocks = vec![quiet; 60];
+    blocks[0] = &start;
+    let heard = watch(&mut synth, &scope, &blocks);
+    let heard: Vec<_> = heard.into_iter().map(Option::unwrap).collect();
+    assert!((heard[4].volume_place - 0.5).abs() < 0.01, "{heard:?}");
+    assert!((heard[14].volume_place - 1.5).abs() < 0.01, "{heard:?}");
+    assert_eq!(heard[59].volume_place, 2.0);
+    assert!((heard[59].volume_level - 0.5).abs() < 0.001);
+
+    // Vibrato is for Wave 2 only, so Wave 1 and the pitch of the whole stay.
+    let most = |f: fn(&NoteNow) -> f32| heard.iter().map(f).fold(0.0, f32::max);
+    let least = |f: fn(&NoteNow) -> f32| heard.iter().map(f).fold(0.0, f32::min);
+    for end in [most(|n| n.vibrato[1]), -least(|n| n.vibrato[1])] {
+        assert!((end - 0.5).abs() < 0.02, "{end}");
+    }
+    assert_eq!(
+        (most(|n| n.vibrato[0]), least(|n| n.vibrato[0])),
+        (0.0, 0.0)
+    );
+    assert!(heard.iter().all(|n| (n.hertz - 440.0).abs() < 0.01));
+    assert!(
+        heard
+            .iter()
+            .all(|n| n.bend == 0.0 && n.note == heard[0].note)
+    );
+
+    // The pitch wheel, and then a note that bends by itself as well.
+    let up = [bend(0, 1.0)];
+    let mut blocks = vec![quiet; 30];
+    blocks[0] = &up;
+    let now = watch(&mut synth, &scope, &blocks)[29].unwrap();
+    assert!((now.bend - 2.0).abs() < 0.001, "{now:?}");
+    let line = [slide(0, 1, NoteControl::Pitch, (0.0, 3.0), 4_800.0)];
+    let mut blocks = vec![quiet; 20];
+    blocks[0] = &line;
+    let heard = watch(&mut synth, &scope, &blocks);
+    assert!((heard[4].unwrap().bend - 3.5).abs() < 0.01, "{heard:?}");
+    let now = heard[19].unwrap();
+    assert!((now.bend - 5.0).abs() < 0.001, "{now:?}");
+    assert!((now.hertz / 440.0 - (5.0_f32 / 12.0).exp2()).abs() < 1e-3);
+
+    let newer = [on(0, 2, 60, 100)];
+    let next = watch(&mut synth, &scope, &[&newer])[0].unwrap();
+    assert_ne!(next.note, now.note);
+}
+
+#[test]
+fn someone_who_watches_gets_the_whole_sound() {
+    // Wave 2 goes past the filter.
+    let values = with(&two_waves(), &[(FILTER_WAVES, ONLY_WAVE_1)]);
+    let mut synth = ready(&values, RATE, 480);
+    let scope = synth.scope().unwrap();
+    scope.watch(true);
+    let (mut left, mut right) = (vec![0.0; 4_800], vec![0.0; 4_800]);
+    let blocks = left.chunks_mut(480).zip(right.chunks_mut(480));
+    for (i, (left, right)) in blocks.enumerate() {
+        let note = [on(37, 1, 60, 100)];
+        process(&mut synth, left, right, if i == 0 { &note } else { &[] });
+    }
+    let mut whole = vec![0.0; 4_800];
+    scope.read_whole(&mut whole);
+    let middle: Vec<_> = left
+        .iter()
+        .zip(&right)
+        .map(|(l, r)| 0.5 * (l + r))
+        .collect();
+    assert!(peak(&middle) > 0.01);
+    assert_eq!(whole, middle);
+}

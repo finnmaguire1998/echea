@@ -475,16 +475,11 @@ impl Picture {
         match self {
             Self::NoteFilter => {
                 let times = heard(|id| Some(value(id))).filter;
-                let [attack, decay, held, end] = parts_of(times);
-                let part = note.filter_place.fract();
-                Some(match note.filter_place {
-                    place if place < 1.0 => attack * part,
-                    place if place < 2.0 => attack + (decay - attack) * part,
-                    // It waits for the key to come up.
-                    place if place < 3.0 => held,
-                    place if place < 4.0 => held + (end - held) * part,
-                    _ => end,
-                })
+                Some(along_shape(times, note.filter_place))
+            }
+            Self::Note => {
+                let times = heard(|id| Some(value(id))).volume;
+                Some(along_shape(times, note.volume_place))
             }
             Self::Sweep => {
                 // A slow sweep does not fit, and waits at the end for its next turn.
@@ -501,6 +496,7 @@ impl Picture {
         match (self, drawing) {
             // It stays on the line, even while it glides to the next part.
             (Self::NoteFilter, Drawing::Around(line, _)) => height_at(line, x),
+            (Self::Note, _) => note.volume_level,
             _ => sweep_height(value(CUTOFF), value(WOBBLE) * note.sweep),
         }
     }
@@ -862,6 +858,21 @@ fn parts_of(times: EnvelopeSettings) -> [f32; 4] {
     let decay = attack + SHARE * along(times.decay);
     let held = decay + HELD;
     [attack, decay, held, held + SHARE * along(times.release)]
+}
+
+/// Where a note is from left to right in the picture of its shape. `place` is as
+/// [`Envelope::place`](fq_dsp::envelope::Envelope::place).
+fn along_shape(times: EnvelopeSettings, place: f32) -> f32 {
+    let [attack, decay, held, end] = parts_of(times);
+    let part = place.fract();
+    match place {
+        place if place < 1.0 => attack * part,
+        place if place < 2.0 => attack + (decay - attack) * part,
+        // It waits for the key to come up.
+        place if place < 3.0 => held,
+        place if place < 4.0 => held + (end - held) * part,
+        _ => end,
+    }
 }
 
 /// How far along its share a time is, from 0 to 1.

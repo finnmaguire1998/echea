@@ -1,21 +1,29 @@
-//! Follows the sound of the filters in sight, and draws it on their pictures.
+//! Follows the sound of the devices in sight, and shows it on their pictures and dials.
 //!
-//! A device only sends its sound while someone watches, so this watches exactly those whose
-//! picture can be seen. See [`Scope`].
+//! A device only sends its sound while someone watches, so this watches exactly those that
+//! have something to show in sight. See [`Scope`].
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use fq_devices::synth::NoteNow;
+use fq_devices::{controls::CUTOFF, synth::NoteNow};
 use fq_dsp::spectrum::Spectrum;
-use fq_engine::scope::Scope;
+use fq_engine::{
+    device::ParameterId,
+    scope::{KEPT_WHOLE, Scope},
+};
 use fq_model::DeviceId;
 use fq_ui::{
+    dial::Dial,
     graph::{Graph, Live},
     tree::{Motion, Tree, WidgetId},
 };
 
-use crate::pictures::{Picture, Values};
+use crate::{
+    pictures::{Picture, Values},
+    synth_panels::WAVE_CONTROLS,
+    wave_now::{Follower, WaveNow},
+};
 
 /// How many places from left to right are worked out. A quarter of a half-step apart or so.
 const PLACES: usize = 384;
@@ -49,22 +57,61 @@ const SOONEST: Duration = Duration::from_millis(4);
 /// After a longer pause, things move as if it had been this long, in seconds.
 const LONGEST: f32 = 0.1;
 
-/// A picture that can be seen now.
+/// What the sound moves.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Part {
+    Picture(Picture),
+    /// A dial of the synth, which gets a second hand.
+    Dial(Moved),
+    /// The wave that the synth makes now, as a line.
+    Wave,
+}
+
+/// A control of the synth that something moves during a note. Waves count from 0.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Moved {
+    Cutoff,
+    /// In semitones, by the pitch wheel and by the line of the note.
+    Tuning(usize),
+    /// In cents, by vibrato.
+    Fine(usize),
+}
+
+impl Moved {
+    pub fn control(self) -> ParameterId {
+        match self {
+            Self::Cutoff => CUTOFF,
+            Self::Tuning(wave) => WAVE_CONTROLS[wave][1],
+            Self::Fine(wave) => WAVE_CONTROLS[wave][2],
+        }
+    }
+
+    /// The value that the synth uses now, where the dial is at `set`.
+    fn now(self, set: f32, note: NoteNow) -> f32 {
+        match self {
+            Self::Cutoff => note.cutoff_hertz,
+            Self::Tuning(_) => set + note.bend,
+            Self::Fine(wave) => set + 100.0 * note.vibrato[wave],
+        }
+    }
+}
+
+/// A picture or a dial that can be seen now.
 pub struct InSight<'a> {
     /// `None` is the track's instrument.
     pub device: Option<DeviceId>,
-    pub graph: WidgetId,
-    pub picture: Picture,
-    /// Whether the filter does anything.
+    pub widget: WidgetId,
+    pub part: Part,
+    /// Whether the filter or the wave does anything.
     pub is_on: bool,
     /// The controls as the widgets show them.
     pub value: Values<'a>,
 }
 
-/// One device that someone sees.
+/// One picture or dial, and the device that it shows.
 struct Followed {
     device: Option<DeviceId>,
-    graph: WidgetId,
+    widget: WidgetId,
     scope: Option<Arc<Scope>>,
     /// How many samples it had sent, and when that last changed.
     written: u64,
@@ -78,10 +125,14 @@ struct Followed {
     note: Option<NoteNow>,
     /// Where the mark is, from left to right.
     at: Option<f32>,
+    /// Only for a wave.
+    wave: Option<Box<Follower>>,
 }
 
 pub struct LiveSound {
     followed: Vec<Followed>,
+    /// Those that must send their sound now. Several parts can show the same one.
+    watched: Vec<Arc<Scope>>,
     spectrum: Spectrum,
     samples: [Vec<f32>; 2],
     /// The new heights, which the shapes move towards.
@@ -92,6 +143,7 @@ impl Default for LiveSound {
     fn default() -> Self {
         Self {
             followed: Vec::new(),
+            watched: Vec::new(),
             spectrum: Spectrum::new(SAMPLES),
             samples: [vec![0.0; SAMPLES], vec![0.0; SAMPLES]],
             targets: [vec![0.0; PLACES], vec![0.0; PLACES]],
@@ -114,18 +166,21 @@ impl LiveSound {
         self.followed.retain(|followed| {
             let stays = in_sight.iter().any(|seen| seen.is(followed));
             if !stays {
-                followed.watch(false);
-                changed |= clear(tree, followed.graph);
+                changed |= clear(tree, followed.widget);
             }
             stays
         });
-        for seen in in_sight {
+        let scopes = in_sight
+            .iter()
+            .map(|seen| seen.is_on.then(|| scope(seen.device)).flatten());
+        let scopes: Vec<_> = scopes.collect();
+        self.watch(scopes.iter().flatten());
+        for (seen, scope) in in_sight.iter().zip(scopes) {
             let found = self.followed.iter().position(|other| seen.is(other));
             let place = found.unwrap_or_else(|| {
                 self.followed.push(Followed::new(seen, now));
                 self.followed.len() - 1
             });
-            let scope = seen.is_on.then(|| scope(seen.device)).flatten();
             self.followed[place].listen(scope, now);
             changed |= self.step(tree, place, seen, now, rate);
         }
@@ -134,10 +189,26 @@ impl LiveSound {
 
     /// Stops listening, for when no picture can be seen. Returns whether anything changed.
     pub fn rest(&mut self, tree: &mut Tree) -> bool {
+        self.watch(std::iter::empty());
         self.followed.drain(..).fold(false, |changed, followed| {
-            followed.watch(false);
-            changed | clear(tree, followed.graph)
+            changed | clear(tree, followed.widget)
         })
+    }
+
+    /// Makes these send their sound, and no others.
+    fn watch<'a>(&mut self, scopes: impl Iterator<Item = &'a Arc<Scope>>) {
+        let before = std::mem::take(&mut self.watched);
+        for scope in scopes {
+            if !self.watched.iter().any(|other| Arc::ptr_eq(other, scope)) {
+                scope.watch(true);
+                self.watched.push(Arc::clone(scope));
+            }
+        }
+        for scope in before {
+            if !self.watched.iter().any(|other| Arc::ptr_eq(other, &scope)) {
+                scope.watch(false);
+            }
+        }
     }
 
     /// Whether anything still moves, or will if nothing else happens.
@@ -167,10 +238,11 @@ impl LiveSound {
             self.spectrum = Spectrum::new(size);
             self.samples = [vec![0.0; size], vec![0.0; size]];
         }
-        let [before, after] = &mut self.samples;
+        let shows = seen.part.shows_sound();
+        let size = if shows { size } else { 0 };
+        let [before, after] = self.samples.each_mut().map(|samples| &mut samples[..size]);
         let is_heard = followed.read(before, after, now);
         let is_sound = |sound: &[f32]| sound.iter().any(|sample| *sample != 0.0);
-        let shows = seen.picture.shows_sound();
         let has_shape = shows && is_heard && (is_sound(before) || is_sound(after));
         if has_shape {
             self.spectrum.measure([before, after]);
@@ -191,6 +263,26 @@ impl LiveSound {
         let note = followed.scope.as_ref().filter(|_| is_heard);
         let note = note.and_then(|scope| NoteNow::read(scope));
         followed.note = note.or(followed.note);
+        if let Some(wave) = &mut followed.wave {
+            let drawn = tree.get_mut::<WaveNow>(seen.widget);
+            let drawn = drawn.expect("this widget is a wave");
+            let scope = followed.scope.as_ref().filter(|_| is_heard);
+            let is_sound = scope.zip(followed.note).is_some_and(|(scope, note)| {
+                let from = (rate, KEPT_WHOLE);
+                wave.follow((note.hertz, note.note), from, gone, |whole| {
+                    scope.read_whole(whole)
+                })
+            });
+            // It is the sound itself, so it also shows with Reduce motion.
+            followed.strength = towards(followed.strength, f32::from(is_sound), gone);
+            if followed.strength == 0.0 {
+                wave.forget();
+            }
+            if followed.strength == 0.0 && !was_up {
+                return false;
+            }
+            return drawn.show(wave.line(), followed.strength);
+        }
         let strength = f32::from(note.is_some() && moves);
         followed.strength = match moves {
             true => towards(followed.strength, strength, gone),
@@ -202,39 +294,56 @@ impl LiveSound {
         if !followed.is_up() && !was_up {
             return false;
         }
-        let graph = tree.get_mut::<Graph>(seen.graph);
-        let graph = graph.expect("this widget is a picture");
-        let live = followed.live(seen, graph, gone);
-        graph.show_live(live)
+        match seen.part {
+            Part::Picture(picture) => {
+                let graph = tree.get_mut::<Graph>(seen.widget);
+                let graph = graph.expect("this widget is a picture");
+                let live = followed.live(picture, seen.value, graph, gone);
+                graph.show_live(live)
+            }
+            Part::Dial(moved) => {
+                let dial = tree.get_mut::<Dial>(seen.widget);
+                let dial = dial.expect("this widget is a dial");
+                let strength = followed.strength;
+                let now = followed.note.map(|note| {
+                    let now = moved.now((seen.value)(moved.control()), note);
+                    (f64::from(now), strength)
+                });
+                dial.show_now(now)
+            }
+            Part::Wave => unreachable!("it was drawn above"),
+        }
     }
 }
 
 impl InSight<'_> {
     fn is(&self, followed: &Followed) -> bool {
-        (self.device, self.graph) == (followed.device, followed.graph)
+        (self.device, self.widget) == (followed.device, followed.widget)
+    }
+}
+
+impl Part {
+    fn shows_sound(self) -> bool {
+        matches!(self, Self::Picture(picture) if picture.shows_sound())
     }
 }
 
 impl Followed {
     fn new(seen: &InSight, now: Instant) -> Self {
+        let places = if seen.part.shows_sound() { PLACES } else { 0 };
         Self {
             device: seen.device,
-            graph: seen.graph,
+            widget: seen.widget,
             scope: None,
             written: 0,
             came: now,
             then: now,
-            heights: [vec![0.0; PLACES], vec![0.0; PLACES]],
+            heights: [vec![0.0; places], vec![0.0; places]],
             shown: 0.0,
             strength: 0.0,
             note: None,
             at: None,
-        }
-    }
-
-    fn watch(&self, on: bool) {
-        if let Some(scope) = &self.scope {
-            scope.watch(on);
+            wave: (seen.part == Part::Wave).then(Box::default),
         }
     }
 
@@ -249,9 +358,7 @@ impl Followed {
         if is_same {
             return;
         }
-        self.watch(false);
         self.scope = scope;
-        self.watch(true);
         self.came = now;
     }
 
@@ -273,9 +380,9 @@ impl Followed {
     }
 
     /// What its picture shows now.
-    fn live(&mut self, seen: &InSight, graph: &Graph, gone: f32) -> Live {
+    fn live(&mut self, picture: Picture, value: Values, graph: &Graph, gone: f32) -> Live {
         let mut live = Live::default();
-        if seen.picture.shows_sound() {
+        if picture.shows_sound() {
             [live.before, live.after] = self.heights.clone();
             live.shown = self.shown;
         }
@@ -283,29 +390,33 @@ impl Followed {
             return live;
         };
         live.strength = self.strength;
-        live.now = seen.picture.now(seen.value, note);
-        if let Some(place) = seen.picture.place_of(seen.value, note) {
+        live.now = picture.now(value, note);
+        if let Some(place) = picture.place_of(value, note) {
             let at = match self.at {
                 // Only a new note or a new turn goes back, and starts at once.
-                Some(at) if seen.picture == Picture::NoteFilter && at < place => {
+                Some(at) if picture != Picture::Sweep && at < place => {
                     at + (place - at) * part_done(gone, GLIDE)
                 }
                 _ => place,
             };
             self.at = Some(at);
-            let height = seen
-                .picture
-                .height_of(seen.value, note, at, graph.drawing());
+            let height = picture.height_of(value, note, at, graph.drawing());
             live.mark = Some([at, height]);
         }
         live
     }
 }
 
-/// Takes what moves off a picture. Returns whether there was any.
-fn clear(tree: &mut Tree, graph: WidgetId) -> bool {
-    let graph = tree.get_mut::<Graph>(graph);
-    graph.is_some_and(|graph| graph.show_live(Live::default()))
+/// Takes what moves off a picture or a dial. Returns whether there was any.
+fn clear(tree: &mut Tree, widget: WidgetId) -> bool {
+    if let Some(graph) = tree.get_mut::<Graph>(widget) {
+        return graph.show_live(Live::default());
+    }
+    if let Some(wave) = tree.get_mut::<WaveNow>(widget) {
+        return wave.show(Vec::new(), 0.0);
+    }
+    let dial = tree.get_mut::<Dial>(widget);
+    dial.is_some_and(|dial| dial.show_now(None))
 }
 
 /// How much of the way is done after this time, for a movement that takes `time` in all. Starts

@@ -29,6 +29,8 @@ The first version. It runs on macOS.
 - Hold an echo, give each side its own time, and make the repeats waver.
 - Try sounds from the list, then keep one or go back.
 - See the sound move behind a filter's curve while it plays, before and after the filter.
+- See where a synth's dials and the shape of its note are while it plays.
+- See the wave that a synth is making now.
 
 ### Writing and recording
 

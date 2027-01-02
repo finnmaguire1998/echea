@@ -20,6 +20,7 @@ use crate::{
     song_area::draw_text,
     synth_cards::Core,
     track_list::shorten,
+    wave_now,
 };
 
 pub const RADIUS: f32 = 8.0;
@@ -84,6 +85,8 @@ const HEAR: f32 = 24.0;
 const FILE: f32 = 180.0;
 const FILE_GAP: f32 = 12.0;
 const TOOL_GAP: f32 = 4.0;
+/// On each side of the wave that a synth makes now.
+const WAVE_GAP: f32 = 16.0;
 const NAME_PADDING: f32 = 8.0;
 /// Between a name and what comes after it.
 const WORD_GAP: f32 = 4.0;
@@ -99,6 +102,8 @@ pub struct Header {
     pub name: Option<WidgetId>,
     /// The sound before, the list of sounds and the sound after.
     pub sounds: Option<[WidgetId; 3]>,
+    /// The wave that a synth makes now, in the room that is left after the list of sounds.
+    pub wave: Option<WidgetId>,
     /// The ready-made settings of an effect, left of its menu.
     pub list: Option<WidgetId>,
     /// The name of a sound file, and a few words about it.
@@ -229,6 +234,7 @@ impl Card {
             switch,
             name,
             sounds,
+            wave,
             list,
             file,
             words,
@@ -288,6 +294,13 @@ impl Card {
             drop_in(ctx, *before, all(STEP), x, top);
             drop_in(ctx, *list, all(LIST), x + STEP, top);
             drop_in(ctx, *after, all(STEP), x + STEP + LIST, top);
+            let start = x + 2.0 * STEP + LIST + WAVE_GAP;
+            let room = width - end - right - WAVE_GAP - start;
+            // One that is not laid out is hidden.
+            if let Some(wave) = wave.filter(|_| room >= wave_now::WIDTHS[0]) {
+                let size = Size::new(room.min(wave_now::WIDTHS[1]), wave_now::HEIGHT);
+                drop_in(ctx, wave, size, start, (HEADER - size.h) / 2.0);
+            }
         }
         if let (Some([file, about]), Some([_, about_size])) = (file, file_sizes) {
             // The words after it always show. Only the name of the file is cut.

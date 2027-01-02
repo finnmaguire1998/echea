@@ -47,7 +47,7 @@ use crate::{
     filter_panel::Sentence,
     label::Label,
     level::Level,
-    live_sound::{InSight, LiveSound},
+    live_sound::{InSight, LiveSound, Moved, Part},
     loader::{Trouble, recordings},
     pad::Pad,
     pad_card::PadCard,
@@ -1151,43 +1151,69 @@ impl SoundPanel {
         song: &Song,
         scope: impl FnMut(Option<DeviceId>) -> Option<Arc<Scope>>,
     ) -> bool {
-        let view = self.synth_sound(song).map(|sound| {
-            let state = synth_panels::state(synth_panels::Panel::Filter, sound);
-            (synth_panels::view(sound), state == State::On)
-        });
-        let synth = view.as_ref().and_then(|(view, is_on)| {
-            let now = self.now();
-            let graph = now.synth.as_ref()?.filter_page().picture;
-            Some((self.pad_device, graph, &now.shown, view, *is_on))
+        let sound = self.synth_sound(song);
+        let view = sound.map(synth_panels::view);
+        let synth = sound.zip(view.as_ref()).map(|(sound, view)| {
+            let shown = &self.now().shown;
+            let parts = self.synth_parts(sound).into_iter();
+            parts.map(move |(widget, part, is_on)| {
+                (self.pad_device, widget, part, is_on, shown, view)
+            })
         });
         let row = self.row(song);
         let effects = self.row.iter().filter_map(|place| {
             let card = &self.effects[*place];
             let graph = card.panel.as_ref()?.picture;
+            let part = Part::Picture(card.shown.picture(graph)?);
             let (_, effect) = row.iter().find(|(id, _)| Some(*id) == card.effect)?;
             let (sound, is_on) = (effect.sound(), effect.is_on());
-            Some((card.effect, graph, &card.shown, sound, is_on))
+            Some((card.effect, graph, part, is_on, &card.shown, sound))
         });
-        let all = synth.into_iter().chain(effects);
-        let all = all.filter(|(_, graph, ..)| !tree.seen(*graph).is_empty());
-        let all: Vec<_> = all
-            .filter_map(|(device, graph, shown, sound, is_on)| {
-                let value = move |id| shown.value(sound, id);
-                let picture = shown.picture(graph)?;
-                Some((device, graph, picture, is_on, value))
-            })
-            .collect();
+        let all = synth.into_iter().flatten().chain(effects);
+        let all = all.filter(|(_, widget, ..)| !tree.seen(*widget).is_empty());
+        let all = all.map(|(device, widget, part, is_on, shown, sound)| {
+            let value = move |id| shown.value(sound, id);
+            (device, widget, part, is_on, value)
+        });
+        let all: Vec<_> = all.collect();
         let in_sight = all
             .iter()
-            .map(|(device, graph, picture, is_on, value)| InSight {
+            .map(|(device, widget, part, is_on, value)| InSight {
                 device: *device,
-                graph: *graph,
-                picture: *picture,
+                widget: *widget,
+                part: *part,
                 is_on: *is_on,
                 value,
             });
         let in_sight: Vec<_> = in_sight.collect();
         live.follow(tree, now, rate, &in_sight, scope)
+    }
+
+    /// Everything of the synth that its sound moves, and whether that does anything.
+    fn synth_parts(&self, sound: &Sound) -> Vec<(WidgetId, Part, bool)> {
+        let shown = &self.now().shown;
+        let Some(synth) = &self.now().synth else {
+            return Vec::new();
+        };
+        let filter = synth_panels::state(synth_panels::Panel::Filter, sound) == State::On;
+        let pictures = [
+            (synth.filter_page().picture, filter),
+            (synth.core.picture, true),
+        ];
+        let pictures = pictures.into_iter().filter_map(|(graph, is_on)| {
+            Some((graph, Part::Picture(shown.picture(graph)?), is_on))
+        });
+        let waves = (0..synth_panels::WAVE_NAMES.len()).flat_map(|wave| {
+            let is_on = synth_panels::wave_state(wave, sound) == State::On;
+            [Moved::Tuning(wave), Moved::Fine(wave)].map(|moved| (moved, is_on))
+        });
+        let dials = std::iter::once((Moved::Cutoff, filter)).chain(waves);
+        let dials = dials.filter_map(|(moved, is_on)| {
+            let control = shown.find(moved.control())?;
+            Some((control.id, Part::Dial(moved), is_on))
+        });
+        let wave = (synth.wave, Part::Wave, true);
+        pictures.chain(dials).chain([wave]).collect()
     }
 
     /// The sound of the instrument that shows, if it is a synth.
@@ -1656,6 +1682,7 @@ impl Instrument {
         let header = Header {
             name: Some(name),
             sounds: sounds.map(|sounds| [sounds.before, sounds.list, sounds.after]),
+            wave: instrument.synth.as_ref().map(|synth| synth.wave),
             file: file.map(|file| [file.name, file.about]).or(recorded),
             words: file.iter().map(|file| file.replace).collect(),
             ..Header::default()
@@ -2192,6 +2219,24 @@ impl SoundPanel {
         let card = self.now().card;
         let controls = controls.iter().filter(move |c| c.id != card);
         controls.map(|c| (c.id, &c.parameter))
+    }
+
+    /// What the keyboard moves first in a picture of the instrument or of an effect.
+    pub fn first_key(&self, picture: WidgetId) -> WidgetId {
+        let effects = self.effects.iter().map(|card| &card.shown);
+        let mut all = std::iter::once(&self.now().shown).chain(effects);
+        all.find_map(|shown| shown.keys_of(picture).first().copied())
+            .unwrap()
+    }
+
+    /// The wave that the synth makes now.
+    pub fn wave_now(&self) -> WidgetId {
+        self.now().synth.as_ref().unwrap().wave
+    }
+
+    /// The dial of something that moves during a note.
+    pub fn moved(&self, moved: Moved) -> WidgetId {
+        self.now().shown.find(moved.control()).unwrap().id
     }
 
     /// The tabs of the synth's filter.

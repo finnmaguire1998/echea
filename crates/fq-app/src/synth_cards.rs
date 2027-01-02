@@ -29,6 +29,7 @@ use crate::{
     },
     usual_names::also_called,
     wave_button::{WaveButton, WaveChoice},
+    wave_now::WaveNow,
 };
 
 /// The four waves, on a field of 26 by 16.
@@ -446,6 +447,8 @@ pub struct SynthCards {
     /// The card of the core.
     card: WidgetId,
     pub core: Core,
+    /// The wave that it makes now, in the top line.
+    pub wave: WidgetId,
     /// In the order of [`Panel::ALL`].
     pub panels: [PanelCard; 4],
     pub tabs: WidgetId,
@@ -643,6 +646,7 @@ impl SynthCards {
         let cards = Self {
             card: core_card,
             core,
+            wave: tree.add(core_card, WaveNow::default()),
             panels,
             tabs,
             pages,
@@ -684,7 +688,8 @@ impl SynthCards {
         color: u8,
         shown: &Shown,
     ) -> bool {
-        let mut changed = false;
+        let wave = tree.get_mut::<WaveNow>(self.wave);
+        let mut changed = wave.expect("this widget is a wave").set_color(color);
         let there = synth_panels::waves_there(sound);
         if self.core.there != there {
             self.core.there = there;

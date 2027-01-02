@@ -2,17 +2,18 @@
 
 use std::time::{Duration, Instant};
 
-use fq_devices::{controls, filter};
+use fq_devices::{controls, filter, synth::NoteNow};
 use fq_engine::device::ParameterId;
 use fq_model::{Chain, ControlId, Effect};
 use fq_platform::audio::AudioEvent;
 use fq_ui::{
+    dial::Dial,
     graph::{Graph, Live},
     tree::Motion,
 };
 
 use super::{tests::Test, *};
-use crate::pictures::Picture;
+use crate::{live_sound::Moved, pictures::Picture, wave_now::WaveNow};
 
 /// A studio with its Sound tab, at a time of the test's own.
 struct Filters {
@@ -107,6 +108,12 @@ impl Filters {
         graph.live().clone()
     }
 
+    /// Where the second hand of a dial is, and how strong.
+    fn now_of(&self, moved: Moved) -> Option<(f64, f32)> {
+        let dial = self.t.studio.sound_panel.moved(moved);
+        self.t.studio.tree.get::<Dial>(dial).unwrap().now()
+    }
+
     fn is_watched(&self, effect: bool) -> bool {
         let studio = &self.t.studio;
         let track = studio.song().track(studio.tracks.chosen).unwrap();
@@ -191,8 +198,11 @@ fn only_pictures_in_sight_are_watched() {
     assert_eq!(f.live(f.effect()).shown, 0.0);
     f.set(None, controls::FILTER_PANEL, controls::PANEL_OFF);
     f.frames(50);
-    assert!(!f.is_watched(false));
     assert_eq!(f.live(f.page(Picture::Kept)).shown, 0.0);
+    assert!(
+        f.is_watched(false),
+        "the picture of the note is still there"
+    );
     f.set(None, controls::FILTER_PANEL, controls::PANEL_ON);
     f.t.studio.apply(Command::SwitchEffect(id, true));
     f.frames(20);
@@ -326,4 +336,231 @@ fn the_note_under_the_pointer_is_named() {
     f.t.focus_by_key(parts.keys[0]);
     f.frame();
     assert_eq!(place(&f, parts.sentence).as_deref(), Some("A5, 880 Hz"));
+}
+
+#[test]
+fn a_second_hand_shows_where_each_dial_is_now() {
+    let mut f = Filters::new();
+    for (id, value) in [
+        (controls::MOVEMENT_PANEL, controls::PANEL_ON),
+        (controls::VIBRATO, 50.0),
+        (controls::LFO_SPEED, 4.0),
+        (controls::MOVEMENT_WAVES, controls::ONLY_WAVE_1),
+        (controls::FINE_1, 10.0),
+        (controls::TUNING_1, 5.0),
+        (controls::WAVE_2_ON, 0.0),
+    ] {
+        f.set(None, id, value);
+    }
+    f.frame();
+    let all = [Moved::Cutoff, Moved::Fine(0), Moved::Tuning(0)];
+    assert_eq!(all.map(|moved| f.now_of(moved)), [None; 3]);
+    f.t.command_shift_k();
+    f.t.play('a');
+    f.frames(20);
+    let scope = f.t.studio.sound.scope(None).unwrap();
+    let mut fine = Vec::new();
+    for _ in 0..60 {
+        f.frame();
+        let note = NoteNow::read(&scope).unwrap();
+        let (cutoff, strength) = f.now_of(Moved::Cutoff).unwrap();
+        assert!(strength > 0.9);
+        // A tenth of a semitone.
+        assert!((cutoff as f32 / note.cutoff_hertz).log2().abs() < 0.1 / 12.0);
+        fine.push(f.now_of(Moved::Fine(0)).unwrap().0);
+        assert_eq!(f.now_of(Moved::Tuning(0)).unwrap().0, 5.0);
+    }
+    let (low, high) = fine
+        .iter()
+        .fold((f64::MAX, f64::MIN), |(l, h), v| (l.min(*v), h.max(*v)));
+    assert!(
+        (low + 40.0).abs() < 2.0 && (high - 60.0).abs() < 2.0,
+        "{low} {high}"
+    );
+    assert_eq!(f.now_of(Moved::Fine(1)), None, "that wave is off");
+    // The dials themselves stay where they were set.
+    let dial = f.t.studio.sound_panel.moved(Moved::Fine(0));
+    assert_eq!(f.t.studio.tree.get::<Dial>(dial).unwrap().value(), 10.0);
+
+    f.t.lift('a');
+    f.frames(400);
+    assert_eq!(all.map(|moved| f.now_of(moved)), [None; 3]);
+    assert!(!f.t.studio.live_sound.is_moving());
+}
+
+#[test]
+fn a_dot_goes_along_the_shape_of_the_note() {
+    let mut f = Filters::new();
+    for (id, value) in [
+        (controls::VOLUME_ATTACK, 200.0),
+        (controls::VOLUME_DECAY, 200.0),
+        (controls::VOLUME_SUSTAIN, 50.0),
+        (controls::VOLUME_RELEASE, 300.0),
+    ] {
+        f.set(None, id, value);
+    }
+    f.frame();
+    let graph = f.page(Picture::Note);
+    f.t.command_shift_k();
+    f.t.play('a');
+    let scope = f.t.studio.sound.scope(None).unwrap();
+    let points = f.t.studio.tree.get::<Graph>(graph).unwrap().points();
+    let [start, held, end] = [0, 1, 2].map(|i| points[i].at[0]);
+    let mut last = 0.0;
+    let mut step = |f: &mut Filters| {
+        f.frame();
+        let [x, y] = f.live(graph).mark?;
+        // Once the note has gone, the dot only fades.
+        let level = NoteNow::read(&scope).map_or(0.0, |note| note.volume_level);
+        assert!((y - level).abs() < 0.01);
+        assert!(x >= last, "{x} after {last}");
+        last = x;
+        Some(x)
+    };
+    let early = (0..10).filter_map(|_| step(&mut f)).last().unwrap();
+    assert!(early > 0.0 && early < start);
+    let held_at = (0..90).filter_map(|_| step(&mut f)).last().unwrap();
+    assert!(held_at > held && held_at < end);
+    f.t.lift('a');
+    let ended = (0..400).filter_map(|_| step(&mut f)).last().unwrap();
+    assert!((ended - end).abs() < 0.03, "{ended} {end}");
+    assert_eq!(f.live(graph).strength, 0.0);
+
+    // With Reduce motion on there is none, nor a hand on a dial.
+    f.t.studio.set_motion(Motion::FadesOnly);
+    f.t.play('a');
+    f.frames(20);
+    assert_eq!(f.live(graph).mark, None);
+    assert_eq!(f.now_of(Moved::Cutoff), None);
+}
+
+#[test]
+fn a_note_that_ends_early_glides_to_its_release() {
+    let mut f = Filters::new();
+    for (id, value) in [
+        (controls::VOLUME_ATTACK, 1_000.0),
+        (controls::VOLUME_RELEASE, 2_000.0),
+    ] {
+        f.set(None, id, value);
+    }
+    f.t.command_shift_k();
+    f.t.play('a');
+    f.frames(30);
+    f.t.lift('a');
+    let graph = f.page(Picture::Note);
+    let places: Vec<_> = (0..25)
+        .map(|_| {
+            f.frame();
+            f.live(graph).mark.unwrap()[0]
+        })
+        .collect();
+    let most = places.windows(2).map(|two| two[1] - two[0]);
+    assert!(
+        most.fold(0.0, f32::max) < 0.2,
+        "it does not jump: {places:?}"
+    );
+    let held = f.t.studio.tree.get::<Graph>(graph).unwrap().points()[1].at[0];
+    assert!(places[20] > held, "{places:?}");
+}
+
+#[test]
+fn in_the_smallest_window_it_all_fits() {
+    let mut f = Filters::new();
+    f.t.resize(crate::SMALLEST_WINDOW);
+    f.set(Some(()), filter::CUTOFF, 20_000.0);
+    f.t.command_shift_k();
+    f.t.play('a');
+    for graph in [f.effect(), f.page(Picture::Kept), f.page(Picture::Note)] {
+        // The keyboard brings it into view.
+        let key = f.t.studio.sound_panel.first_key(graph);
+        f.t.focus_by_key(key);
+        f.frames(40);
+        let tree = &f.t.studio.tree;
+        let (whole, part) = (tree.rect(graph), tree.seen(graph));
+        // The row goes on to the right, and scrolls.
+        assert!(whole.h > 20.0 && part.h == whole.h, "{whole:?} {part:?}");
+        assert!(part.w > 0.5 * whole.w, "{whole:?} {part:?}");
+        let live = f.live(graph);
+        assert!(highest(&live.after) > 0.3 || live.mark.is_some());
+    }
+    for moved in [Moved::Cutoff, Moved::Fine(0), Moved::Tuning(0)] {
+        let dial = f.t.studio.sound_panel.moved(moved);
+        f.t.focus_by_key(dial);
+        f.frames(20);
+        let tree = &f.t.studio.tree;
+        assert_eq!(tree.rect(dial), tree.seen(dial));
+        assert!(f.now_of(moved).unwrap().1 > 0.9, "{moved:?}");
+    }
+}
+
+impl Filters {
+    fn wave(&self) -> (Vec<f32>, f32) {
+        let wave = self.t.studio.sound_panel.wave_now();
+        let (line, strength) = self.t.studio.tree.get::<WaveNow>(wave).unwrap().shown();
+        (line.to_vec(), strength)
+    }
+}
+
+#[test]
+fn the_wave_shows_in_the_top_line_while_the_synth_sounds() {
+    let mut f = Filters::new();
+    assert_eq!(f.wave(), (Vec::new(), 0.0));
+    // It is the sound itself, so it also shows with Reduce motion on.
+    f.t.studio.set_motion(Motion::FadesOnly);
+    f.t.command_shift_k();
+    f.t.play('a');
+    f.frames(30);
+    let (line, strength) = f.wave();
+    assert!(strength > 0.9 && line.iter().any(|height| *height > 0.5));
+    assert_eq!(f.t.studio.wake_at(f.now), Wake::NextFrame);
+
+    // A turned dial changes its shape.
+    f.set(None, controls::CUTOFF, 100.0);
+    f.set(None, controls::SHAPE_AMOUNT, 0.0);
+    f.frames(30);
+    let apart = line.iter().zip(f.wave().0).map(|(a, b)| (a - b).abs());
+    assert!(apart.fold(0.0, f32::max) > 0.1);
+
+    f.t.lift('a');
+    f.frames(400);
+    assert_eq!(f.wave(), (Vec::new(), 0.0));
+    assert!(!f.t.studio.live_sound.is_moving());
+
+    // It is gone within half a second of the last sound, as if the device had just stopped.
+    f.t.play('a');
+    f.frames(30);
+    (0..50).for_each(|_| f.still());
+    assert_eq!(f.wave().1, 0.0);
+}
+
+#[test]
+fn the_wave_moves_nothing_and_can_not_be_pressed() {
+    let mut f = Filters::new();
+    let wave = f.t.studio.sound_panel.wave_now();
+    let rect = f.t.studio.tree.rect(wave);
+    assert_eq!((rect.w, rect.h), (200.0, 28.0));
+    let add = f.t.studio.sound_panel.add_wave().unwrap();
+    for more in [None, Some(()), Some(())] {
+        if more.is_some() {
+            f.t.click_on(add);
+            f.frame();
+        }
+        for size in [(1_900.0, 900.0), crate::SMALLEST_WINDOW] {
+            f.t.resize(size);
+            f.frame();
+            let tree = &f.t.studio.tree;
+            let (rect, add) = (tree.rect(wave), tree.rect(add));
+            let put_back = tree.rect(f.t.studio.sound_panel.put_back());
+            let list = tree.rect(f.t.studio.sound_panel.presets());
+            if tree.seen(wave).is_empty() {
+                continue;
+            }
+            assert!(rect.w >= 96.0 && rect.w <= 200.0, "{rect:?}");
+            assert!(rect.x > list.x + list.w);
+            assert!(rect.x + rect.w < add.x.min(put_back.x), "{rect:?} {add:?}");
+        }
+    }
+    // The keyboard goes past it.
+    f.t.focus_by_key(add);
+    assert_ne!(f.t.studio.tree.focused(), Some(wave));
 }
