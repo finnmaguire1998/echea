@@ -1,5 +1,6 @@
 //! Built-in instruments and effects. They also build for WebAssembly.
 
+pub mod arpeggiator;
 pub mod click;
 pub mod compressor;
 pub mod controls;
@@ -15,6 +16,7 @@ pub mod filter;
 mod level;
 mod lines;
 pub mod one_drum;
+mod percussion;
 pub mod phrases;
 pub mod presets;
 pub mod recorded;
@@ -46,6 +48,7 @@ pub fn create(kind: &str) -> Option<Box<dyn Device>> {
         soften_s::ID => Box::new(soften_s::SoftenS::new()),
         reverb::ID => Box::new(reverb::Reverb::new()),
         crush::ID => Box::new(crush::Crush::new()),
+        arpeggiator::ID => Box::new(arpeggiator::Arpeggiator::new()),
         _ => Box::new(one_drum::OneDrum::with_id(kind)?),
     })
 }
@@ -71,6 +74,7 @@ mod tests {
             soften_s::ID,
             reverb::ID,
             crush::ID,
+            arpeggiator::ID,
         ] {
             let device = create(id).unwrap_or_else(|| panic!("{id} makes nothing"));
             assert_eq!(device.descriptor().id, id);
