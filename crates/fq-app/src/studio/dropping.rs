@@ -669,7 +669,7 @@ pub fn exported_text(silent: &[Silent]) -> Option<String> {
         ),
         _ => {
             let what = match pads {
-                _ if files > 0 => "tracks, pads and sound files",
+                _ if files > 0 => "tracks, pads and files",
                 0 => "tracks",
                 pads if pads == silent.len() => "pads",
                 _ => "tracks and pads",
