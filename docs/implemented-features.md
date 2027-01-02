@@ -61,6 +61,8 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Have up to 16 synth and drum tracks, each with its own colour. A new track comes with an empty two-bar clip.
 - Fold a track's row, or make it tall enough to follow the tune in its clips, with the small arrow in the row. Hold Option to do it to every track. The heights are remembered with each song on this Mac, and are not an edit.
 - Rename, duplicate, move up, move down or delete a track. A duplicate has the same instrument, settings, effects, volume, pan and clips.
+- Duplicate a track without clips: the same sound, effects and mix, with one empty clip, and not muted.
+- Lock a track or a clip, from its right-click menu or from Find. It still plays, but cannot be moved, edited, deleted or recorded over until it is unlocked.
 - Mute a track.
 - Set each track's volume. Double-click the slider to go back to 0 dB.
 - See every sound in the Instruments panel. Click one to put it on the chosen track, or drag it below the tracks to make a new track.
@@ -86,6 +88,9 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Set each track's volume and how far left or right it is, and mute it. Double-click a volume or pan to put it back.
 - Each strip lists its track's effects. Press a dot to turn one off or on, or a name to open its card. Drag a name to change the order or to move it to another track (Option copies it), and add one with "+". With the keyboard, ⌘ and an arrow moves the chosen name. In a low window the list is one line with a menu.
 - Solo one track or several to hear only those. Solo is for listening: it is not saved or exported.
+- Option-click Solo to hear one track alone, and again to bring back what was soloed before. On a drum pad it silences the other pads of the kit. Option-click Mute mutes all the others in the same way.
+- Clear every solo or mute at once, with the buttons above the strips and above the tracks.
+- See every effect in the song on one page with All effects. Switch them off, open them, search them, group them by kind, drag them into another order, or choose several and delete them.
 - Watch a level meter on each strip. The highest level of the song turns red when it is too loud, until you clear it or press Play.
 
 ## Timeline
@@ -241,6 +246,9 @@ A second app beside Echea, which finishes songs. Its name is a working one.
 - Drag a pad to move it, or to swap it with another. Its notes go with it. From the keyboard, hold ⌥ and press an arrow, or find "Move the pad".
 - Right-click a pad to rename it, change its colour or remove it. Find also changes the colour of the chosen pad.
 - Move a pad, with its notes, to a new track of its own, from its menu or from Find. Or copy it there, which keeps the old pad muted.
+- Change several pads at once: hold Shift or ⌘ and click them. Level, pan and the sound controls they all have move each pad from where it was. Mute, solo, colour, remove and dragging change all of them.
+- Copy a pad and paste it on another, in the same song or another, with its sound, settings and effects. Use its menu, ⌘C and ⌘V, or hold ⌥ as you drag it.
+- Change the whole kit with three dials above the pads: Pitch, Length and Punch. Each pad keeps its own settings.
 - Pads light up as they play.
 - Turn an older song's drum kit into pads.
 

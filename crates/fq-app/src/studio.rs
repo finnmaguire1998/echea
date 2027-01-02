@@ -76,6 +76,7 @@ use crate::{
 };
 
 mod actions;
+mod all_effects;
 mod arrange;
 mod browser;
 #[cfg(test)]
@@ -106,6 +107,7 @@ mod interval_tests;
 mod kept;
 mod knobs;
 mod live;
+mod locks;
 mod loop_edit;
 #[cfg(any(target_os = "macos", test))]
 mod menus;
@@ -124,6 +126,7 @@ mod popping;
 mod reshaping;
 mod rubbing;
 mod shortcuts;
+mod soloing;
 mod sound_clips;
 #[cfg(test)]
 mod start_tests;
@@ -426,10 +429,15 @@ pub struct Studio<O> {
     over_at: Option<i64>,
     /// The songs whose muted tracks are not mentioned before an export.
     unmentioned: Vec<String>,
-    /// Whether Option is held, which makes a dragged effect a copy.
+    /// Whether Option is held, which makes a dragged effect a copy, and a press of solo
+    /// or mute act on all the others.
     option_held: bool,
     /// The clips that were cut or copied. They stay when another song opens.
     copied: Vec<arrange::Copied>,
+    /// The drum pad that was copied.
+    copied_pad: Option<pads::CopiedPad>,
+    /// How many songs have been opened after the first, so that a copy says which it is from.
+    song_number: u64,
     /// The pointer's button is down, so there may be a drag.
     pressed: bool,
     files: Files,
@@ -476,6 +484,8 @@ pub struct Studio<O> {
     words: words::Words,
     /// The tracks to hear instead of all. It is no part of the song.
     solo: BTreeSet<TrackId>,
+    /// What the last press with Option changed.
+    before: Option<soloing::Before>,
     live: Live,
     /// Reads sound files, and has every sound that is ready.
     loader: Loader,
@@ -729,6 +739,8 @@ impl<O: Output> Studio<O> {
             unmentioned: muted_file::load(folder),
             option_held: false,
             copied: Vec::new(),
+            copied_pad: None,
+            song_number: 0,
             pressed: false,
             files,
             keyboards: Keyboards::default(),
@@ -758,6 +770,7 @@ impl<O: Output> Studio<O> {
             mixer,
             words: words.expect("the words were just added"),
             solo: BTreeSet::new(),
+            before: None,
             live: Live::default(),
             loader: Loader::new(),
             hovering: None,
@@ -997,6 +1010,14 @@ impl<O: Output> Studio<O> {
             Event::PointerLeave => self.pointer_at = None,
             _ => {}
         }
+        // A dial of several pads measures a drag from where it began.
+        if matches!(
+            event,
+            Event::PointerDown { .. } | Event::PointerUp { .. } | Event::PointerCancel
+        ) || matches!(event, Event::KeyDown { .. } if !self.pressed)
+        {
+            self.sound_panel.forget_start();
+        }
         if self.waits_for_answer() && windows::is_new_input(event) {
             // Whoever clicks or types here may not have seen the question.
             self.bring_main();
@@ -1057,6 +1078,12 @@ impl<O: Output> Studio<O> {
                 | Event::KeyDown { repeat: true, .. }
         );
         let down = matches!(event, Event::PointerDown { .. });
+        // `follow_option` has seen to the pointer.
+        match event {
+            Event::KeyDown { modifiers, .. } => self.option_held = modifiers.word,
+            Event::Access(_) => self.option_held = false,
+            _ => {}
+        }
         // What comes next must see what was last asked of the panel.
         if down || matches!(event, Event::KeyDown { .. }) {
             self.apply_reshape();
@@ -1307,6 +1334,10 @@ impl<O: Output> Studio<O> {
                 _ => {
                     let place = (self.history.song(), self.tracks.chosen);
                     let edits = self.sound_panel.respond(id, &action, place);
+                    // A Mute is a Mute, also when several pads share it.
+                    if !edits.is_empty() && self.sound_panel.pad_card().mute.contains(&id) {
+                        self.before = None;
+                    }
                     self.pad_turned |= !edits.is_empty()
                         && self.sound_panel.pad().is_some()
                         && !matches!(action, Action::Pressed | Action::Chosen(_));
@@ -1939,10 +1970,10 @@ impl<O: Output> Studio<O> {
         self.settle_playing(text);
         self.history.end_step();
         let before = self.song().clone();
-        for edit in edits_between(&before, &Song::default()) {
-            let made = self.history.apply(edit);
-            debug_assert!(made.is_ok(), "{made:?}");
-        }
+        // All or none, so that a lock leaves the song as it was.
+        let edits = edits_between(&before, &Song::default());
+        let made = self.history.apply_to(None, &edits);
+        debug_assert!(matches!(made, Ok(_) | Err(EditError::Locked)), "{made:?}");
         self.history.end_step();
         self.choose_after(&before);
         self.show_song();
@@ -1962,6 +1993,7 @@ impl<O: Output> Studio<O> {
         self.show_sound();
         if changed {
             let song = self.history.song();
+            self.mixer.show_effects(&mut self.tree, song);
             self.sound.song_changed(song);
             // It says which preset each track has.
             let list = &mut self.tracks.list;
@@ -1986,6 +2018,7 @@ impl<O: Output> Studio<O> {
             self.sound.listening().map(|listen| listen.effect),
         );
         self.show_pad_keys();
+        self.show_clears();
         let panel = self.sound_panel.panel();
         if panel.focus != self.ids.sound.focus {
             // Another kind of device has other widgets.
@@ -2102,6 +2135,7 @@ impl<O: Output> Studio<O> {
         self.sound.set_playing(None, self.history.song());
         self.forget_playing();
         self.history = History::new(song);
+        self.song_number += 1;
         self.reshaping = Reshaping::default();
         self.show_reshape_panel(false);
         self.loader
@@ -2115,6 +2149,7 @@ impl<O: Output> Studio<O> {
         self.sound_panel.rest_levels(&mut self.tree);
         self.tracks.list.timeline().restart();
         self.solo.clear();
+        self.before = None;
         self.mixer.clear_peaks(&mut self.tree);
         self.over_at = None;
         self.close_check();
@@ -2217,6 +2252,7 @@ impl<O: Output> Studio<O> {
         self.show_wave();
         self.tracks.list.show(&mut self.tree, &song, track);
         self.show_strips(&song);
+        self.show_clears();
         self.show_instruments();
         self.show_instrument();
     }
@@ -2495,6 +2531,7 @@ impl<O: Output> Studio<O> {
 
     /// Makes the screen agree with the sound. Returns whether it changed.
     fn refresh(&mut self) -> bool {
+        self.say_what_was_refused();
         let recording = self.live.is_recording();
         self.sound.set_open_ended(recording, self.history.song());
         let playing = self.sound.is_playing();
@@ -3184,6 +3221,8 @@ impl<O: Output> Studio<O> {
 #[cfg(test)]
 mod action_tests;
 #[cfg(test)]
+mod all_effects_tests;
+#[cfg(test)]
 mod auto_grid_tests;
 #[cfg(test)]
 mod card_tests;
@@ -3234,6 +3273,8 @@ mod kept_tests;
 #[cfg(test)]
 mod key_tests;
 #[cfg(test)]
+mod kit_tests;
+#[cfg(test)]
 mod knob_tests;
 #[cfg(test)]
 mod lane_key_tests;
@@ -3247,6 +3288,8 @@ mod length_tests;
 mod limiter_tests;
 #[cfg(test)]
 mod live_tests;
+#[cfg(test)]
+mod lock_tests;
 #[cfg(test)]
 mod loop_tests;
 #[cfg(test)]
@@ -3273,6 +3316,10 @@ mod note_off_tests;
 mod note_tests;
 #[cfg(test)]
 mod output_tests;
+#[cfg(test)]
+mod pad_copy_tests;
+#[cfg(test)]
+mod pad_group_tests;
 #[cfg(test)]
 mod pad_key_tests;
 #[cfg(test)]
@@ -3305,6 +3352,8 @@ mod share_tests;
 mod shortcut_tests;
 #[cfg(test)]
 mod soften_tests;
+#[cfg(test)]
+mod solo_tests;
 #[cfg(test)]
 mod sound_tests;
 #[cfg(test)]

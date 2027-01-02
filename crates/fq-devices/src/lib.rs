@@ -15,6 +15,7 @@ pub mod effect_presets;
 pub mod equaliser;
 pub mod filter;
 pub mod halo;
+pub mod kit_dials;
 mod level;
 pub mod limiter;
 mod lines;

@@ -164,7 +164,9 @@ fn the_menu_of_a_clip() {
             "Split here",
             "Loop this clip",
             "-",
-            "Delete"
+            "Delete",
+            "-",
+            "Lock"
         ]
     );
     assert_eq!(t.selected_clips(), [later], "it becomes chosen first");
@@ -363,8 +365,10 @@ fn the_menu_of_a_track_leaves_the_chosen_track() {
         [
             "Rename",
             "Duplicate track",
+            "Duplicate without clips",
             "-",
             "Mute",
+            "Lock",
             "-",
             "Move up",
             "(Move down)",

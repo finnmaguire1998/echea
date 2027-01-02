@@ -251,6 +251,8 @@ pub enum ActionId {
     LoopEdit(LoopEdit),
     DeleteClip,
     SplitClips,
+    /// Locks the chosen clips, or unlocks them.
+    LockClips,
     /// Choose the file of a clip of sound that is missing or damaged.
     FindSound,
     /// With this type of instrument.
@@ -264,8 +266,11 @@ pub enum ActionId {
     MuteTrack,
     /// Hear only the tracks that have this on. It is the chosen track here.
     Solo,
+    ClearSolo,
+    ClearMutes,
     /// Forget the highest level in the Mixer.
     ClearPeak,
+    AllEffects,
     /// Rename, move up, move down or delete the chosen track.
     Track(Choice),
     /// How tall the chosen track's row is.
@@ -359,6 +364,7 @@ pub fn all() -> Vec<ActionId> {
         LoopClip,
         DeleteClip,
         SplitClips,
+        LockClips,
         FindSound,
         Export,
         ShareLast,
@@ -377,6 +383,7 @@ pub fn all() -> Vec<ActionId> {
         NotesWindow,
         SoundWindow,
         ClearPeak,
+        AllEffects,
         Expand,
         ShowKeys,
         Instruments,
@@ -453,7 +460,11 @@ pub fn all() -> Vec<ActionId> {
         Track(Choice::Rename),
         MuteTrack,
         Solo,
+        ClearSolo,
+        ClearMutes,
         Track(Choice::Duplicate),
+        Track(Choice::DuplicateEmpty),
+        Track(Choice::Lock),
         Track(Choice::Up),
         Track(Choice::Down),
         Track(Choice::Delete),
@@ -490,6 +501,8 @@ pub fn all() -> Vec<ActionId> {
     all.extend(PRESETS.iter().chain(KITS).map(|preset| Preset(preset.id)));
     all.extend((0..one_drum::DRUMS.len() as u8).map(AddDrum));
     let pad = [
+        PadChoice::Copy,
+        PadChoice::Paste,
         PadChoice::Color,
         PadChoice::Mute,
         PadChoice::Solo,
@@ -544,6 +557,7 @@ impl ActionId {
             },
             Self::DeleteClip => "clip.delete",
             Self::SplitClips => "clip.split",
+            Self::LockClips => "clip.lock",
             Self::FindSound => "clip.find_file",
             Self::Export => "song.export",
             Self::ShareLast => "song.share_last",
@@ -562,6 +576,7 @@ impl ActionId {
             Self::NotesWindow => "view.notes_window",
             Self::SoundWindow => "view.sound_window",
             Self::ClearPeak => "view.clear_peak",
+            Self::AllEffects => "view.all_effects",
             Self::Expand => "view.expand",
             Self::ShowKeys => "view.keys",
             Self::Instruments => "view.instruments",
@@ -631,9 +646,13 @@ impl ActionId {
             Self::ReplaceSound => "track.replace_sound",
             Self::MuteTrack => "track.mute",
             Self::Solo => "track.solo",
+            Self::ClearSolo => "track.clear_solo",
+            Self::ClearMutes => "track.clear_mutes",
             Self::Track(choice) => match choice {
                 Choice::Rename => "track.rename",
                 Choice::Duplicate => "track.duplicate",
+                Choice::DuplicateEmpty => "track.duplicate_empty",
+                Choice::Lock => "track.lock",
                 Choice::Up => "track.up",
                 Choice::Down => "track.down",
                 Choice::Delete => "track.delete",
@@ -685,6 +704,8 @@ impl ActionId {
                 return Some(format!("pads.add.{name}"));
             }
             Self::Pad(choice) => match choice {
+                PadChoice::Copy => "pads.copy",
+                PadChoice::Paste => "pads.paste",
                 PadChoice::Color => "pads.colour",
                 PadChoice::Mute => "pads.mute",
                 PadChoice::Solo => "pads.solo",
@@ -748,6 +769,7 @@ impl ActionId {
             | Self::LoopEdit(_)
             | Self::DeleteClip
             | Self::SplitClips
+            | Self::LockClips
             | Self::FindSound
             | Self::Export
             | Self::ShareLast
@@ -766,6 +788,7 @@ impl ActionId {
             | Self::NotesWindow
             | Self::SoundWindow
             | Self::ClearPeak
+            | Self::AllEffects
             | Self::Expand
             | Self::ShowKeys
             | Self::Instruments
@@ -804,6 +827,8 @@ impl ActionId {
             | Self::ReplaceSound
             | Self::MuteTrack
             | Self::Solo
+            | Self::ClearSolo
+            | Self::ClearMutes
             | Self::Track(_)
             | Self::Height(_)
             | Self::AllHeights(_)
@@ -870,6 +895,7 @@ impl ActionId {
             },
             Self::DeleteClip => "remove erase",
             Self::SplitClips => "cut divide",
+            Self::LockClips => "unlock protect padlock part",
             Self::FindSound => "missing damaged relink wave",
             Self::Export => "wav bounce render mixdown",
             Self::ShareLast => "send upload soundcloud airdrop mail finder",
@@ -888,6 +914,7 @@ impl ActionId {
                 "separate second screen pop out detach float dock"
             }
             Self::ClearPeak => "meter reset loud clip",
+            Self::AllEffects => "list every plug-in find echo reverb",
             Self::Expand => "bigger full",
             Self::ShowKeys => "piano keyboard",
             Self::Instruments => "panel browser sounds library presets",
@@ -961,9 +988,13 @@ impl ActionId {
             Self::ReplaceSound => "change swap sample audio wav load",
             Self::MuteTrack => "silence quiet",
             Self::Solo => "hear only alone",
+            Self::ClearSolo => "stop soloing all hear everything",
+            Self::ClearMutes => "unmute all",
             Self::Track(choice) => match choice {
                 Choice::Rename => "name",
                 Choice::Duplicate => "copy double clone",
+                Choice::DuplicateEmpty => "copy double clone empty sound parts",
+                Choice::Lock => "unlock protect padlock",
                 Choice::Up | Choice::Down => "order",
                 Choice::Delete => "remove erase",
             },
@@ -1593,6 +1624,7 @@ mod tests {
             "song.loop_end",
             "clip.delete",
             "clip.split",
+            "clip.lock",
             "clip.find_file",
             "song.export",
             "song.share_last",
@@ -1611,6 +1643,7 @@ mod tests {
             "view.notes_window",
             "view.sound_window",
             "view.clear_peak",
+            "view.all_effects",
             "view.expand",
             "view.keys",
             "view.instruments",
@@ -1760,7 +1793,11 @@ mod tests {
             "track.rename",
             "track.mute",
             "track.solo",
+            "track.clear_solo",
+            "track.clear_mutes",
             "track.duplicate",
+            "track.duplicate_empty",
+            "track.lock",
             "track.up",
             "track.down",
             "track.delete",
@@ -1838,6 +1875,8 @@ mod tests {
                 "add.crash",
                 "add.ride",
                 "add.hand_drum",
+                "copy",
+                "paste",
                 "colour",
                 "mute",
                 "solo",

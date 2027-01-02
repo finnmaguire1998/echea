@@ -4,6 +4,7 @@
 use fq_gfx::{Primitive, Rect, Scene, TextLayout, TextSystem};
 use fq_ui::{
     accesskit,
+    icon::Icon,
     look::{self, ICON_BUTTON_WIDTH},
     menu::{MenuButton, MenuItem},
     tree::{
@@ -13,6 +14,7 @@ use fq_ui::{
 };
 
 use crate::{
+    clears,
     shell::{MARGIN, STRIP},
     timeline::{RULER, Shared},
     track_list::{DIVIDE, LEFT, LINE, shorten},
@@ -34,6 +36,8 @@ const MENU_WIDTH: f32 = LEFT - GAP - MARGIN;
 pub struct Parts {
     /// In the corner above the list.
     pub turn_loop: WidgetId,
+    /// "Clear solo" and "Clear mutes", after it.
+    pub clears: [WidgetId; 2],
     pub ruler: WidgetId,
     /// The list of tracks.
     pub list: WidgetId,
@@ -67,6 +71,13 @@ impl Widget for SongArea {
             let size = Size::new(ICON_BUTTON_WIDTH, CORNER);
             ctx.layout_child(parts.turn_loop, size);
             ctx.place_child(parts.turn_loop, MARGIN, (RULER - CORNER) / 2.0);
+            let mut x = MARGIN + ICON_BUTTON_WIDTH + clears::BETWEEN;
+            let widths = [clears::SOLO_WIDTH, clears::MUTES_WIDTH];
+            for (id, width) in parts.clears.into_iter().zip(widths) {
+                ctx.layout_child(id, Size::new(width, CORNER));
+                ctx.place_child(id, x, (RULER - CORNER) / 2.0);
+                x += width + clears::BETWEEN;
+            }
             ctx.layout_child(parts.ruler, Size::new(across, RULER));
             ctx.place_child(parts.ruler, LEFT, 0.0);
             let list = Size::new(max.w, max.h - RULER);
@@ -118,6 +129,8 @@ pub struct TrackMenu {
     menu: MenuButton,
     names: Vec<String>,
     chosen: usize,
+    /// The chosen track is locked, so a padlock shows beside its name.
+    locked: bool,
     /// The menu does not have these names yet.
     stale: bool,
 }
@@ -131,11 +144,13 @@ impl TrackMenu {
             menu: MenuButton::choice("Track", Vec::new(), None).width(MENU_WIDTH),
             names: Vec::new(),
             chosen: 0,
+            locked: false,
             stale: false,
         }
     }
 
-    pub fn show(&mut self, names: Vec<String>, chosen: usize) {
+    pub fn show(&mut self, names: Vec<String>, chosen: usize, locked: bool) {
+        self.locked = locked;
         if self.names != names {
             self.names = names;
             self.stale = true;
@@ -174,6 +189,12 @@ impl Widget for TrackMenu {
 
     fn paint(&self, ctx: &mut PaintCtx, scene: &mut Scene) {
         self.menu.paint(ctx, scene);
+        if self.locked {
+            // In the room before the name.
+            let area = ctx.rect();
+            let middle = [area.x + look::PADDING / 2.0 - 1.0, area.y + area.h / 2.0];
+            Icon::Lock.paint(scene, middle, ctx.theme().text());
+        }
     }
 
     fn paint_popup(&self, ctx: &mut PaintCtx, scene: &mut Scene) {

@@ -161,7 +161,7 @@ pub fn standing(effects: &Row, place: usize) -> (usize, usize) {
 }
 
 /// An effect of this type, or `None` if this version has none.
-fn known_effect(kind: &str) -> Option<Box<dyn Device>> {
+pub fn known_effect(kind: &str) -> Option<Box<dyn Device>> {
     fq_devices::create(kind).filter(|device| {
         let kind = device.descriptor().kind;
         matches!(kind, DeviceKind::Effect | DeviceKind::Notes)

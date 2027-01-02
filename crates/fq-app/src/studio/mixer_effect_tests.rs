@@ -291,8 +291,8 @@ fn a_low_window_folds_the_list_and_takes_no_height_from_the_volumes() {
     t.show_mixer();
     let strip = t.studio.mixer.strip(0);
     let main = t.studio.mixer.main();
-    // What they were before the strips had effects.
-    let before = t.studio.tree.rect(t.studio.mixer.area()).h - 74.0 - 36.0;
+    // What they were before the strips had effects, below the row of Clear buttons.
+    let before = t.studio.tree.rect(t.studio.mixer.area()).h - 32.0 - 74.0 - 36.0;
     for id in [strip.fader, strip.meter, main.fader, main.meter] {
         assert_eq!(t.studio.tree.rect(id).h, before);
     }
