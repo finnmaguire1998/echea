@@ -24,6 +24,7 @@ pub mod reverb;
 pub mod sampler;
 pub mod silent;
 pub mod soften_s;
+pub mod sound_track;
 pub mod synth;
 pub mod tone;
 pub mod utility;
@@ -38,6 +39,7 @@ pub fn create(kind: &str) -> Option<Box<dyn Device>> {
         drum_kit::ID => Box::new(drum_kit::DrumKit::new()),
         sampler::ID => Box::new(sampler::Sampler::new()),
         recorded::ID => Box::new(recorded::Recorded::new()),
+        sound_track::ID => Box::new(sound_track::SoundTrack::new()),
         echo::ID => Box::new(echo::Echo::new()),
         filter::ID => Box::new(filter::Filter::new()),
         utility::ID => Box::new(utility::Utility::new()),
@@ -64,6 +66,7 @@ mod tests {
             drum_kit::ID,
             sampler::ID,
             recorded::ID,
+            sound_track::ID,
             echo::ID,
             filter::ID,
             utility::ID,

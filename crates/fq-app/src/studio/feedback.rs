@@ -18,7 +18,8 @@ pub fn feedback_box() -> FeedbackBox {
 impl<O: Output> Studio<O> {
     /// Returns whether it opened.
     pub(super) fn open_feedback(&mut self, text: &mut TextSystem) -> bool {
-        if self.tree.is_dragging() || self.shell().is_feedback_open() {
+        // Keys chosen for it earlier must not open it either.
+        if !self.has_address || self.tree.is_dragging() || self.shell().is_feedback_open() {
             return false;
         }
         self.feedback_back = if self.finish_renaming(true) {
