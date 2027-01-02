@@ -17,6 +17,11 @@ use fq_ui::{
 /// Where feedback goes. Anyone with the app can see it, so its replacement must be a new
 /// mailbox, never a personal one.
 pub const MAILBOX: &str = "feedback@example.com";
+/// Nothing offers Send feedback while the address is a made-up one.
+pub fn has_address() -> bool {
+    !MAILBOX.ends_with("@example.com")
+}
+
 /// Who looks after what is sent.
 pub const NAME: &str = "Echea Team";
 /// The most characters in a message.

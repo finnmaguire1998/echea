@@ -4,9 +4,11 @@ use fq_ui::tree::{Key, Modifiers};
 
 use super::{action_tests::SMALLEST, tests::Test, *};
 use crate::feedback::{self, FeedbackBox, Kind, MAILBOX, Part};
+use fq_platform::menu::Item;
 
 impl Test {
     fn open_feedback(&mut self) {
+        self.studio.has_address = true;
         assert!(self.choose_menu(ActionId::SendFeedback));
         assert!(self.has_feedback());
     }
@@ -276,4 +278,26 @@ fn a_long_message_is_counted() {
     assert_eq!(t.feedback().count(), "");
     t.write("a");
     assert_eq!(t.feedback().count(), "1,800 / 2,000");
+}
+
+#[test]
+fn nothing_offers_feedback_until_there_is_an_address() {
+    let mut t = Test::new();
+    // The address in the code is still a made-up one.
+    assert!(MAILBOX.ends_with("@example.com"));
+    let item = |t: &mut Test| {
+        let menus = t.studio.menus(false);
+        let mut items = menus.iter().flat_map(|menu| &menu.items);
+        items.any(|item| matches!(item, Item::Choice { name, .. } if name == "Send feedback…"))
+    };
+    let listed = |t: &mut Test| {
+        let mut entries = t.studio.entries().into_iter();
+        entries.any(|entry| entry.action == ActionId::SendFeedback)
+    };
+    assert!(!item(&mut t) && !listed(&mut t));
+    t.studio.run(ActionId::SendFeedback, false, &mut t.text);
+    assert!(!t.has_feedback());
+
+    t.studio.has_address = true;
+    assert!(item(&mut t) && listed(&mut t));
 }

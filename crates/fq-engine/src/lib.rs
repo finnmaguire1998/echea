@@ -11,6 +11,7 @@ pub mod engine;
 pub mod live;
 pub mod meter;
 pub mod nodes;
+pub mod note_stage;
 pub mod phrase;
 pub mod plan;
 pub mod player;

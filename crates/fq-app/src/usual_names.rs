@@ -3,6 +3,7 @@
 //! so that renaming one, or its group, changes nothing here.
 
 use fq_devices::{
+    arpeggiator, compressor,
     controls::{
         FILTER_ATTACK, FILTER_DECAY, FILTER_RELEASE, FILTER_SUSTAIN, FOLLOW_PITCH, GLIDE,
         LFO_SPEED, LFO_WAVE, SWEEP_SPEED, SWEEP_WAVE, VOLUME_ATTACK, VOLUME_DECAY, VOLUME_RELEASE,
@@ -27,7 +28,13 @@ const OWN_PITCH: ParameterId = ParameterId(6);
 const PLAY: ParameterId = ParameterId(7);
 
 /// A device, some of its controls, and what their boxes say.
-const NAMES: [(&str, &[ParameterId], &str); 14] = [
+const NAMES: [(&str, &[ParameterId], &str); 21] = [
+    (arpeggiator::ID, &[arpeggiator::LENGTH], "Also called gate."),
+    (
+        arpeggiator::ID,
+        &[arpeggiator::KEEP_GOING],
+        "Also called latch or hold.",
+    ),
     (
         synth::ID,
         &[LFO_WAVE, LFO_SPEED, SWEEP_WAVE, SWEEP_SPEED],
@@ -58,6 +65,27 @@ const NAMES: [(&str, &[ParameterId], &str); 14] = [
     (reverb::ID, &[reverb::AMOUNT], MIX),
     (reverb::ID, &[reverb::LENGTH], "Also called decay."),
     (reverb::ID, &[reverb::WAIT], "Also called pre-delay."),
+    (
+        compressor::ID,
+        &[compressor::STARTS_AT],
+        "Also called threshold.",
+    ),
+    (
+        compressor::ID,
+        &[compressor::STRENGTH],
+        "Also called ratio.",
+    ),
+    (
+        compressor::ID,
+        &[compressor::KEEP_BASS_OUT],
+        "Also called a sidechain filter.",
+    ),
+    (compressor::ID, &[compressor::BLEND], MIX),
+    (
+        compressor::ID,
+        &[compressor::LEVEL],
+        "Also called make-up gain.",
+    ),
 ];
 const FILTER_TYPES: &str = "Also called low-pass, high-pass and band-pass.";
 
@@ -82,7 +110,7 @@ pub fn also_called(device: &str, control: ParameterId) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use fq_devices::{drum_kit, echo, filter, one_drum, reverb, sampler, synth};
+    use fq_devices::{compressor, drum_kit, echo, filter, one_drum, reverb, sampler, synth};
 
     use super::*;
     use crate::{effect_row::EFFECTS, track_list::INSTRUMENTS};
@@ -128,12 +156,29 @@ mod tests {
                 "Play",
                 "Also called one-shot (Hit) and gate (Hold).",
             ),
+            (arpeggiator::ID, "", "Note length", "Also called gate."),
+            (
+                arpeggiator::ID,
+                "",
+                "Keep going",
+                "Also called latch or hold.",
+            ),
             (echo::ID, "", "Repeats", "Also called feedback."),
             (echo::ID, "", "Side to side", "Also called ping-pong."),
             (echo::ID, "", "Amount", MIX),
             (reverb::ID, "", "Amount", MIX),
             (reverb::ID, "", "Length", "Also called decay."),
             (reverb::ID, "", "Wait", "Also called pre-delay."),
+            (compressor::ID, "", "Starts at", "Also called threshold."),
+            (compressor::ID, "", "Strength", "Also called ratio."),
+            (
+                compressor::ID,
+                "",
+                "Keep bass out",
+                "Also called a sidechain filter.",
+            ),
+            (compressor::ID, "", "Blend", MIX),
+            (compressor::ID, "", "Level", "Also called make-up gain."),
             (
                 filter::ID,
                 "",
@@ -159,6 +204,7 @@ mod tests {
         let effects = EFFECTS.map(|(_, kind)| kind);
         let drums = one_drum::IDS.map(|(_, id)| id);
         let all = instruments.into_iter().chain(effects).chain(drums);
+        let all = all.chain([arpeggiator::ID]);
         // The synth is listed by the name of its track.
         let mut all: Vec<_> = all.chain([synth::ID, sampler::ID]).collect();
         all.sort_unstable();
