@@ -45,6 +45,8 @@ pub fn list(
     let mut all: Vec<Used> = Vec::new();
     // What each entry is of, to find it again.
     let mut seen: Vec<Vec<&str>> = Vec::new();
+    // Who was last named in each.
+    let mut last: Vec<(TrackId, Option<PadId>)> = Vec::new();
     for (track_id, track) in song.tracks() {
         let name = &track.info().name;
         let sampler = track.zone().map(|zone| (zone, name.clone(), None));
@@ -55,17 +57,19 @@ pub fn list(
         let zones = sampler.into_iter().chain(pads);
         let zones = zones.map(|(zone, by, pad)| (&zone.sound, by, pad));
         let clips = track.sound_clips();
-        let clips = clips.map(|(_, clip)| (&clip.sound, name.clone(), None));
+        let clips = clips.map(|(_, clip)| (&clip.sound, name.clone(), None::<PadId>));
         for (sound, by, pad) in zones.chain(clips) {
             let key = vec![sound.file.as_str()];
             if let Some(at) = seen.iter().position(|one| *one == key) {
                 // A track can play one file in many clips.
-                if !all[at].by.contains(&by) {
+                if last[at] != (track_id, pad) {
                     all[at].by.push(by);
+                    last[at] = (track_id, pad);
                 }
                 continue;
             }
             seen.push(key);
+            last.push((track_id, pad));
             all.push(Used {
                 name: sound.name.clone(),
                 length: duration(sound),
@@ -99,6 +103,7 @@ pub fn list(
                 from: From::Pack(origin(recorded)),
             });
             seen.push(key);
+            last.push((track_id, None));
         }
     }
     // The sort keeps the order of the tracks.
@@ -278,6 +283,15 @@ mod tests {
             all[0].users(),
             "Used by Bass, Lead, Drums (pad Boom), Loops"
         );
+    }
+
+    #[test]
+    fn two_tracks_with_the_same_name_are_both_named() {
+        let mut song = Song::default();
+        add(&mut song, "Bass", sampler);
+        add(&mut song, "Bass", sampler);
+        let all = list(&song, |_| None, |_| true);
+        assert_eq!(all[0].users(), "Used by Bass, Bass");
     }
 
     #[test]
