@@ -1315,3 +1315,31 @@ fn the_name_is_drawn_on_a_missing_clip() {
     );
     assert_eq!(words.count(), 1);
 }
+
+#[test]
+fn a_midi_file_beside_a_sound_does_not_change_what_the_label_says() {
+    let (folder, mut t) = start();
+    let sound = write(&folder.join("Vocal.wav"), &long(1));
+    let midi = folder.join("Tune.mid");
+    fs::write(&midi, b"MThd").unwrap();
+    let point = t.under_all(0);
+    let label = t.sign_at(&[sound, midi], point);
+    assert_eq!(label, "New track: “Vocal” at bar 1");
+}
+
+#[test]
+fn a_refused_file_that_has_been_mended_is_taken() {
+    let (folder, mut t) = start();
+    let file = folder.join("Vocal.wav");
+    fs::write(&file, b"half written").unwrap();
+    t.studio.loader.length(&file);
+    t.wait_for_sounds();
+    assert!(t.studio.loader.why_not(&file).is_some());
+    write(&file, &long(1));
+    let point = t.under_all(0);
+    let label = t.sign_at(from_ref(&file), point);
+    t.wait_for_sounds();
+    let label = format!("{label} / {}", t.sign_at(from_ref(&file), point));
+    t.drop_sound(&file, point);
+    assert_eq!(t.sound_clip_count(), 1, "{label} {}", t.status());
+}

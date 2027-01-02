@@ -92,11 +92,7 @@ impl<O: Output> Studio<O> {
         }
         let over = self.over(point);
         // A pack is added to the instruments, wherever it is dropped.
-        let is_pack = |path: &PathBuf| {
-            let ending = path.extension();
-            ending.is_some_and(|ending| ending.eq_ignore_ascii_case("zip"))
-        };
-        let (packs, paths): (Vec<_>, Vec<_>) = paths.into_iter().partition(is_pack);
+        let (packs, paths): (Vec<_>, Vec<_>) = paths.into_iter().partition(|path| is_pack(path));
         let (midi, paths): (Vec<_>, Vec<_>) =
             paths.into_iter().partition(|path| drop::is_midi(path));
         let only_others = paths.is_empty() && !(packs.is_empty() && midi.is_empty());
@@ -191,9 +187,19 @@ impl<O: Output> Studio<O> {
         let Some(mut hovering) = self.hovering.take() else {
             return;
         };
-        let (mut plan, mut label) = drop::plan(self.song(), &hovering.files, over, can_keep);
+        // Packs and MIDI files go their own way when they are let go, so the label is
+        // about the others.
+        let paths = &hovering.files.paths;
+        let others = paths
+            .iter()
+            .filter(|path| !drop::is_midi(path) && !is_pack(path));
+        let others: Vec<_> = others.cloned().collect();
+        let files =
+            (!others.is_empty() && others.len() < paths.len()).then(|| drop::Files::new(others));
+        let files = files.as_ref().unwrap_or(&hovering.files);
+        let (mut plan, mut label) = drop::plan(self.song(), files, over, can_keep);
         if matches!(plan, Plan::Clip(..) | Plan::SoundTracks(..))
-            && let Some(why) = self.why_too_much(&hovering.files.paths)
+            && let Some(why) = self.why_too_much(&files.paths)
         {
             (plan, label) = (Plan::Nothing, why);
         }
@@ -1087,6 +1093,11 @@ pub fn silent_text(silent: &[Silent]) -> Option<String> {
             names.len()
         ),
     })
+}
+
+fn is_pack(path: &Path) -> bool {
+    let ending = path.extension();
+    ending.is_some_and(|ending| ending.eq_ignore_ascii_case("zip"))
 }
 
 /// The seconds and samples of these files, counting each file once.

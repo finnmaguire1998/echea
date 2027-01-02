@@ -16,6 +16,7 @@ use std::{
         mpsc::{self, Receiver, Sender},
     },
     thread,
+    time::SystemTime,
 };
 
 use fq_compiler::Sounds;
@@ -190,6 +191,8 @@ pub struct Loader {
     /// it cannot be.
     lengths: BTreeMap<PathBuf, Option<Result<Length, String>>>,
     measuring: usize,
+    /// How each file that was refused looked then.
+    refused: BTreeMap<PathBuf, Stamp>,
     /// Every sound in `sounds` and its length, from the oldest.
     known: Vec<(Key, u64)>,
     troubles: BTreeMap<Key, Trouble>,
@@ -217,6 +220,7 @@ impl Loader {
             overviews: BTreeMap::new(),
             lengths: BTreeMap::new(),
             measuring: 0,
+            refused: BTreeMap::new(),
             known: Vec::new(),
             troubles: BTreeMap::new(),
             #[cfg(test)]
@@ -241,7 +245,12 @@ impl Loader {
 
     /// How many seconds this file lasts. The first call asks the thread to find out.
     pub fn length(&mut self, path: &Path) -> Option<f64> {
-        if let Some(found) = self.lengths.get(path) {
+        // A file that was refused may have been mended since.
+        let stale = matches!(self.lengths.get(path), Some(Some(Err(_))))
+            && self.refused.get(path) != Some(&stamp(path));
+        if let Some(found) = self.lengths.get(path)
+            && !stale
+        {
             return found
                 .as_ref()
                 .and_then(|found| found.as_ref().ok())
@@ -482,6 +491,7 @@ impl Loader {
         self.brought.clear();
         self.loading.clear();
         self.lengths.clear();
+        self.refused.clear();
         self.measuring = 0;
         self.troubles.clear();
         self.known.clear();
@@ -547,6 +557,9 @@ impl Loader {
             }
             Done::Measured(path, length) => {
                 self.measuring = self.measuring.saturating_sub(1);
+                if length.is_err() {
+                    self.refused.insert(path.clone(), stamp(&path));
+                }
                 self.lengths.insert(path, Some(length));
             }
             Done::Added(result) => {
@@ -873,6 +886,14 @@ fn decode(bytes: &[u8]) -> Result<(u32, Ready), Refused> {
 /// The longest a file on the timeline can be, at whatever rate it was recorded. One at a
 /// higher rate than 48,000 reaches the limit on its samples first.
 pub const LONGEST_SECONDS: u32 = 600;
+
+/// A file's size and when it was last written, to see whether it has changed.
+type Stamp = Option<(u64, SystemTime)>;
+
+fn stamp(path: &Path) -> Stamp {
+    let about = fs::metadata(path).ok()?;
+    Some((about.len(), about.modified().ok()?))
+}
 
 /// What measuring a file found.
 pub struct Length {
