@@ -107,6 +107,10 @@ impl PianoRoll {
 
     pub(super) fn is_named_row(&self, row: usize) -> bool {
         let height = self.down.scale();
+        // Few rows, or boxes, are no use without their names.
+        if height >= NAMED_ROW && (self.shows_used() || self.shows_steps()) {
+            return true;
+        }
         match self.scale_key {
             Some(key) if !self.is_drums() => {
                 let above = |pitch: u8| (pitch % 12 + 12 - key.root()) % 12;
@@ -120,13 +124,14 @@ impl PianoRoll {
         }
     }
 
-    /// Hides the rows outside the key, or shows them again, around what was in the middle.
-    /// A row with a note on it always shows.
-    pub(super) fn show_key_rows(&mut self) {
+    /// Hides the rows that are not in use, or outside the key, or shows them again, around
+    /// what was in the middle. A row with a note on it always shows.
+    pub(super) fn show_pitched_rows(&mut self) {
         if self.is_drums() {
             return;
         }
         let rows = match self.scale_key {
+            _ if self.shows_used() => self.used_rows(),
             Some(key) if self.only_key => {
                 let mut shown = 0;
                 let of_key = (0..=MIDI_MAX).filter(|pitch| key.contains(*pitch));

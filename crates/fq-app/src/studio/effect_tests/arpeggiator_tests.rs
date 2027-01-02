@@ -44,7 +44,16 @@ fn it_is_added_before_the_instrument_and_everything_on_it_can_be_used() {
             let controls = t.studio.sound_panel.controls();
             let controls: Vec<_> = controls.map(|(id, p)| (id, p.name.to_string())).collect();
             let names: Vec<_> = controls.iter().map(|(_, name)| name.as_str()).collect();
-            let expected = ["Order", "Speed", "Range", "Note length", "Keep going"];
+            let expected = [
+                "Order",
+                "Speed",
+                "Range",
+                "Note length",
+                "Keep going",
+                "Start at step",
+                "Each note plays",
+                "Fade",
+            ];
             assert_eq!(names, expected);
             for (id, name) in controls {
                 t.reach(id);
@@ -184,4 +193,61 @@ fn held_keys_are_played_one_by_one_and_end_when_it_goes() {
     t.do_to(0, REMOVE, Mouse);
     t.wait(48_000);
     assert_eq!(t.listen(4_800), 0.0, "the keys are still held");
+}
+
+#[test]
+fn a_letter_with_shift_joins_the_arpeggio_that_keeps_going() {
+    // "Pitch from keys" with no note chosen changes nothing, so it must not be in the way.
+    for pitching in [false, true] {
+        shift_joins(pitching);
+    }
+}
+
+fn shift_joins(pitching: bool) {
+    let mut t = Test::with_effects(0);
+    t.studio
+        .run(ActionId::AddEffect(ON_NOTES.1), false, &mut t.text);
+    let keep = ControlId(arpeggiator::KEEP_GOING.0);
+    let id = t.effects()[0].0;
+    t.studio.apply(Command::SetControl(id, keep, Some(1.0)));
+    t.command_shift_k();
+    if pitching {
+        let action = ActionId::Note(crate::piano_roll::NoteAction::PitchFromKeys);
+        t.studio.run(action, false, &mut t.text);
+        assert!(t.studio.roll().takes_pitches() && !t.studio.roll().has_chosen());
+    }
+    // One after another, each joining what goes on.
+    t.tap('a');
+    t.studio.set_shift(true);
+    t.tap('d');
+    t.tap('a');
+    // Only the E is left, and taking it away too stops the arpeggio.
+    assert!(t.listen(24_000) > 0.01);
+    t.tap('d');
+    t.wait(48_000);
+    assert_eq!(t.listen(4_800), 0.0);
+}
+
+#[test]
+fn a_note_held_in_the_view_starts_no_arpeggio_that_goes_on() {
+    let mut t = Test::new();
+    t.studio
+        .run(ActionId::AddEffect(ON_NOTES.1), false, &mut t.text);
+    let keep = ControlId(arpeggiator::KEEP_GOING.0);
+    let id = t.effects()[0].0;
+    t.studio.apply(Command::SetControl(id, keep, Some(1.0)));
+    t.click(60, 0);
+    t.wait(48_000);
+    assert_eq!(t.listen(4_800), 0.0, "adding a note leaves nothing playing");
+    let cell = t.cell(60, 0);
+    let point = [cell.x + cell.w / 2.0, cell.y + cell.h / 2.0];
+    t.send(Event::PointerDown {
+        point,
+        clicks: 1,
+        modifiers: Modifiers::default(),
+    });
+    assert!(t.listen(24_000) > 0.01, "it is heard while it is held");
+    t.send(Event::PointerUp { point });
+    t.wait(48_000);
+    assert_eq!(t.listen(4_800), 0.0);
 }

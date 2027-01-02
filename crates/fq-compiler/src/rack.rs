@@ -904,6 +904,8 @@ mod tests {
                     }
                     DeviceEvent::Cut => log.cuts.push(at),
                     DeviceEvent::SetParameter { .. }
+                    | DeviceEvent::Join { .. }
+                    | DeviceEvent::LetGoKept
                     | DeviceEvent::Bend { .. }
                     | DeviceEvent::Wheel { .. }
                     | DeviceEvent::MoveNote { .. } => {}

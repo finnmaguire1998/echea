@@ -121,7 +121,9 @@ impl OneDrum {
             DeviceEvent::NoteOff { .. }
             | DeviceEvent::Bend { .. }
             | DeviceEvent::Wheel { .. }
-            | DeviceEvent::MoveNote { .. } => {}
+            | DeviceEvent::MoveNote { .. }
+            | DeviceEvent::Join { .. }
+            | DeviceEvent::LetGoKept => {}
             DeviceEvent::Cut => drum.cut(),
         }
     }

@@ -2000,7 +2000,7 @@ mod tests {
                 let kind = MoveKind::ALL[below(3) as usize];
                 let new = new.with_moves(kind, [(below(3) as i64, below(2) as i16)]);
                 let timing = (below(2) == 0).then(|| Timing {
-                    grid: GridSize::ALL[below(9) as usize],
+                    grid: GridSize::ALL[below(GridSize::ALL.len() as u64) as usize],
                     strength: 1 + below(100) as u8,
                 });
                 let new = new.with_timing(timing);

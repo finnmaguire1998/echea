@@ -8,6 +8,7 @@ mod card;
 mod carry_over;
 mod chain;
 mod check_window;
+mod choose_panel;
 mod click_file;
 mod clip_drag;
 mod cloud_picture;
@@ -54,6 +55,8 @@ mod movement;
 mod muted_file;
 mod new_sound_file;
 mod note_edits;
+mod note_rules;
+mod note_values;
 mod options;
 mod outputs;
 mod pack_window;
@@ -1088,6 +1091,9 @@ impl ApplicationHandler<Message> for App {
                 let scale = zoom::scale(pane.window.scale_factor(), pane.zoom);
                 let events = pane.input.translate(event, scale, Instant::now());
                 let held = pane.input.held();
+                if let WindowEvent::ModifiersChanged(held) = &event {
+                    self.studio.set_shift(held.state().shift_key());
+                }
                 for event in events {
                     self.take_input(place, event);
                 }

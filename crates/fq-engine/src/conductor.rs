@@ -891,6 +891,8 @@ mod tests {
                     DeviceEvent::SetParameter { .. } => log.changes += 1,
                     DeviceEvent::Bend { .. }
                     | DeviceEvent::Wheel { .. }
+                    | DeviceEvent::Join { .. }
+                    | DeviceEvent::LetGoKept
                     | DeviceEvent::MoveNote { .. }
                     | DeviceEvent::Cut => {}
                 }

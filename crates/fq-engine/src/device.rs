@@ -115,6 +115,15 @@ pub enum DeviceEvent {
     },
     /// Ends every sounding note within 5 ms, without a click. Later notes are not affected.
     Cut,
+    /// The note that starts with this key next, on the same sample, adds its pitch to the
+    /// chord that keeps going, or takes it away if it is there. Only a
+    /// [`DeviceKind::Notes`] device is told this.
+    Join {
+        key: NoteKey,
+    },
+    /// Forgets the notes that go on although their keys came up, as when the keyboard that
+    /// played them is unplugged. Only a [`DeviceKind::Notes`] device is told this.
+    LetGoKept,
     /// How far all notes are bent, from -1 to 1 of the device's own range.
     Bend {
         amount: f32,

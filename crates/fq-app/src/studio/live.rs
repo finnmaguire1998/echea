@@ -1,6 +1,10 @@
 //! Playing with the letters and the on-screen keys, and recording what is played.
 
-use std::{collections::VecDeque, ops::Range, time::Duration};
+use std::{
+    collections::VecDeque,
+    ops::Range,
+    time::{Duration, Instant},
+};
 
 use fq_engine::player::{LiveAction, LiveKey, LiveNote, Played};
 use fq_model::{ClipId, Player, StepId, TrackId};
@@ -47,9 +51,19 @@ pub struct KeyChange {
 enum Source {
     Letter(Letter),
     Pointer,
+    /// A note that the pointer holds in the note view.
+    Roll,
     /// The pointer on a pad, while rubbing out.
     Pad,
 }
+
+/// A note held for less than this is a tap, which gets the short preview instead, because it
+/// would hardly be heard.
+const TAP: Duration = Duration::from_millis(30);
+
+/// Marks the keys of notes that are held in the note view. Like other previews, they are not
+/// remembered or recorded, and no note device or rubbing out takes them.
+const ROLL_KEYS: u64 = LiveKey::DIRECT;
 
 struct Held {
     source: Source,
@@ -81,6 +95,10 @@ pub struct Live {
     octaves: Vec<bool>,
     /// The notes that MIDI keyboards hold, as far as the engine has said, and their pitch.
     midi_held: Vec<(LiveKey, u8)>,
+    /// When the hold in the note view began, if there is one.
+    roll_held: Option<Instant>,
+    /// What the note view asked to hear while a note was held.
+    pub(super) roll_heard: Option<(u8, u8)>,
     /// What rubbing out is doing.
     pub(super) rub: Rub,
     /// A recording of a set number of bars, while there is one.
@@ -129,7 +147,10 @@ impl Live {
 
     /// The keys that are down, one bit for each pitch.
     pub fn lit(&self) -> u128 {
-        let held = self.held.iter().map(|held| held.pitch);
+        // A note held in the note view is not a key that is played.
+        let held = self.held.iter();
+        let held = held.filter(|held| !matches!(held.source, Source::Roll));
+        let held = held.map(|held| held.pitch);
         let midi = self.midi_held.iter().map(|(_, pitch)| *pitch);
         held.chain(midi)
             .fold(0, |lit, pitch| lit | 1 << (pitch & 127))
@@ -380,21 +401,39 @@ impl<O: Output> Studio<O> {
         }
         let play = self.play();
         let velocity = self.keys().velocity();
+        // With Shift, the note joins or leaves an arpeggio that keeps going. While keys give
+        // pitches to notes, Shift is for that.
+        let pitches = self.roll().takes_pitches() && self.roll().has_chosen();
+        let mark = if self.shift && !pitches {
+            LiveKey::JOINS
+        } else {
+            0
+        };
+        let mut first = None;
         for &pitch in self.live.player.press(play, pressed).pitches() {
-            let key = LiveKey(self.live.next_key);
-            self.live.next_key = self.live.next_key.wrapping_add(1);
-            let action = LiveAction::Start { pitch, velocity };
-            let note = LiveNote {
-                key,
-                time_nanos: self.live.input_time,
-                action,
-            };
-            if self.sound.play_live(note, self.history.song()) {
-                self.live.held.push(Held { source, key, pitch });
-                self.show_played(pitch);
-            }
+            first.get_or_insert(pitch);
+            self.sound_live(source, pitch, velocity, mark);
         }
         self.played(play, pressed);
+        if let Some(pitch) = first {
+            self.pitch_from_key(pitch);
+        }
+    }
+
+    /// Starts one live note, with these marks on its key.
+    fn sound_live(&mut self, source: Source, pitch: u8, velocity: u8, mark: u64) {
+        let key = LiveKey(self.live.next_key | mark);
+        self.live.next_key = self.live.next_key.wrapping_add(1);
+        let action = LiveAction::Start { pitch, velocity };
+        let note = LiveNote {
+            key,
+            time_nanos: self.live.input_time,
+            action,
+        };
+        if self.sound.play_live(note, self.history.song()) {
+            self.live.held.push(Held { source, key, pitch });
+            self.show_played(pitch);
+        }
     }
 
     /// Whether something is being dragged. Playing the on-screen keys does not count.
@@ -421,6 +460,41 @@ impl<O: Output> Studio<O> {
             };
             self.sound.play_live(note, self.history.song());
         }
+    }
+
+    /// Holds the note that the pointer holds in the note view, for as long as it does. While
+    /// recording, it only gets the short preview, so that it is not taken down. Returns whether
+    /// a note is held.
+    pub(super) fn follow_held_note(&mut self) -> bool {
+        let recording = self.live.is_recording();
+        let wanted = self.roll().held_note().filter(|_| !recording);
+        let held = self.live.held.iter();
+        let mut held = held.filter(|held| matches!(held.source, Source::Roll));
+        let now = held.next().map(|held| held.pitch);
+        if now != wanted.map(|(pitch, _)| pitch) {
+            match wanted {
+                Some((pitch, velocity)) => {
+                    // A drag to another pitch carries on one hold.
+                    if now.is_none() {
+                        self.live.roll_held = Some(Instant::now());
+                        self.live.roll_heard = None;
+                    }
+                    // Its last release may have been lost.
+                    self.end_live(Source::Roll, self.live.input_time);
+                    self.sound_live(Source::Roll, pitch, velocity, ROLL_KEYS);
+                }
+                None => {
+                    self.end_live(Source::Roll, self.live.input_time);
+                    let since = self.live.roll_held.take();
+                    let tap = since.is_some_and(|since| since.elapsed() < TAP);
+                    let heard = self.live.roll_heard.take().filter(|_| tap);
+                    if let Some((pitch, velocity)) = heard {
+                        self.sound.preview(pitch, velocity, self.history.song());
+                    }
+                }
+            }
+        }
+        wanted.is_some()
     }
 
     /// Holds or lets go of a pad's note, which only rubbing out does.
@@ -481,6 +555,8 @@ impl<O: Output> Studio<O> {
         self.stop_rubbing();
         // Before anything is recorded, so that it is heard where it was asked for.
         self.take_back_output();
+        // Recording goes on past the chosen notes, with everything to be heard.
+        self.end_chosen();
         self.live.forget_messages();
         self.new_run();
         self.live.added.clear();
@@ -506,6 +582,7 @@ impl<O: Output> Studio<O> {
             // The app is closing, or it is already known that there is no sound.
             self.stop_recording();
         }
+        self.stop_pitching_to_record();
     }
 
     pub(super) fn stop_recording(&mut self) {
@@ -548,12 +625,20 @@ impl<O: Output> Studio<O> {
             let ends_run = match news {
                 LiveNews::Played(track, played) => {
                     if let Played::Note { note, .. } = played
+                        && note.key.0 & ROLL_KEYS != 0
+                        && !MIDI_KEYS.contains(&note.key.0)
+                    {
+                        continue;
+                    }
+                    if let Played::Note { note, .. } = played
                         && MIDI_KEYS.contains(&note.key.0)
                     {
                         self.live.follow_midi_note(note);
                         self.sound.midi_used();
                         if self.holds_sound() {
                             self.note_message = Some(NO_NOTES_HERE.into());
+                        } else if let LiveAction::Start { pitch, .. } = note.action {
+                            self.pitch_from_key(pitch);
                         }
                     }
                     // A track of sound has no notes to record, rub out or keep.

@@ -1296,6 +1296,17 @@ impl Band {
         member.map_or(Ok(()), |member| member.player.end_live(keys, time_nanos))
     }
 
+    /// As [`end_live`](Self::end_live) on every track, for a keyboard that has gone. It may
+    /// have left an arpeggio going on a track that it played before.
+    pub fn end_live_everywhere(
+        &mut self,
+        keys: RangeInclusive<u64>,
+        time_nanos: u64,
+    ) -> Result<(), PlayerBusy> {
+        let mut members = self.members.iter_mut();
+        members.try_for_each(|member| member.player.end_live(keys.clone(), time_nanos))
+    }
+
     /// Does the same, and then gives the queue back to its keeper, for another track.
     pub fn stop_listening(
         &mut self,
@@ -2263,6 +2274,8 @@ mod tests {
                         assert!(log.down.remove(&key).is_some());
                     }
                     DeviceEvent::SetParameter { .. }
+                    | DeviceEvent::Join { .. }
+                    | DeviceEvent::LetGoKept
                     | DeviceEvent::Bend { .. }
                     | DeviceEvent::Wheel { .. }
                     | DeviceEvent::MoveNote { .. }
@@ -2520,7 +2533,7 @@ mod tests {
         for _ in 0..10_000 {
             let track = [bass, melody][random.below(2) as usize];
             let timing = (random.below(4) > 0).then(|| Timing {
-                grid: GridSize::ALL[random.below(9) as usize],
+                grid: GridSize::ALL[random.below(GridSize::ALL.len() as u64) as usize],
                 strength: 1 + random.below(100) as u8,
             });
             song.apply(Command::SetTiming(clip(&song, track), timing))
@@ -5466,6 +5479,35 @@ mod tests {
         assert!(kept.0.len() < once.0.len() + RATE as usize / 2);
         song.apply(Command::SwitchEffect(effect, false)).unwrap();
         assert!(export(&song) != once, "it is heard");
+    }
+
+    #[test]
+    fn an_arpeggio_with_the_new_dials_exports_as_it_plays() {
+        let (mut song, _) = chord_and_steps();
+        let track = first(&song);
+        let effect = song.track(track).unwrap().effects().next().unwrap().0;
+        let synth = |_, _: &Track| Box::new(fq_devices::synth::Synth::new()) as Box<dyn Device>;
+        let export = |song: &Song| {
+            let sounds = Sounds::default();
+            crate::render_to_end(song, &sounds, synth, RATE, &mut |_| true)
+                .unwrap()
+                .unwrap()
+        };
+        let plain = export(&song);
+        for (dial, value) in [
+            (arpeggiator::START, 1.0),
+            (arpeggiator::REPEATS, 2.0),
+            (arpeggiator::FADE, 40.0),
+        ] {
+            let set = Command::SetControl(effect, ControlId(dial.0), Some(value));
+            song.apply(set).unwrap();
+        }
+        let file = export(&song);
+        assert!(file != plain, "the dials are heard");
+        let frames = file.0.len().min(RATE as usize);
+        let heard = render_offline(&song, &Sounds::default(), 0, synth, RATE, 256, frames);
+        let (left, right) = heard.unwrap();
+        assert!(file.0[..frames] == left[..] && file.1[..frames] == right[..]);
     }
 
     /// Whether keys are held or in the song, and the arpeggiator keeps going or not.

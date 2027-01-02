@@ -63,7 +63,7 @@ fn choosing_from_the_menu_turns_it_on_and_off() {
         (0..item).for_each(|_| t.key(Key::Down));
         t.key(Key::Enter);
     };
-    choose(&mut t, 10);
+    choose(&mut t, 11);
     assert!(face(&t).starts_with("Auto 1/"), "{}", face(&t));
     assert!(face(&t).ends_with('T'), "{}", face(&t));
     choose(&mut t, 2);
@@ -133,7 +133,7 @@ fn finer_and_coarser_step_from_the_size_in_use_and_turn_it_off() {
 #[test]
 fn there_is_nothing_finer_than_the_finest() {
     let mut t = Test::new();
-    run(&mut t, ActionId::Grid(GridSize::ThirtySecond));
+    run(&mut t, ActionId::Grid(GridSize::SixtyFourth));
     assert!(t.studio.refusal(ActionId::FinerGrid).is_some());
     assert!(t.studio.refusal(ActionId::CoarserGrid).is_none());
     run(&mut t, ActionId::Grid(GridSize::Bar));

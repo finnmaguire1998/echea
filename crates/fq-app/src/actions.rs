@@ -26,7 +26,7 @@ use crate::{
     move_lane::Lane,
     pads::{Choice as PadChoice, Way},
     part_length,
-    piano_roll::NoteAction,
+    piano_roll::{NoteAction, RowChoice},
     reshape::ToolKind,
     row_height::Height,
     swing,
@@ -206,6 +206,8 @@ pub enum ActionId {
     SoundWindow,
     Expand,
     ShowKeys,
+    /// Whether the status line names the chords that are played.
+    NameChords,
     /// Show or hide the Instruments panel.
     Instruments,
     /// Show the panel's tab of the user's own files.
@@ -229,6 +231,10 @@ pub enum ActionId {
     Quieter,
     /// Boxes to click a beat together, on a drum track.
     Steps,
+    /// Shows only the note rows in use, or all of them.
+    Rows(bool),
+    /// A row above those in use, or below.
+    AddRow(bool),
     /// Whether one click adds a note.
     Draw,
     Snap,
@@ -379,6 +385,7 @@ pub fn all() -> Vec<ActionId> {
         ClearPeak,
         Expand,
         ShowKeys,
+        NameChords,
         Instruments,
         ShowFiles,
         SearchPanel,
@@ -394,6 +401,9 @@ pub fn all() -> Vec<ActionId> {
         MatchMac,
         RestoreShortcuts,
         Note(NoteAction::ChooseAll),
+        Note(NoteAction::Choose),
+        Note(NoteAction::ChooseRow),
+        Note(NoteAction::AddRow),
         Note(NoteAction::Cut),
         Note(NoteAction::Copy),
         Note(NoteAction::Paste),
@@ -408,8 +418,13 @@ pub fn all() -> Vec<ActionId> {
         Note(NoteAction::StretchShorter),
         Note(NoteAction::EditLane),
         Note(NoteAction::ToKey),
+        Note(NoteAction::PlayChosen),
+        Note(NoteAction::ShowOthers),
+        Note(NoteAction::SwitchPart),
+        Note(NoteAction::PitchFromKeys),
         Note(NoteAction::OpenUp),
         Note(NoteAction::MarkCrowded),
+        Note(NoteAction::Tidy),
         Note(NoteAction::Chords),
         Note(NoteAction::ChordSize),
         Note(NoteAction::ChordTurn),
@@ -419,12 +434,22 @@ pub fn all() -> Vec<ActionId> {
         Louder,
         Quieter,
         Note(NoteAction::Quantise),
+        Note(NoteAction::Row(RowChoice::Earlier)),
+        Note(NoteAction::Row(RowChoice::Later)),
+        Note(NoteAction::Row(RowChoice::Fill(2))),
+        Note(NoteAction::Row(RowChoice::Fill(4))),
+        Note(NoteAction::Row(RowChoice::Fill(8))),
+        Note(NoteAction::Row(RowChoice::Clear)),
         Timing(None),
         Timing(Some(50)),
         Timing(Some(75)),
         Timing(Some(100)),
         Note(NoteAction::Reshape),
         Steps,
+        Rows(false),
+        Rows(true),
+        AddRow(true),
+        AddRow(false),
         Draw,
         Snap,
     ];
@@ -564,6 +589,7 @@ impl ActionId {
             Self::ClearPeak => "view.clear_peak",
             Self::Expand => "view.expand",
             Self::ShowKeys => "view.keys",
+            Self::NameChords => "view.chord_names",
             Self::Instruments => "view.instruments",
             Self::ShowFiles => "view.files",
             Self::SearchPanel => "view.search_panel",
@@ -580,6 +606,10 @@ impl ActionId {
             Self::Louder => "notes.louder",
             Self::Quieter => "notes.quieter",
             Self::Steps => "notes.steps",
+            Self::Rows(false) => "notes.all_rows",
+            Self::Rows(true) => "notes.used_rows",
+            Self::AddRow(true) => "notes.add_row_above",
+            Self::AddRow(false) => "notes.add_row_below",
             Self::Draw => "notes.draw",
             Self::Snap => "notes.snap",
             Self::ShowLane(lane) => match lane {
@@ -599,8 +629,10 @@ impl ActionId {
                 NoteAction::SwitchOff => "notes.switch_off",
                 NoteAction::Join => "notes.join",
                 NoteAction::ToKey => "notes.to_key",
+                NoteAction::PitchFromKeys => "notes.pitch_from_keys",
                 NoteAction::OpenUp => "notes.open_up",
                 NoteAction::MarkCrowded => "notes.mark_crowded",
+                NoteAction::Tidy => "notes.tidy",
                 NoteAction::Chords => "notes.chords",
                 NoteAction::ChordSize => "notes.chord_size",
                 NoteAction::ChordTurn => "notes.chord_turn",
@@ -614,7 +646,21 @@ impl ActionId {
                 NoteAction::StretchShorter => "notes.stretch_shorter",
                 NoteAction::EditLane => "notes.edit_lane",
                 NoteAction::Quantise => "notes.quantise",
+                NoteAction::Row(choice) => match choice {
+                    RowChoice::Earlier => "notes.row_earlier",
+                    RowChoice::Later => "notes.row_later",
+                    RowChoice::Fill(2) => "notes.row_fill_2",
+                    RowChoice::Fill(4) => "notes.row_fill_4",
+                    RowChoice::Fill(_) => "notes.row_fill_8",
+                    RowChoice::Clear => "notes.row_clear",
+                },
                 NoteAction::Reshape => "notes.reshape",
+                NoteAction::Choose => "notes.choose",
+                NoteAction::ChooseRow => "notes.choose_row",
+                NoteAction::AddRow => "notes.add_row",
+                NoteAction::PlayChosen => "notes.play_chosen",
+                NoteAction::ShowOthers => "notes.show_other_tracks",
+                NoteAction::SwitchPart => "notes.switch_track",
             },
             Self::Timing(None) => "notes.timing_off",
             Self::Timing(Some(strength)) => return Some(format!("notes.timing_{strength}")),
@@ -768,6 +814,7 @@ impl ActionId {
             | Self::ClearPeak
             | Self::Expand
             | Self::ShowKeys
+            | Self::NameChords
             | Self::Instruments
             | Self::ShowFiles
             | Self::SearchPanel
@@ -785,6 +832,8 @@ impl ActionId {
             | Self::Louder
             | Self::Quieter
             | Self::Steps
+            | Self::Rows(_)
+            | Self::AddRow(_)
             | Self::Draw
             | Self::Snap
             | Self::ShowLane(_)
@@ -890,6 +939,7 @@ impl ActionId {
             Self::ClearPeak => "meter reset loud clip",
             Self::Expand => "bigger full",
             Self::ShowKeys => "piano keyboard",
+            Self::NameChords => "notes interval harmony status line",
             Self::Instruments => "panel browser sounds library presets",
             Self::ShowFiles => "folders samples browser",
             Self::SearchPanel => "find sounds samples folders",
@@ -903,7 +953,9 @@ impl ActionId {
             Self::MatchMac => "colours colors appearance system automatic light dark mode",
             Self::RestoreShortcuts => "reset default",
             Self::Louder | Self::Quieter => "velocity volume",
-            Self::Steps => "step sequencer drums beat pattern boxes",
+            Self::Steps => "step sequencer drums beat pattern boxes melody bass",
+            Self::Rows(_) => "hide unused empty note rows fold",
+            Self::AddRow(_) => "pitch note row",
             Self::Draw => "pencil click add notes mode",
             Self::Snap => "grid magnet",
             Self::ShowLane(lane) => match lane {
@@ -921,6 +973,7 @@ impl ActionId {
                 NoteAction::SwitchOff => "switch on mute unmute deactivate",
                 NoteAction::Join => "merge glue one",
                 NoteAction::ToKey => "scale fit in tune",
+                NoteAction::PitchFromKeys => "keyboard midi retune transpose play",
                 NoteAction::ClearMoves => "remove slide wobble vibrato",
                 NoteAction::OctaveUp => "higher transpose",
                 NoteAction::OctaveDown => "lower transpose",
@@ -928,7 +981,15 @@ impl ActionId {
                 NoteAction::StretchShorter => "faster squeeze scale half time",
                 NoteAction::EditLane => "sustain bend modulation move timing keyboard",
                 NoteAction::Quantise => "quantize timing tidy",
+                NoteAction::Tidy => "clean doubled double short stray mistakes",
+                NoteAction::Row(_) => "drum turn rotate shift repeat empty pattern",
                 NoteAction::Reshape => "transform change tools",
+                NoteAction::Choose => "select alike similar every loudness length",
+                NoteAction::ChooseRow => "select pitch note name drum",
+                NoteAction::AddRow => "select also more",
+                NoteAction::PlayChosen => "hear listen selection preview",
+                NoteAction::ShowOthers => "ghost faint tracks behind",
+                NoteAction::SwitchPart => "ghost faint go to track",
                 NoteAction::OpenUp | NoteAction::MarkCrowded => "muddy voicing low interval",
                 NoteAction::Chords | NoteAction::ChordSize => "chord harmony triad seventh",
                 NoteAction::ChordTurn => "chord inversion",
@@ -941,6 +1002,11 @@ impl ActionId {
             Self::ConnectKnob => "midi learn map controller link",
             Self::DisconnectKnob => "midi learn unmap unlink",
             Self::Reshape(kind) => kind.other_names(),
+            Self::Grid(GridSize::Five) => "snap step quintuplet fives five or seven",
+            Self::Grid(GridSize::Seven) => "snap step septuplet sevens five or seven",
+            Self::Grid(
+                GridSize::QuarterDotted | GridSize::EighthDotted | GridSize::SixteenthDotted,
+            ) => "snap step dot",
             Self::Grid(_) => "snap step",
             Self::AutoGrid(_) => "snap step zoom adaptive",
             Self::FinerGrid => "snap step smaller",
@@ -1120,10 +1186,19 @@ impl ActionId {
                 | NoteAction::StretchShorter
                 | NoteAction::EditLane
                 | NoteAction::ToKey
+                | NoteAction::PitchFromKeys
                 | NoteAction::ClearMoves
                 | NoteAction::Reshape
+                | NoteAction::Choose
+                | NoteAction::ChooseRow
+                | NoteAction::AddRow
+                | NoteAction::PlayChosen
+                | NoteAction::ShowOthers
+                | NoteAction::SwitchPart
                 | NoteAction::OpenUp
                 | NoteAction::MarkCrowded
+                | NoteAction::Tidy
+                | NoteAction::Row(_)
                 | NoteAction::Chords
                 | NoteAction::ChordSize
                 | NoteAction::ChordTurn
@@ -1300,6 +1375,7 @@ impl Keys {
             Key::Escape => " Esc",
             Key::Backspace => "⌫",
             Key::Delete => "⌦",
+            Key::F10 => " F10",
             Key::Character(letter) => &letter.to_uppercase().to_string(),
         };
         format!("{}⌘{name}", if shift { "⇧" } else { "" })
@@ -1613,6 +1689,7 @@ mod tests {
             "view.clear_peak",
             "view.expand",
             "view.keys",
+            "view.chord_names",
             "view.instruments",
             "view.files",
             "view.search_panel",
@@ -1628,6 +1705,9 @@ mod tests {
             "theme.match",
             "view.restore_shortcuts",
             "notes.choose_all",
+            "notes.choose",
+            "notes.choose_row",
+            "notes.add_row",
             "notes.cut",
             "notes.copy",
             "notes.paste",
@@ -1642,8 +1722,13 @@ mod tests {
             "notes.stretch_shorter",
             "notes.edit_lane",
             "notes.to_key",
+            "notes.play_chosen",
+            "notes.show_other_tracks",
+            "notes.switch_track",
+            "notes.pitch_from_keys",
             "notes.open_up",
             "notes.mark_crowded",
+            "notes.tidy",
             "notes.chords",
             "notes.chord_size",
             "notes.chord_turn",
@@ -1653,6 +1738,12 @@ mod tests {
             "notes.louder",
             "notes.quieter",
             "notes.quantise",
+            "notes.row_earlier",
+            "notes.row_later",
+            "notes.row_fill_2",
+            "notes.row_fill_4",
+            "notes.row_fill_8",
+            "notes.row_clear",
             "notes.timing_off",
             "notes.timing_50",
             "notes.timing_75",
@@ -1680,6 +1771,10 @@ mod tests {
             "reshape.add_notes",
             "reshape.drum_fill",
             "notes.steps",
+            "notes.all_rows",
+            "notes.used_rows",
+            "notes.add_row_above",
+            "notes.add_row_below",
             "notes.draw",
             "notes.snap",
             "notes.show_loudness",
@@ -1692,9 +1787,15 @@ mod tests {
             "grid.1/8",
             "grid.1/16",
             "grid.1/32",
+            "grid.1/64",
             "grid.1/4 triplet",
             "grid.1/8 triplet",
             "grid.1/16 triplet",
+            "grid.1/4 dotted",
+            "grid.1/8 dotted",
+            "grid.1/16 dotted",
+            "grid.5 to a beat",
+            "grid.7 to a beat",
             "grid.auto",
             "grid.auto triplets",
             "grid.finer",
@@ -1982,6 +2083,17 @@ mod tests {
         assert_eq!(words("Town Band"), "brass preset");
         assert_eq!(words("Winding Key"), "bells preset");
         assert_eq!(words("Slow Lift"), "effects preset");
+    }
+
+    #[test]
+    fn grids_are_found_by_everyday_and_usual_names() {
+        for (size, word) in [
+            (GridSize::Five, "quintuplet"),
+            (GridSize::Seven, "septuplet"),
+            (GridSize::EighthDotted, "dot"),
+        ] {
+            assert!(ActionId::Grid(size).search_words().contains(word));
+        }
     }
 
     #[test]

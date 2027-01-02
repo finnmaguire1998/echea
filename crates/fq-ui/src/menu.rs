@@ -70,6 +70,7 @@ pub struct MenuItem {
     disabled: bool,
     line_above: bool,
     ticked: bool,
+    under: Option<&'static str>,
 }
 
 impl MenuItem {
@@ -80,7 +81,20 @@ impl MenuItem {
             disabled: false,
             line_above: false,
             ticked: false,
+            under: None,
         }
+    }
+
+    /// Keeps it in a shorter list of its own, which a row of this name opens. Items under one
+    /// name must be next to each other. Its index in the menu stays what it was.
+    pub fn under(mut self, name: &'static str) -> Self {
+        self.under = Some(name);
+        self
+    }
+
+    /// The name of the shorter list that it is in, if it is in one.
+    pub fn list(&self) -> Option<&'static str> {
+        self.under
     }
 
     pub fn label(&self) -> &str {
@@ -202,7 +216,33 @@ impl Level {
 struct Shaped {
     label: TextLayout,
     shortcut: Option<TextLayout>,
+    /// The name of its shorter list, on the first item of that list.
+    list: Option<TextLayout>,
 }
+
+/// One row of an open menu.
+#[derive(Clone, Copy)]
+struct Row {
+    /// What is highlighted or chosen: see [`MenuButton::row_id`].
+    id: usize,
+    /// Measured from the top of the first row.
+    top: f32,
+    /// The item that it shows, or the first of the list that it opens or leaves.
+    item: usize,
+    kind: RowKind,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RowKind {
+    Item,
+    /// Opens a shorter list.
+    List,
+    /// Goes back from one.
+    Back,
+}
+
+/// The row that goes back from a shorter list.
+const BACK: usize = usize::MAX;
 
 /// The box of an open menu, with its shadow.
 pub(crate) fn raised(scene: &mut Scene, theme: Theme, rect: Rect) {
@@ -224,7 +264,10 @@ pub(crate) fn raised(scene: &mut Scene, theme: Theme, rect: Rect) {
 impl Shaped {
     fn width(&self) -> f32 {
         let shortcut = self.shortcut.as_ref();
-        self.label.width() + shortcut.map_or(0.0, |keys| SHORTCUT_GAP + keys.width())
+        let item = self.label.width() + shortcut.map_or(0.0, |keys| SHORTCUT_GAP + keys.width());
+        // The row of a list has an arrow beside its name.
+        let list = self.list.as_ref();
+        item.max(list.map_or(0.0, |name| name.width() + ARROW_GAP + ARROW))
     }
 }
 
@@ -267,7 +310,10 @@ pub struct MenuButton {
     note_face: Option<TextLayout>,
     shaped: Vec<Shaped>,
     open: bool,
-    /// What Enter would choose, or one past the last item for the level. Never a disabled item.
+    /// The shorter list that shows in place of the menu, by its name.
+    list: Option<&'static str>,
+    /// The row that Enter would choose, by its [`row_id`](Self::row_id). Never a disabled
+    /// item.
     highlighted: Option<usize>,
     /// How far down the menu is scrolled, in points. See [`Self::scroll_in`].
     scroll: f32,
@@ -311,6 +357,7 @@ impl MenuButton {
             note_face: None,
             shaped: Vec::new(),
             open: false,
+            list: None,
             highlighted: None,
             scroll: 0.0,
             reveal: None,
@@ -480,7 +527,7 @@ impl MenuButton {
         self.shaped.clear();
         self.set_chosen(None);
         // An open menu stays open, but what was highlighted may be gone.
-        (self.highlighted, self.reveal) = (None, None);
+        (self.highlighted, self.reveal, self.list) = (None, None, None);
         self.replaced = true;
         self.open &= !self.items.is_empty();
     }
@@ -521,29 +568,115 @@ impl MenuButton {
         self.is_choice || self.items.iter().any(|item| item.ticked)
     }
 
-    fn can_choose(&self, index: usize) -> bool {
-        self.items.get(index).is_some_and(|item| !item.disabled)
+    fn can_choose(&self, id: usize) -> bool {
+        match self.items.get(id) {
+            Some(item) => !item.disabled,
+            None => id == BACK || self.list_of(id).is_some(),
+        }
     }
 
-    /// Every item, with the top of its row measured from the first one's.
-    fn rows(&self) -> impl Iterator<Item = (usize, f32, &MenuItem)> {
+    /// What the row of the level is highlighted by.
+    fn level_id(&self) -> usize {
+        self.items.len()
+    }
+
+    /// The first item of the list that the row with this id opens.
+    fn list_of(&self, id: usize) -> Option<usize> {
+        let first = id.checked_sub(self.items.len() + 1)?;
+        self.items.get(first)?.under.map(|_| first)
+    }
+
+    /// What a row is highlighted by: the item's index, or for a list a number past them all.
+    fn row_id(&self, item: usize, kind: RowKind) -> usize {
+        match kind {
+            RowKind::Item => item,
+            RowKind::List => self.items.len() + 1 + item,
+            RowKind::Back => BACK,
+        }
+    }
+
+    /// The row that shows this item, which is that of its list if the menu shows it all.
+    fn row_showing(&self, index: usize) -> usize {
+        let name = self.items.get(index).and_then(|item| item.under);
+        match name {
+            Some(name) if self.list != Some(name) => {
+                let first = self.items.iter().position(|item| item.under == Some(name));
+                self.row_id(first.unwrap_or(index), RowKind::List)
+            }
+            _ => index,
+        }
+    }
+
+    /// Every row that shows now.
+    fn rows(&self) -> impl Iterator<Item = Row> + '_ {
+        let mut shown = Vec::new();
+        for (i, item) in self.items.iter().enumerate() {
+            let starts = i == 0 || self.items[i - 1].under != item.under;
+            match (self.list, item.under) {
+                (None, None) => shown.push((i, RowKind::Item)),
+                (None, Some(_)) if starts => shown.push((i, RowKind::List)),
+                (Some(open), Some(name)) if open == name => {
+                    if starts {
+                        shown.push((i, RowKind::Back));
+                    }
+                    shown.push((i, RowKind::Item));
+                }
+                _ => {}
+            }
+        }
+        let in_list = self.list.is_some();
         let mut next = 0.0;
-        self.items.iter().enumerate().map(move |(i, item)| {
-            let top = next + if item.line_above { LINE } else { 0.0 };
-            next = top + ROW;
-            (i, top, item)
+        shown.into_iter().map(move |(item, kind)| {
+            // A list has a line only under the way back.
+            let line = match kind {
+                RowKind::Back => false,
+                _ => !in_list && self.items[item].line_above,
+            };
+            let top = next + if line { LINE } else { 0.0 };
+            next = top + ROW + if kind == RowKind::Back { LINE } else { 0.0 };
+            Row {
+                id: self.row_id(item, kind),
+                top,
+                item,
+                kind,
+            }
         })
+    }
+
+    /// Opens a shorter list at its chosen item, or its first.
+    fn open_list(&mut self, first: usize, ctx: &mut EventCtx) {
+        self.list = self.items[first].under;
+        let in_list = |index: &usize| self.items[*index].under == self.list;
+        let chosen = self.chosen.filter(in_list);
+        let highlighted = chosen.or_else(|| {
+            let mut all = (0..self.items.len()).filter(in_list);
+            all.find(|index| self.can_choose(*index))
+        });
+        (self.highlighted, self.reveal, self.scroll) = (highlighted, highlighted, 0.0);
+        ctx.redraw();
+    }
+
+    /// Goes back to the whole menu, at the row of the list that was left.
+    fn close_list(&mut self, ctx: &mut EventCtx) {
+        let Some(name) = self.list.take() else {
+            return;
+        };
+        let first = self.items.iter().position(|item| item.under == Some(name));
+        let highlighted = first.map(|first| self.row_id(first, RowKind::List));
+        (self.highlighted, self.reveal, self.scroll) = (highlighted, highlighted, 0.0);
+        ctx.redraw();
     }
 
     /// The top of the level's row, measured like those of the items.
     fn level_top(&self) -> Option<f32> {
-        let above = self.rows().last().map_or(0.0, |(_, top, _)| top + ROW);
-        self.level.as_ref().map(|_| above + LINE)
+        let above = self.rows().last().map_or(0.0, |row| row.top + ROW);
+        let level = self.level.as_ref().filter(|_| self.list.is_none());
+        level.map(|_| above + LINE)
     }
 
     /// The height of every row and separator together.
     fn rows_height(&self) -> f32 {
-        let items = self.rows().last().map_or(0.0, |(_, top, _)| top + ROW);
+        let items = self.rows().last().map_or(0.0, |row| row.top + ROW);
         self.level_top().map_or(items, |top| top + ROW)
     }
 
@@ -579,9 +712,9 @@ impl MenuButton {
     /// tree decides that after layout, so work it out whenever it is needed.
     fn scroll_in(&self, height: f32) -> f32 {
         let mut scroll = self.scroll;
-        let top = |index| {
-            let item = self.rows().nth(index).map(|(_, top, _)| top);
-            item.or(self.level_top())
+        let top = |id| {
+            let row = self.rows().find(|row| row.id == id).map(|row| row.top);
+            row.or(self.level_top())
         };
         if let Some(top) = self.reveal.and_then(top) {
             scroll = scroll.min(top).max(top + ROW - height);
@@ -607,8 +740,8 @@ impl MenuButton {
         }
         let y = y + self.scroll_in(height);
         let mut rows = self.rows();
-        let (index, ..) = rows.find(|(_, top, _)| (*top..top + ROW).contains(&y))?;
-        Some(index).filter(|index| self.can_choose(*index))
+        let row = rows.find(|row| (row.top..row.top + ROW).contains(&y))?;
+        Some(row.id).filter(|id| self.can_choose(*id))
     }
 
     fn open(&mut self, highlighted: Option<usize>, ctx: &mut EventCtx) {
@@ -616,9 +749,12 @@ impl MenuButton {
             return;
         }
         self.open = true;
-        self.highlighted = highlighted;
+        self.list = None;
+        self.highlighted = highlighted.map(|index| self.row_showing(index));
         self.scroll = 0.0;
-        self.reveal = highlighted.or(self.chosen);
+        self.reveal = self
+            .highlighted
+            .or_else(|| self.chosen.map(|index| self.row_showing(index)));
         self.replaced = false;
         ctx.redraw();
     }
@@ -637,12 +773,18 @@ impl MenuButton {
         }
         if self.open {
             self.open = false;
-            self.highlighted = None;
+            (self.highlighted, self.list) = (None, None);
             ctx.redraw();
         }
     }
 
     fn choose(&mut self, index: usize, ctx: &mut EventCtx) {
+        if index == BACK {
+            return self.close_list(ctx);
+        }
+        if let Some(first) = self.list_of(index) {
+            return self.open_list(first, ctx);
+        }
         self.set_chosen(Some(index));
         self.shut(ctx);
         ctx.emit(Action::Chosen(index));
@@ -660,15 +802,15 @@ impl MenuButton {
         self.settle(ctx.popup());
         self.replaced = false;
         let level = self.is_on_level(ctx.popup(), point);
-        let level = level.then_some(self.items.len());
+        let level = level.then_some(self.level_id());
         self.highlight(self.item_at(ctx.popup(), point).or(level), ctx);
     }
 
     /// Where a key moves the highlight, among the items that can be chosen.
     fn next(&self, key: Key, popup: Option<Rect>) -> Option<usize> {
-        let rows = self.rows().filter(|(_, _, item)| !item.disabled);
-        let level = self.level_top().map(|top| (self.items.len(), top));
-        let rows: Vec<_> = rows.map(|(i, top, _)| (i, top)).chain(level).collect();
+        let rows = self.rows().filter(|row| self.can_choose(row.id));
+        let level = self.level_top().map(|top| (self.level_id(), top));
+        let rows: Vec<_> = rows.map(|row| (row.id, row.top)).chain(level).collect();
         let last = rows.len().checked_sub(1)?;
         let now = self.highlighted;
         let now = now.and_then(|now| rows.iter().position(|(i, _)| *i == now));
@@ -696,8 +838,12 @@ impl MenuButton {
 
     /// A key while the menu is open.
     fn key(&mut self, key: Key, repeat: bool, ctx: &mut EventCtx) {
-        let on_level = self.level.is_some() && self.highlighted == Some(self.items.len());
+        let on_level = self.level.is_some() && self.highlighted == Some(self.level_id());
         match key {
+            Key::Left if self.list.is_some() => self.close_list(ctx),
+            Key::Right if let Some(first) = self.highlighted.and_then(|id| self.list_of(id)) => {
+                self.open_list(first, ctx);
+            }
             Key::Left if on_level => self.change_level(|level| level.value - LEVEL_STEP, ctx),
             Key::Right if on_level => self.change_level(|level| level.value + LEVEL_STEP, ctx),
             Key::Enter | Key::Space if on_level => {}
@@ -732,14 +878,14 @@ impl MenuButton {
         ]
     }
 
-    fn paint_row(&self, scene: &mut Scene, theme: Theme, row: Rect, index: usize) {
-        let (item, shaped) = (&self.items[index], &self.shaped[index]);
-        let highlighted = self.highlighted == Some(index);
+    fn paint_row(&self, scene: &mut Scene, theme: Theme, row: Rect, shown: Row) {
+        let (item, shaped) = (&self.items[shown.item], &self.shaped[shown.item]);
+        let highlighted = self.highlighted == Some(shown.id);
         if highlighted {
             let area = Rect::new(row.x + INSET, row.y, row.w - 2.0 * INSET, row.h);
             scene.fill(area, look::RADIUS - INSET, theme.selection());
         }
-        let label = if item.disabled {
+        let label = if item.disabled && shown.kind == RowKind::Item {
             theme.faint_text()
         } else {
             theme.text()
@@ -747,10 +893,33 @@ impl MenuButton {
         let mut left = row.x + look::PADDING;
         let mut right = row.x + row.w - look::PADDING;
         if self.has_ticks() {
-            if item.ticked || self.chosen == Some(index) {
+            let chosen = self.chosen.map(|index| self.items[index].under);
+            let ticked = match shown.kind {
+                RowKind::Item => item.ticked || self.chosen == Some(shown.item),
+                RowKind::List => chosen == Some(item.under),
+                RowKind::Back => false,
+            };
+            if ticked {
                 tick(scene, [left, row.y + (row.h - TICK) / 2.0], label);
             }
             left += TICK + TICK_GAP;
+        }
+        if let (Some(name), false) = (&shaped.list, shown.kind == RowKind::Item) {
+            let middle = row.y + row.h / 2.0;
+            let points = if shown.kind == RowKind::List {
+                right -= ARROW;
+                [[right + 2.0, -4.0], [right + 6.0, 0.0], [right + 2.0, 4.0]]
+            } else {
+                let at = left;
+                left += ARROW + ARROW_GAP;
+                [[at + 6.0, -4.0], [at + 2.0, 0.0], [at + 6.0, 4.0]]
+            };
+            scene.push(Primitive::Triangle {
+                corners: points.map(|[x, y]| [x, middle + y]),
+                rounding: 1.0,
+                color: theme.faint_text(),
+            });
+            return cut_text(scene, name, left, right, row, label);
         }
         if let Some(keys) = &shaped.shortcut {
             right -= keys.width();
@@ -859,9 +1028,17 @@ impl Widget for MenuButton {
         if self.open {
             if self.shaped.is_empty() {
                 let mut shape = |text: &String| ctx.text.layout(text, look::TEXT, None);
-                let items = self.items.iter().map(|item| Shaped {
-                    label: shape(&item.label),
-                    shortcut: item.shortcut.as_ref().map(&mut shape),
+                let mut before = None;
+                let items = self.items.iter().map(|item| {
+                    let starts = std::mem::replace(&mut before, item.under) != item.under;
+                    Shaped {
+                        label: shape(&item.label),
+                        shortcut: item.shortcut.as_ref().map(&mut shape),
+                        list: item
+                            .under
+                            .filter(|_| starts)
+                            .map(|name| shape(&name.to_string())),
+                    }
                 });
                 self.shaped = items.collect();
             }
@@ -1114,21 +1291,25 @@ impl Widget for MenuButton {
         let view = Rect::new(rect.x, rect.y + INSET, rect.w, height);
         let scroll = self.scroll_in(height);
         scene.push_clip(view);
-        for (index, top, item) in self.rows() {
-            let y = view.y + top - scroll;
+        for row in self.rows() {
+            let y = view.y + row.top - scroll;
             if y >= view.y + view.h + LINE {
                 break;
             }
             if y + ROW <= view.y {
                 continue;
             }
-            if item.line_above {
+            let after_back = row.kind == RowKind::Item && self.list.is_some();
+            let first =
+                after_back && (row.item == 0 || self.items[row.item - 1].under != self.list);
+            let item_line = self.list.is_none() && self.items[row.item].line_above;
+            if item_line || first {
                 let line = Rect::new(rect.x + 1.0, y - LINE / 2.0 - 0.5, rect.w - 2.0, 1.0);
                 scene.fill(line, 0.0, theme.field_edge());
             }
             // Changes made since the last layout have no text yet.
-            if index < self.shaped.len() {
-                self.paint_row(scene, theme, Rect::new(rect.x, y, rect.w, ROW), index);
+            if row.item < self.shaped.len() {
+                self.paint_row(scene, theme, Rect::new(rect.x, y, rect.w, ROW), row);
             }
         }
         if let Some((level, top)) = self.level.as_ref().zip(self.level_top()) {
@@ -1142,7 +1323,7 @@ impl Widget for MenuButton {
             };
             let left = rect.x + look::PADDING + ticks;
             let row = Rect::new(rect.x, y, rect.w, ROW);
-            let highlighted = self.highlighted == Some(self.items.len());
+            let highlighted = self.highlighted == Some(self.level_id());
             level.paint(scene, theme, row, left, highlighted);
         }
         let whole = self.rows_height();
@@ -1220,6 +1401,79 @@ mod tests {
         }
         items[3].line_above = true;
         items
+    }
+
+    /// Items 2 and 3 are in a list called "More", after two that are not.
+    fn listed() -> Vec<MenuItem> {
+        let mut items = plain(4);
+        for item in &mut items[2..] {
+            *item = item.clone().under("More");
+        }
+        items[2].line_above = true;
+        items
+    }
+
+    fn button(f: &Fixture, id: WidgetId) -> &MenuButton {
+        f.tree.get(id).unwrap()
+    }
+
+    /// The items that the menu shows now, and `None` for the row of a list or the way back.
+    fn showing(f: &Fixture, id: WidgetId) -> Vec<Option<usize>> {
+        let rows = button(f, id).rows();
+        rows.map(|row| (row.kind == RowKind::Item).then_some(row.item))
+            .collect()
+    }
+
+    #[test]
+    fn a_list_opens_by_keyboard_and_keeps_the_index_of_each_item() {
+        let (mut f, id) = opened_at(PLACE, listed());
+        assert_eq!(showing(&f, id), [Some(0), Some(1), None]);
+        f.key(Key::End, NONE);
+        f.key(Key::Enter, NONE);
+        f.layout();
+        assert!(button(&f, id).is_open());
+        assert_eq!(showing(&f, id), [None, Some(2), Some(3)]);
+        f.key(Key::Down, NONE);
+        let outcome = f.key(Key::Enter, NONE);
+        assert_eq!(actions(outcome), [Action::Chosen(3)]);
+        assert!(!button(&f, id).is_open());
+    }
+
+    #[test]
+    fn left_and_the_first_row_go_back_from_a_list() {
+        let (mut f, id) = opened_at(PLACE, listed());
+        for back in [Key::Left, Key::Enter] {
+            f.key(Key::End, NONE);
+            f.key(Key::Right, NONE);
+            f.layout();
+            assert_eq!(showing(&f, id), [None, Some(2), Some(3)]);
+            if back == Key::Enter {
+                f.key(Key::Home, NONE);
+            }
+            f.key(back, NONE);
+            f.layout();
+            assert_eq!(showing(&f, id), [Some(0), Some(1), None]);
+            assert!(button(&f, id).is_open());
+        }
+        f.key(Key::Escape, NONE);
+        assert!(!button(&f, id).is_open());
+    }
+
+    #[test]
+    fn a_choice_in_a_list_shows_on_the_button_and_opens_at_the_list() {
+        let mut f = Fixture::new();
+        let id = f.add(MenuButton::choice("Size", listed(), Some(3)));
+        f.layout();
+        assert_eq!(button(&f, id).face_text(), "Item 3");
+        f.focus(id);
+        f.key(Key::Enter, NONE);
+        f.layout();
+        // Its list is lit, and opens at it.
+        f.key(Key::Enter, NONE);
+        f.layout();
+        assert_eq!(showing(&f, id), [None, Some(2), Some(3)]);
+        let outcome = f.key(Key::Enter, NONE);
+        assert_eq!(actions(outcome), [Action::Chosen(3)]);
     }
 
     fn output() -> MenuButton {
@@ -1377,7 +1631,8 @@ mod tests {
     fn row(f: &Fixture, id: WidgetId, index: usize) -> [f32; 2] {
         let (_, area) = f.tree.popup().expect("the menu is open");
         let menu = menu(f, id);
-        let (_, top, _) = menu.rows().nth(index).expect("the item exists");
+        let row = menu.rows().nth(index).expect("the item exists");
+        let top = row.top;
         let y = area.y + INSET + top + ROW / 2.0 - menu.scroll_in(room(area));
         [area.x + area.w / 2.0, y]
     }

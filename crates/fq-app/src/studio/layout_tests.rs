@@ -407,7 +407,9 @@ fn the_line_under_the_chosen_tab_is_on_the_rows_line() {
         Primitive::Quad { rect, fill, .. } if *fill == Theme::Charcoal.text() => Some(*rect),
         _ => None,
     });
-    let under = quads.find(|rect| rect.h == 1.0 && rect.x == tabs.x + 12.0);
+    // With this many tools the tabs move closer together, and the line starts further left.
+    let starts = tabs.x..=tabs.x + 12.0;
+    let under = quads.find(|rect| rect.h == 1.0 && starts.contains(&rect.x));
     let under = under.expect("the chosen tab has a line");
     assert_eq!((under.y, tabs.x), (line.y, crate::rail::WIDTH + 12.0));
     t.leave();
@@ -590,11 +592,23 @@ fn the_tools_sit_beside_expand() {
         snap,
         quantise,
         reshape,
+        choose_notes,
+        others,
         note_menu,
         expand,
         ..
     } = t.studio.ids;
-    let tools = [length, grid, draw, snap, quantise, reshape, note_menu];
+    let tools = [
+        length,
+        grid,
+        draw,
+        snap,
+        quantise,
+        reshape,
+        choose_notes,
+        others,
+        note_menu,
+    ];
     // There is something to quantise.
     t.click(60, 0);
     for (size, expands) in [((1280.0, 800.0), true), (SMALLEST, false)] {
@@ -602,12 +616,13 @@ fn the_tools_sit_beside_expand() {
         let rect = |id| t.studio.tree.rect(id);
         // The smallest window has no room for Reshape beside the tabs, so it is in More.
         let mut shown = tools.to_vec();
-        let mut widths = vec![92.0, 108.0, 28.0, 28.0, 70.0, 72.0, 28.0];
-        if !expands {
-            shown.remove(5);
-            widths.remove(5);
-            assert!(!t.is_visible(reshape));
-        }
+        let mut widths = vec![92.0, 108.0, 28.0, 28.0, 70.0, 72.0, 76.0, 100.0, 28.0];
+        // With the buttons for steps and rows as well, Choose and Other tracks are in the
+        // menu at the first window size, and Reshape too in the smallest one.
+        let folded = if expands { 6..8 } else { 5..8 };
+        shown.drain(folded.clone());
+        widths.drain(folded);
+        assert_eq!(t.is_visible(reshape), expands);
         assert_eq!(
             shown.iter().map(|id| rect(*id).w).collect::<Vec<_>>(),
             widths
@@ -627,9 +642,12 @@ fn the_tools_sit_beside_expand() {
             assert_eq!(rect(id).y, rect(tabs).y + 8.0);
         }
     }
-    // Reshape goes first and then Quantise, and both are in the menu then. After that, the
+    // Other tracks, Choose, the rows, Steps, Reshape and Quantise go first, in that order,
+    // and all are in the menu then. After that, the
     // one at the right goes first, and never over the tabs.
     // Before a tool that cannot be folded goes, the tabs close up as far as they can.
+    // The widest of these would open the list of instruments, which takes room.
+    t.close_instruments();
     t.resize((420.0, 420.0));
     let close = t.studio.tree.rect(tabs).w;
     t.resize((1280.0, 800.0));
@@ -644,32 +662,43 @@ fn the_tools_sit_beside_expand() {
         (close, 316.0),
         (usual, 394.0),
         (usual, 474.0),
+        // Steps and the choice of rows come back between Reshape and Choose. A window this
+        // wide also has the rail down its left side.
+        (usual, 742.0 + crate::rail::WIDTH),
+        (usual, 850.0 + crate::rail::WIDTH),
     ]
     .map(width);
-    let [one, two, three, four, five, six, all] = widths;
-    let shows = |shown: &str| [0, 1, 2, 3, 4, 5, 6].map(|i| &shown[i..=i] == "x");
+    let [one, two, three, four, five, six, seven, eight, all] = widths;
+    let shows = |shown: &str| [0, 1, 2, 3, 4, 5, 6, 7, 8].map(|i| &shown[i..=i] == "x");
     for (width, shown) in [
-        (all, "xxxxxxx"),
-        (all - 1.0, "xxxxx.x"),
-        (six, "xxxxx.x"),
-        (six - 1.0, "xxxx..x"),
-        (five, "xxxx..x"),
-        (five - 1.0, "xxxx..."),
-        (four, "xxxx..."),
-        (four - 1.0, "xxx...."),
-        (three, "xxx...."),
-        (three - 1.0, "xx....."),
-        (two, "xx....."),
-        (two - 1.0, "x......"),
-        (one, "x......"),
-        (one - 1.0, "......."),
-        (all, "xxxxxxx"),
+        (all, "xxxxxxxxx"),
+        (all - 1.0, "xxxxxxx.x"),
+        (eight, "xxxxxxx.x"),
+        (eight - 1.0, "xxxxxx..x"),
+        (seven, "xxxxxx..x"),
+        (seven - 1.0, "xxxxx...x"),
+        (six, "xxxxx...x"),
+        (six - 1.0, "xxxx....x"),
+        (five, "xxxx....x"),
+        (five - 1.0, "xxxx....."),
+        (four, "xxxx....."),
+        (four - 1.0, "xxx......"),
+        (three, "xxx......"),
+        (three - 1.0, "xx......."),
+        (two, "xx......."),
+        (two - 1.0, "x........"),
+        (one, "x........"),
+        (one - 1.0, "........."),
+        (all, "xxxxxxxxx"),
     ] {
         let shown = shows(shown);
         t.resize((width, 420.0));
         assert_eq!(tools.map(|id| t.is_visible(id)), shown, "{width}");
         let menu = t.studio.tree.get::<MenuButton>(note_menu).unwrap();
         let items = NoteAction::ALL.len() + usize::from(!shown[4]) + usize::from(!shown[5]);
+        // Steps and the four about rows go there before either.
+        let items = items + usize::from(!t.is_visible(t.studio.ids.steps));
+        let items = items + 4 * usize::from(!t.is_visible(t.studio.ids.rows));
         // And the four for Timing and the four for a MIDI keyboard's touch.
         assert_eq!(menu.items().len(), items + 8, "{width}");
     }
@@ -946,8 +975,8 @@ fn the_song_and_the_panel_share_the_height() {
     let mut t = Test::new();
     let Ids { song, roll, .. } = t.studio.ids;
     for (size, expanded, heights) in [
-        ((1280.0, 800.0), false, (184.0, 488.0)),
-        ((1280.0, 800.0), true, (28.0, 644.0)),
+        ((1280.0, 800.0), false, (184.0, 456.0)),
+        ((1280.0, 800.0), true, (28.0, 612.0)),
         (SMALLEST, false, (28.0, 264.0)),
         (SMALLEST, true, (28.0, 264.0)),
     ] {
@@ -1297,7 +1326,10 @@ fn tab_visits_everything_in_order() {
     let add = t.studio.tracks.list.add();
     let arrow = t.studio.tracks.list.arrow(0);
     let [strip_menu, strip_block] = t.studio.tracks.list.strip();
-    let length = t.studio.ids.length;
+    // The note is chosen, so the line above the grid has its values.
+    let [start, long, pitch, loudness] = t.studio.info.boxes;
+    let values = t.studio.info.values_button();
+    let (steps, length) = (t.studio.ids.steps, t.studio.ids.length);
     let search = t.studio.instruments.field();
     let [instruments, files] = [0, 1].map(|tab| t.studio.rail.button(tab));
     let sounds = t.studio.instruments.list();
@@ -1332,6 +1364,7 @@ fn tab_visits_everything_in_order() {
         block,
         divider,
         tabs,
+        steps,
         length,
         grid,
         draw,
@@ -1342,6 +1375,10 @@ fn tab_visits_everything_in_order() {
         own_window,
         expand,
         roll,
+        start,
+        long,
+        pitch,
+        loudness,
         show_keys,
         output,
     ];
@@ -1370,6 +1407,7 @@ fn tab_visits_everything_in_order() {
         note_menu,
         own_window,
         roll,
+        values,
         show_keys,
         output,
     ];
@@ -1379,7 +1417,12 @@ fn tab_visits_everything_in_order() {
         t.focus(output);
         for id in &order {
             t.key(Key::Tab);
-            assert_eq!(t.focused(), Some(*id));
+            assert_eq!(
+                t.focused(),
+                Some(*id),
+                "{size:?} at {:?} of {order:?}",
+                order.iter().position(|o| o == id)
+            );
             // The list of sounds is longer than its view, so its middle is out of sight.
             if *id == sounds {
                 let view = t.studio.tree.rect(t.studio.instruments.sounds_scroll());
@@ -1731,7 +1774,7 @@ fn loudness_shows_below_the_grid_when_there_is_room() {
     t.click(60, 0);
     // The height of the grid with the panel shared or expanded, without and with the keys.
     for (size, heights) in [
-        ((1280.0, 800.0), [[460.0, 356.0], [544.0, 440.0]]),
+        ((1280.0, 800.0), [[428.0, 324.0], [512.0, 408.0]]),
         // Below four rows, the bars give way.
         (SMALLEST, [[236.0, 132.0], [164.0, 132.0]]),
     ] {

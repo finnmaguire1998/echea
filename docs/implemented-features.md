@@ -112,18 +112,23 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 
 - Add a note with a double-click, or with a single click while Draw is on (⌘B).
 - Move a note by dragging it, or change its length by dragging an edge.
+- With Draw on, hold ⌥ and drag to paint a run of notes or drum hits, one on each step of the grid.
+- Drag, stretch, paste or add a note past the end of a part and the part grows to hold it, in whole bars, as one step to undo. It stops where the next part begins, and a part that repeats keeps its length. Scroll or zoom out past the end to see the next bar.
 - Right-click a note or a drum hit to cut, copy, duplicate or delete it. A note can also be cut in two there, joined, moved by an octave, quantised or reshaped.
 - Cut a note in two where the pointer is with an Option right-click.
 - Choose several notes by dragging a box across empty space, or with ⇧ and a click.
 - Choose all (⌘A), cut (⌘X), copy (⌘C), paste (⌘V), duplicate (⌘D) or delete (⌫).
 - Hold ⌥ while dragging to move copies.
+- "Rows: Used" shows only the pitches that have a note in the part, with "Add a row above" and "Add a row below". A part with no notes shows one octave from C3. Drum tracks always show every drum. In a small window, this is in "More".
+- On a synth or sampled track, "Steps" gives a box for each step and pitch: click to add or remove a note one step long. A longer note shows at its full length, and steps leave it as it is. In a small window, this is in "More".
 - Switch notes off (⇧⌘D) to leave them out of what you hear and export, without deleting them. They show faint and hollow, and the same again switches them back on. A click on the hollow box of a drum step does that too.
 - Move the chosen notes with the arrow keys: left and right by a grid step, up and down by a semitone, or by an octave with ⇧. ⇧ with left or right changes their length, and ⌘ with left or right moves them finely.
+- Turn on "Pitch from keys" in the More menu, choose notes and play a key to give them that pitch. The other chosen notes move by the same distance, and keep to the song's key when "Keep notes in key" is on. ⇧⌥ with ← or → chooses the note before or after.
 - Choose two or more notes that start at different times and a thin bar shows above them. Drag a handle at either end to make the phrase longer or shorter, with the spacing kept, by grid steps or freely with ⌘. The status line says the new size, such as 150%. "Stretch longer" and "Stretch shorter" in Find and the menu do it a grid step at a time.
 - Choose how long a clip is from the length menu: 1 to 16 bars, or "Other…" to type it. You can also drag the side of the note grid, or the flag above the notes.
 - Double a clip from the same menu, which copies its notes into the new half.
 - A long clip stays wholly in view after its length changes.
-- Set the grid: 1 bar, 1/2, 1/4, 1/8, 1/16, 1/32, or 1/4, 1/8 and 1/16 triplets.
+- Set the grid: 1 bar, 1/2, 1/4, 1/8, 1/16, 1/32 or 1/64, triplets and dotted lengths of 1/4, 1/8 and 1/16, or five or seven steps in a beat.
 - Choose "Automatic" or "Automatic triplets" in the Grid menu and the grid size follows the zoom. "Finer grid" and "Coarser grid" in Find step one size at a time.
 - Give the song a key and scale from the Key menu in the top bar. Rows that fit it are lighter, and notes are named for it. A clip can have a key of its own.
 - Tick "Move notes with the key" in the Key menu, and choosing another note or scale moves the notes of every synth and sampled part with it, as one step to undo. Drums stay where they are.
@@ -147,8 +152,13 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Fill makes the last beat or bar of a drum part busier, with new hits that grow louder. Dice gives another fill, and with hits chosen only their drums are filled.
 - Add a second note above or below each one, up to two octaves away, at a loudness of its own. In a part with a key, it counts in steps of the key.
 - Make notes slide into the next one, or wobble their pitch, brightness or loudness, note by note. Clear movements takes it off.
-- Hear a note as you add or move it.
+- Hear a note as you add or move it, for as long as you hold it.
+- Choose notes that are alike with "Choose…": by note name or drum, loudness, length, every 2nd to 8th one, or where they fall in the bar, and turn the choice round. A click on a row's name chooses the whole row.
+- Show the notes of other tracks faintly behind the ones you are writing, and click one to go to its clip. Drums are left out.
+- Play only the chosen notes.
 - Write and edit notes with the keyboard alone: arrows to move around, Enter to add or remove, ⇧ and arrows to choose several.
+- See the chosen note's start, length, pitch and loudness above the notes, and type new ones. With several notes, "+3" or "-10" moves them all.
+- "Tidy up notes…" shows double hits and very short, soft notes, and removes the ones you leave ticked.
 
 ## Drum steps
 
@@ -156,6 +166,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Drag along a row to add or remove several hits.
 - Drag a hit up or down to change how loud it is.
 - Switch between steps and the piano roll at any time. The hits stay the same.
+- Right-click a drum's name to move its row earlier or later, to fill it every 2, 4 or 8 steps, or to clear it. ⇧F10 opens the same menu.
 
 ## Playing and recording
 
@@ -163,6 +174,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - "One key plays a chord": every key plays a chord of the key, named on the on-screen keys, with three to five notes, spread out or moving smoothly from one to the next. "Show what fits next" marks the keys of the chords that often follow.
 - Play notes with the letters on your computer keyboard. Z and X change the octave, and 5 and 6 play more softly or harder.
 - Show on-screen keys and click them to play (⇧⌘K).
+- The status line names the chord you are playing, such as "A minor 7 (Am7)" or "C major over E (C/E)", from the computer's keys, the on-screen keys or a MIDI keyboard. Two notes are named by the gap between them. "Stop naming the chords you play" in Find turns it off.
 - On a drum track, the keys become sixteen pads, played with 1234, QWER, ASDF and ZXCV.
 - Plug in a MIDI keyboard and play. It can be connected while the app is running, and notes respond to how hard you press.
 - Say how a keyboard's touch becomes loudness, under **MIDI keyboard** in the More menu: As played, Light touch, Heavy touch or Always the same. The app remembers the choice, and a recorded note keeps the loudness you heard.
@@ -276,7 +288,7 @@ A second app beside Echea, which finishes songs. Its name is a working one.
 - **Cloud:** scatters the last moments of a sound into many tiny pieces, for soft pads and broken textures. Set how long the pieces are, how far back they come from, how many there are, how many play an octave away or backwards, and how wide they spread. Its picture shows the last two seconds, with the pieces as they play.
 - **Halo:** a long reverb whose tail climbs, or sinks, in octaves. Set how long it lasts, how much of it climbs, how bright it is, and where the bass stays out of it. Its picture shows the tail with a layer for each octave.
 - **Smear:** draws the hard start of every sound out into a short wash, and leaves the pitch alone. Set how far it spreads, how it drifts, how bright and how wide it is. Its picture shows one hit, before and after.
-- **Arpeggiator:** hold a chord on a synth track and hear its notes one after another, in time with the song. It works on keys that you play and on notes in the song. Choose the order (up, down, up and down, or as played), the speed, how many octaves it covers, how long each note is, and whether it keeps going after you let go. Add it from "+ Add panel". Its card comes before the synth, with a picture of the order.
+- **Arpeggiator:** hold a chord on a synth track and hear its notes one after another, in time with the song. It works on keys that you play and on notes in the song. Choose the order (up, down, up and down, or as played), the speed, how many octaves it covers, how long each note is, and whether it keeps going after you let go. Add it from "+ Add panel". Its card comes before the synth, with a picture of the order. While it keeps going, add or take away single notes with Shift and a key, or with the sustain pedal held on a MIDI keyboard. Start from another note of the order, play each note up to eight times, and let each round fade.
 - Start from ready-made settings for each effect.
 - See a level meter on each card of the Sound tab.
 
