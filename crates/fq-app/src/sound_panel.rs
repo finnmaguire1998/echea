@@ -674,18 +674,19 @@ impl SoundPanel {
             let dial = tree.get_mut::<Dial>(id).expect("this widget is a dial");
             changed |= dial.set_value(value.into());
         }
-        let Some(pad) = pad else {
-            return changed;
-        };
-        let sound = pad.instrument().1;
-        let own = |id| sound.control(ControlId(id));
-        let moved = (dials.pitch, dials.length, dials.punch);
-        let moved: Vec<_> = kit_dials::turned(pad.kind(), own, moved).collect();
+        let sound = pad.map(|pad| pad.instrument().1);
+        let moved = pad.map_or_else(Vec::new, |pad| {
+            let sound = pad.instrument().1;
+            let own = |id| sound.control(ControlId(id));
+            let moved = (dials.pitch, dials.length, dials.punch);
+            kit_dials::turned(pad.kind(), own, moved).collect()
+        });
+        // Every dial is gone through, so that a line does not stay behind on another track.
         for control in &self.instruments[self.shown].shown.controls {
             let turned = moved.iter().find(|(id, _)| *id == control.parameter.id.0);
             let turned = turned
                 .map(|(_, value)| *value)
-                .filter(|value| *value != control.value(sound));
+                .filter(|value| sound.is_some_and(|sound| *value != control.value(sound)));
             if let Some(dial) = tree.get_mut::<Dial>(control.id) {
                 changed |= dial.set_shadow(turned.map(f64::from));
             }

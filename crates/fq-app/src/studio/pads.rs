@@ -28,8 +28,9 @@ impl<O: Output> Studio<O> {
         Some((id, info))
     }
 
-    /// The note of the pad that has the keyboard, if this is to copy or to paste, which
-    /// then means that pad. While the box that finds actions is open, what counts is where
+    /// The note of the pad that copying or pasting means, if this is one of them: the pad
+    /// that has the keyboard, or on the Sound tab the chosen one, such as after a dial of
+    /// its card was turned. While the box that finds actions is open, what counts is where
     /// the keyboard was.
     pub(super) fn pad_with_keys(&mut self, action: ActionId) -> Option<u8> {
         let is_for_pads = matches!(action, ActionId::Note(NoteAction::Copy | NoteAction::Paste));
@@ -41,8 +42,22 @@ impl<O: Output> Studio<O> {
         } else {
             self.tree.focused()
         };
-        let place = self.sound_panel.pad_place(focused?)?;
-        Some(self.sound_panel.pad_note(place))
+        if let Some(place) = focused.and_then(|id| self.sound_panel.pad_place(id)) {
+            return Some(self.sound_panel.pad_note(place));
+        }
+        // Elsewhere it may mean clips, or what is typed.
+        let name = self.sound_panel.pad_card().name;
+        let means_other = focused.is_some_and(|id| {
+            id == name || id == self.ids.tempo || self.tracks.list.is_timeline(id)
+        });
+        if means_other
+            || self.is_in_text()
+            || self.sound_panel.is_several()
+            || self.shell().shown_panel() != SOUND
+        {
+            return None;
+        }
+        self.chosen_pad().map(|(_, info)| info.note)
     }
 
     pub(super) fn pad_on(&self, note: u8) -> Option<PadId> {

@@ -127,6 +127,16 @@ fn command_c_and_v_copy_and_paste_the_pad_with_the_keyboard() {
 }
 
 #[test]
+fn command_c_still_copies_the_pad_after_a_dial_of_its_card_is_turned() {
+    let mut t = rack();
+    t.tap_pad(SNARE);
+    let volume = t.studio.sound_panel.pad_card().volume;
+    t.turn(volume, 40.0);
+    t.shortcut('c');
+    assert_eq!(t.status(), "“Snare” copied.");
+}
+
+#[test]
 fn option_and_a_drag_copies_the_pad_in_one_movement() {
     let mut t = rack();
     let before = t.studio.song().clone();

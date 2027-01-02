@@ -107,6 +107,25 @@ fn a_pads_own_dial_stays_and_a_line_shows_where_the_kit_takes_it() {
 }
 
 #[test]
+fn the_faint_line_goes_when_another_track_is_chosen() {
+    let mut t = rack();
+    t.tap_pad(KICK);
+    t.turn_kit(PITCH, 50.0);
+    // A track that is one kick drum, which shows the same card.
+    let kick = fq_devices::one_drum::IDS[0].1;
+    let info = t.studio.song().new_track_info();
+    let id = t.studio.song().new_track_id();
+    let device = t.studio.song().new_device_id();
+    let new = Track::new(info, device).with_kind(kick);
+    t.studio
+        .apply(Command::AddTrack(id, usize::MAX, Box::new(new)));
+    t.studio.set_chosen(id);
+    t.studio.show_song();
+    t.send(Event::PointerLeave);
+    assert_eq!(t.pad_control("Pitch").shadow(), None);
+}
+
+#[test]
 fn the_kit_dials_work_from_the_keyboard() {
     let mut t = rack();
     t.focus_by_key(t.kit_dial(LENGTH));
