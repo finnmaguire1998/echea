@@ -765,10 +765,8 @@ struct Sound {
     keys: KeyLines,
     /// One for each place in `Voices`.
     voices: Vec<Voice>,
-    /// The one that started last, or last went to another key.
-    newest: usize,
-    /// How many notes have started, which begins again after a while.
-    notes: u16,
+    /// How often a note has started or gone to another key, for drawing.
+    notes: u64,
 }
 
 impl Sound {
@@ -813,7 +811,6 @@ impl Sound {
             clock: 0,
             keys: KeyLines::new(),
             voices: vec![Voice::new(rate); PLACES],
-            newest: 0,
             notes: 0,
         };
         sound.jump(values, wheels);
@@ -971,15 +968,16 @@ impl Sound {
                     voice.glide(pitch, glide_steps);
                 }
                 voice.changed_key = self.clock;
-                self.newest = place;
-                self.notes = self.notes.wrapping_add(1);
+                self.notes += 1;
+                (voice.order, voice.number) = (self.notes, self.notes as u16);
                 voice.move_on(&self.settings, self.pull, self.heard, self.clock);
                 voice.gain.jump(voice.gain.to);
             }
             Change::Move { key, pitch, .. } => {
                 voice.glide(pitch, glide_steps);
                 voice.follow_key(self.keys.get(key), self.clock);
-                self.newest = place;
+                self.notes += 1;
+                voice.order = self.notes;
             }
             Change::Release { .. } => {
                 voice.stay(self.clock);
@@ -1093,9 +1091,10 @@ impl Sound {
         }
     }
 
-    /// Where the newest note is, if it can still be heard.
+    /// Where the newest note is, of those that can still be heard.
     fn note_now(&self) -> Option<NoteNow> {
-        let voice = self.voices.get(self.newest).filter(|voice| voice.playing)?;
+        let playing = self.voices.iter().filter(|voice| voice.playing);
+        let voice = playing.max_by_key(|voice| voice.order)?;
         let (cutoff, q) = voice.filter_setting;
         Some(NoteNow {
             cutoff_hertz: cutoff.exp2().clamp(20.0, 20_000.0),
@@ -1109,7 +1108,7 @@ impl Sound {
             bend: self.pull.bend + voice.lines.pitch.at(self.clock),
             vibrato: voice.vibrato,
             hertz: hertz(self.main_pitch(voice)),
-            note: f32::from(self.notes),
+            note: f32::from(voice.number),
         })
     }
 
@@ -1369,6 +1368,9 @@ struct Voice {
     sweep_turns: u32,
     /// For drawing too: how far vibrato moves each wave now, in semitones.
     vibrato: Waves,
+    /// And which note is the newest, and a number for each.
+    order: u64,
+    number: u16,
     starting: bool,
     /// From how hard the key was pressed, and how loud the note is by itself.
     gain: Ramp,
@@ -1428,6 +1430,8 @@ impl Voice {
             sweep_now: 0.0,
             sweep_turns: 0,
             vibrato: [0.0; MOST_WAVES],
+            order: 0,
+            number: 0,
             starting: false,
             gain: Ramp::default(),
             still: Still::default(),

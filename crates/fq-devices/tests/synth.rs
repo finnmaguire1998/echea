@@ -1937,3 +1937,23 @@ fn someone_who_watches_gets_the_whole_sound() {
     assert!(peak(&middle) > 0.01);
     assert_eq!(whole, middle);
 }
+
+#[test]
+fn when_the_newest_note_has_ended_the_one_before_is_shown() {
+    let mut synth = ready(&with(&two_waves(), &[(VOLUME_RELEASE, 20.0)]), RATE, 480);
+    let scope = synth.scope().unwrap();
+    scope.watch(true);
+    let quiet: &[TimedEvent] = &[];
+    let chord = [on(0, 1, 48, 100), on(0, 2, 52, 100), on(0, 3, 64, 100)];
+    let first = watch(&mut synth, &scope, &[&chord])[0].unwrap();
+    let up = [off(0, 3)];
+    let mut blocks = vec![quiet; 40];
+    blocks[0] = &up;
+    let next = watch(&mut synth, &scope, &blocks)[39].expect("two notes are still held");
+    assert_ne!(next.note, first.note);
+    assert!((first.hertz / next.hertz - 2.0).abs() < 0.001);
+    assert!(next.hertz > 160.0, "the second of the two: {next:?}");
+    blocks[0] = quiet;
+    let same = watch(&mut synth, &scope, &blocks)[39].unwrap();
+    assert_eq!(same.note, next.note);
+}
