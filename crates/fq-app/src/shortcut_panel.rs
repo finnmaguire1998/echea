@@ -20,7 +20,7 @@ const WAIT: Duration = Duration::from_secs(1);
 /// How long it takes to fade in.
 pub const FADE: Duration = Duration::from_millis(120);
 /// The most it lists.
-pub const MOST: usize = 24;
+const MOST: usize = 24;
 
 const ROW: f32 = 22.0;
 const PADDING: f32 = 12.0;
@@ -46,8 +46,10 @@ struct Line {
 
 struct Shown {
     since: Instant,
-    /// The keys and names, most useful first.
-    entries: Vec<(String, String)>,
+    /// The keys and names for the panel with the keyboard, most useful first.
+    near: Vec<(String, String)>,
+    /// The same for what works everywhere.
+    far: Vec<(String, String)>,
     /// The window's size that the lines were placed for.
     window: Option<[f32; 2]>,
     lines: Vec<Line>,
@@ -100,12 +102,14 @@ impl ShortcutPanel {
         self.due.take_if(|due| *due <= now).is_some()
     }
 
-    /// Shows these keys and names, most useful first.
-    pub fn show(&mut self, entries: Vec<(String, String)>, now: Instant) {
-        if !entries.is_empty() {
+    /// Shows these keys and names, each most useful first: `near` is for the panel with
+    /// the keyboard, and `far` works everywhere.
+    pub fn show(&mut self, near: Vec<(String, String)>, far: Vec<(String, String)>, now: Instant) {
+        if !near.is_empty() || !far.is_empty() {
             self.shown = Some(Shown {
                 since: now,
-                entries,
+                near,
+                far,
                 window: None,
                 lines: Vec::new(),
                 columns: 0,
@@ -197,15 +201,6 @@ impl ShortcutPanel {
 impl Shown {
     /// Puts as many lines as fit into columns, filling each from the top.
     fn place(&mut self, window: Size, text: &mut TextSystem) {
-        let measured: Vec<_> = self
-            .entries
-            .iter()
-            .take(MOST)
-            .map(|(keys, name)| {
-                let keys = text.layout(keys, look::TEXT, None);
-                (keys, text.layout(name, look::TEXT, None))
-            })
-            .collect();
         let tall = window.h - BAR_HEIGHT - BELOW - 2.0 * PADDING;
         let most_rows = ((tall / ROW).floor() as usize).max(1);
         let mut columns = match window.w {
@@ -213,6 +208,19 @@ impl Shown {
             w if w < THREE_COLUMNS => 2,
             _ => 3,
         };
+        // Where not all fit, what works everywhere still gets a third of the places.
+        let places = MOST.min(columns * most_rows);
+        let near = (places - places / 3).max(places.saturating_sub(self.far.len()));
+        let near = self.near.iter().take(near);
+        let far = self.far.iter().take(places - near.len());
+        let entries: Vec<_> = near.chain(far).cloned().collect();
+        let measured: Vec<_> = entries
+            .iter()
+            .map(|(keys, name)| {
+                let keys = text.layout(keys, look::TEXT, None);
+                (keys, text.layout(name, look::TEXT, None))
+            })
+            .collect();
         // Fewer columns, if these would be too wide.
         let (rows, widths) = loop {
             let rows = measured.len().div_ceil(columns).min(most_rows);
@@ -235,7 +243,7 @@ impl Shown {
         let mut x = PADDING;
         let mut measured = measured.into_iter();
         #[cfg(test)]
-        let mut words = self.entries.iter().cloned();
+        let mut words = entries.iter().cloned();
         for [keys_width, name_width] in &widths {
             let name_at = x + keys_width + NAME_GAP;
             for (row, (keys, name)) in measured.by_ref().take(rows).enumerate() {

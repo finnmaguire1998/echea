@@ -6,7 +6,6 @@ use super::*;
 use crate::{
     actions::{Keys, all},
     pad::Pad,
-    shortcut_panel::MOST,
 };
 
 /// What could not be saved.
@@ -46,8 +45,8 @@ impl<O: Output> Studio<O> {
         if covered || self.tree.popup().is_some() || self.files.is_asking() {
             return false;
         }
-        let entries = self.held_entries();
-        self.shortcut_panel.show(entries, now);
+        let (near, far) = self.held_entries();
+        self.shortcut_panel.show(near, far, now);
         true
     }
 
@@ -61,9 +60,9 @@ impl<O: Output> Studio<O> {
         self.shortcut_panel.layout(window, now, fades, text);
     }
 
-    /// The keys and names of what works now: first what is for the panel with the keyboard,
-    /// then what works everywhere.
-    fn held_entries(&mut self) -> Vec<(String, String)> {
+    /// The keys and names of what works now: what is for the panel with the keyboard, and
+    /// what works everywhere.
+    fn held_entries(&mut self) -> (Vec<(String, String)>, Vec<(String, String)>) {
         let focus = self.tree.focused();
         let timeline = focus.is_some_and(|id| self.tracks.list.is_timeline(id));
         let grid = !timeline && self.notes_have_keys();
@@ -71,7 +70,15 @@ impl<O: Output> Studio<O> {
         let sound = front == Some(self.ids.sound.id);
         let mixer = front == Some(self.ids.mixer.id);
         let (mut near, mut far) = (Vec::new(), Vec::new());
-        for action in all() {
+        let mut actions = all();
+        // Zoom is the least useful of what is for a panel.
+        actions.sort_by_key(|action| {
+            matches!(
+                action,
+                ActionId::ZoomIn | ActionId::ZoomOut | ActionId::Note(NoteAction::Fit)
+            )
+        });
+        for action in actions {
             let Some(keys) = self.shortcuts.keys(action) else {
                 continue;
             };
@@ -113,9 +120,7 @@ impl<O: Output> Studio<O> {
                 far.push(row);
             }
         }
-        near.extend(far);
-        near.truncate(MOST);
-        near
+        (near, far)
     }
 
     /// Whether these keys would do this now.

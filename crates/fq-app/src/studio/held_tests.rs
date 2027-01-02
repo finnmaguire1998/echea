@@ -230,6 +230,11 @@ fn a_small_window_has_one_column_with_nothing_cut_off() {
     let panel = &held.t.studio.shortcut_panel;
     assert_eq!(panel.columns(), 1);
     assert!(panel.rows().len() >= 8, "{}", panel.rows().len());
+    // Both what is for the grid and what works everywhere.
+    let names = held.names();
+    for name in ["Duplicate", "Play", "Undo"] {
+        assert!(names.contains(&name.to_owned()), "no {name}: {names:?}");
+    }
     let area = panel.area().unwrap();
     assert!(area.x >= 0.0 && area.x + area.w <= size.w, "{area:?}");
     assert!(area.y >= 52.0 && area.y + area.h <= size.h, "{area:?}");
