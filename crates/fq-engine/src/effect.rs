@@ -11,6 +11,9 @@
 //!
 //! An effect that delays the sound must not come or go with a jump. So the output can also
 //! fade over to the sound as it comes in, without the wait.
+//!
+//! At the very end, the output can fade over to what the effect changes: the sound that waited,
+//! minus the output.
 
 use std::fmt;
 use std::hint::black_box;
@@ -36,6 +39,13 @@ const MESSAGE_QUEUE: usize = 64;
 const SENT: usize = 256;
 /// How long the input takes to fade, and then the output.
 const FADE_SECONDS: f64 = 0.01;
+/// How long the fade to what the effect changes takes, and the fade back.
+const CHANGE_SECONDS: f64 = 0.02;
+/// How long what the effect changes takes to come back after it was too loud, to about a third.
+const RECOVER_SECONDS: f64 = 0.2;
+/// What the effect changes counts as no louder than this, so that one mad sample does not keep
+/// it quiet for long. 40 dB over full level.
+const LOUDEST_CHANGE: f32 = 100.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EffectState {
@@ -78,6 +88,11 @@ struct Shared {
     wanted: AtomicU64,
     /// The latest request that has been carried out.
     reached: AtomicU64,
+    /// The latest request about hearing only what the effect changes. Its last bit says whether
+    /// to, and the rest is its number, as in `wanted`.
+    change: AtomicU64,
+    /// The latest of those whose fade has been played.
+    change_reached: AtomicU64,
     /// The sound that goes on from here, whether or not the effect is heard.
     level: Tap,
 }
@@ -133,6 +148,25 @@ impl EffectControls {
         // Relaxed: these values stand alone, and each request has its own number.
         let wanted = self.shared.wanted.load(Ordering::Relaxed);
         self.shared.reached.load(Ordering::Relaxed) == wanted
+    }
+
+    /// Whether only what the effect changes is heard: the sound that comes in, held back for as
+    /// long as the effect delays it, minus the sound that goes on. It is turned down where it
+    /// would pass full level. It is silence while the effect is not heard. Never busy.
+    pub fn hear_change(&mut self, on: bool) {
+        // Relaxed: only this changes it, and it stands alone.
+        let last = self.shared.change.load(Ordering::Relaxed);
+        if (last & 1 == 1) != on {
+            let request = (last >> 1).wrapping_add(1) << 1 | u64::from(on);
+            self.shared.change.store(request, Ordering::Relaxed);
+        }
+    }
+
+    /// Whether the fade that [`hear_change`](Self::hear_change) asked for last has been played.
+    pub fn is_change_settled(&self) -> bool {
+        // Relaxed: these values stand alone, and each request has its own number.
+        let wanted = self.shared.change.load(Ordering::Relaxed);
+        self.shared.change_reached.load(Ordering::Relaxed) == wanted
     }
 
     /// Takes effect at the start of the next block, limited to what the parameter
@@ -281,6 +315,71 @@ impl Fade {
     }
 }
 
+/// Fades between the sound that goes on from the effect and what the effect changes.
+struct Change {
+    /// How much of the change is heard. Counts samples, from 0 up to `length`.
+    share: usize,
+    length: usize,
+    /// How loud the change has been lately, and at least 1. It is turned down by this much.
+    loudest: f32,
+    /// What is left of `loudest` after each sample.
+    kept: f32,
+}
+
+impl Change {
+    fn new(sample_rate: f64) -> Self {
+        Self {
+            share: 0,
+            length: ((CHANGE_SECONDS * sample_rate).round() as usize).max(1),
+            loudest: 1.0,
+            kept: (-1.0 / (RECOVER_SECONDS * sample_rate)).exp() as f32,
+        }
+    }
+
+    /// Whether the sound that goes on stays as it is.
+    fn is_out(&self, on: bool) -> bool {
+        !on && self.share == 0
+    }
+
+    /// Whether nothing fades any more.
+    fn is_done(&self, on: bool) -> bool {
+        self.share == if on { self.length } else { 0 }
+    }
+
+    /// Takes one sample that goes on and the one that it was made from, and gives what is
+    /// heard. Real-time safe.
+    fn next(&mut self, on: bool, heard: [f32; 2], past: [f32; 2]) -> [f32; 2] {
+        if on {
+            self.share = (self.share + 1).min(self.length);
+        } else {
+            self.share = self.share.saturating_sub(1);
+        }
+        if self.share == 0 {
+            self.loudest = 1.0;
+            return heard;
+        }
+        let change = [past[0] - heard[0], past[1] - heard[1]].map(|side| {
+            if side.is_finite() {
+                side.clamp(-LOUDEST_CHANGE, LOUDEST_CHANGE)
+            } else {
+                0.0
+            }
+        });
+        let now = change[0].abs().max(change[1].abs());
+        self.loudest = (self.loudest * self.kept).max(now).max(1.0);
+        let change = change.map(|side| side / self.loudest);
+        if self.share >= self.length {
+            // Exact, even if the sound that goes on is not a number.
+            return change;
+        }
+        let share = self.share as f32 / self.length as f32;
+        [
+            heard[0] + (change[0] - heard[0]) * share,
+            heard[1] + (change[1] - heard[1]) * share,
+        ]
+    }
+}
+
 /// Holds sound back by a fixed number of samples.
 struct Delay {
     sound: Vec<[f32; 2]>,
@@ -324,6 +423,7 @@ pub struct EffectNode {
     events: EventBuffer,
     sent: EventBuffer,
     fade: Fade,
+    change: Change,
     /// Whether the device has played anything since it was last silent.
     running: bool,
     past: Delay,
@@ -362,6 +462,8 @@ impl EffectNode {
         let shared = Arc::new(Shared {
             wanted: AtomicU64::new(request),
             reached: AtomicU64::new(request),
+            change: AtomicU64::new(0),
+            change_reached: AtomicU64::new(0),
             level: Tap::default(),
         });
         let (messages_in, messages_out) = channel(MESSAGE_QUEUE);
@@ -383,6 +485,7 @@ impl EffectNode {
             events: EventBuffer::new(MESSAGE_QUEUE),
             sent: EventBuffer::new(SENT),
             fade: Fade::new(length, latency, state),
+            change: Change::new(sample_rate),
             running: state != EffectState::Off,
             past: Delay::new(latency),
             request,
@@ -444,6 +547,9 @@ impl Node for EffectNode {
         let request = self.shared.wanted.load(Ordering::Relaxed);
         let state = EffectState::of(request);
         let on = state == EffectState::On;
+        // Relaxed: this value stands alone.
+        let change_request = self.shared.change.load(Ordering::Relaxed);
+        let change = change_request & 1 == 1;
         if request != self.request {
             self.request = request;
             self.since = 0;
@@ -513,13 +619,28 @@ impl Node for EffectNode {
             self.run(silence, nothing);
         }
 
-        if !(on && self.fade.is_done(state) && self.past.sound.is_empty()) {
+        let plain = self.change.is_out(change);
+        if !(on && self.fade.is_done(state) && self.past.sound.is_empty() && plain) {
             for ((left, right), sample) in left.iter_mut().zip(&mut *right).zip(samples()) {
                 self.fade.step(state);
                 let past = self.past.swap(sample);
-                *left = self.fade.mix(past[0], *left, sample[0]);
-                *right = self.fade.mix(past[1], *right, sample[1]);
+                let heard = [
+                    self.fade.mix(past[0], *left, sample[0]),
+                    self.fade.mix(past[1], *right, sample[1]),
+                ];
+                // The effect changes nothing of a sound that goes past with no delay.
+                let from = if self.fade.straight > 0 { heard } else { past };
+                [*left, *right] = if plain {
+                    heard
+                } else {
+                    self.change.next(change, heard, from)
+                };
             }
+        }
+        if self.change.is_done(change) {
+            // Relaxed: this value stands alone.
+            let reached = &self.shared.change_reached;
+            reached.store(change_request, Ordering::Relaxed);
         }
         self.shared.level.note(left, right);
         self.since = self.since.saturating_add(frames).min(self.fade.latency);
@@ -532,6 +653,12 @@ impl Node for EffectNode {
             // Relaxed: this value stands alone.
             self.shared.reached.store(request, Ordering::Relaxed);
         }
+    }
+
+    fn silence(&mut self) {
+        // Its fades go on, because they are about where the sound goes.
+        self.device.reset();
+        self.past.sound.fill([0.0; 2]);
     }
 }
 
@@ -946,6 +1073,160 @@ mod tests {
             };
             assert_eq!(heap_calls(|| node.process(&[], output)), 0);
             assert!(left.iter().chain(&right).all(|sample| *sample == 0.0));
+        }
+    }
+
+    /// Plays the two sides, and checks that this never uses the heap.
+    fn play_sides(node: &mut EffectNode, input: [&[f32]; 2]) -> [Vec<f32>; 2] {
+        let mut out = input.map(|side| vec![9.0; side.len()]);
+        let [left, right] = &mut out;
+        let calls = heap_calls(|| {
+            let [from_left, from_right] = input;
+            let input = Stereo {
+                left: from_left,
+                right: from_right,
+            };
+            node.process(&[input], StereoMut { left, right });
+        });
+        assert_eq!(calls, 0);
+        out
+    }
+
+    #[test]
+    fn an_effect_that_changes_nothing_has_a_silent_change() {
+        let mut random = Random(0x9E37_79B9_7F4A_7C15);
+        for latency in [0, 1, 100, 700] {
+            let (mut node, mut controls) = node(Test::wire(latency), EffectState::On);
+            controls.hear_change(true);
+            for block in 0..if cfg!(miri) { 4 } else { 50 } {
+                let sound: Vec<_> = (0..MAX_FRAMES)
+                    .map(|_| random.below(2_001) as f32 / 1_000.0 - 1.0)
+                    .collect();
+                let out = play(&mut node, &sound);
+                // The fade of 20 ms is 960 samples.
+                let after = if block == 0 { 2 * FADE } else { 0 };
+                assert!(out[after..].iter().all(|s| *s == 0.0), "{latency}");
+            }
+            // Everything is back after another 20 ms.
+            controls.hear_change(false);
+            play(&mut node, &[0.5; MAX_FRAMES]);
+            play(&mut node, &[0.5; MAX_FRAMES]);
+            assert_eq!(play(&mut node, &[0.5; 64]), [0.5; 64]);
+        }
+    }
+
+    #[test]
+    fn the_change_is_what_comes_in_minus_what_goes_on() {
+        for latency in [0, 300] {
+            let (mut node, mut controls) = node(Test::wire(latency), EffectState::On);
+            controls.hear_change(true);
+            let play = |node: &mut EffectNode| {
+                (0..3).for_each(|_| drop(play(node, &[0.8; MAX_FRAMES])));
+                play(node, &[0.8; 64])
+            };
+            for (level, change) in [(0.25, 0.6), (1.0, 0.0), (1.5, -0.4), (0.0, 0.8)] {
+                // It follows the control.
+                controls.set_parameter(LEVEL, level).unwrap();
+                let out = play(&mut node);
+                assert!(out.iter().all(|s| (s - change).abs() < 1e-6), "{level}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_change_fades_in_and_out_over_20_ms() {
+        // Half of it goes, so the change is the other half upside down on one side.
+        let (mut node, mut controls) = node(Test::wire(0), EffectState::On);
+        controls.set_parameter(LEVEL, 2.0).unwrap();
+        play(&mut node, &[0.5; 64]);
+        // From 1 to -0.5 and back.
+        for (on, from, to) in [(true, 1.0, -0.5), (false, -0.5, 1.0)] {
+            controls.hear_change(on);
+            let (mut last, mut out) = (from, Vec::new());
+            for _ in 0..3 {
+                assert!(!controls.is_change_settled());
+                out.extend(play(&mut node, &[0.5; 400]));
+            }
+            assert!(controls.is_change_settled());
+            for (i, now) in out.iter().enumerate() {
+                assert!((now - last).abs() <= 1.5 / 960.0 * 1.01, "{on} at {i}");
+                last = *now;
+                assert_eq!(*now == to, i >= 959, "{on} at {i}: {now}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_change_is_never_louder_than_full_level() {
+        // Upside down and twice as loud, so the change is three times the input.
+        let mut random = Random(0x2545_F491_4F6C_DD1D);
+        let (mut node, mut controls) = node(Test::wire(0), EffectState::On);
+        controls.set_parameter(LEVEL, -2.0).unwrap();
+        controls.hear_change(true);
+        play(&mut node, &[0.0; MAX_FRAMES]);
+        let mut loudest = 0.0_f32;
+        for _ in 0..if cfg!(miri) { 2 } else { 100 } {
+            let sides = [0, 1].map(|_| {
+                let sound = (0..500).map(|_| random.below(8_001) as f32 / 1_000.0 - 4.0);
+                sound.collect::<Vec<_>>()
+            });
+            let out = play_sides(&mut node, [&sides[0], &sides[1]]);
+            for side in &out {
+                loudest = side.iter().fold(loudest, |peak, s| peak.max(s.abs()));
+            }
+        }
+        assert!(loudest > 0.9 && loudest <= 1.0, "{loudest}");
+        // Both sides are turned down together, so the sound stays where it is.
+        let [left, right] = play_sides(&mut node, [&[1.0; 64], &[0.25; 64]]);
+        assert!(
+            left.iter()
+                .zip(&right)
+                .all(|(l, r)| (l / r - 4.0).abs() < 1e-4)
+        );
+        // A quiet change is as loud as it is, once the loud one is forgotten.
+        for _ in 0..if cfg!(miri) { 30 } else { 100 } {
+            play(&mut node, &[0.1; MAX_FRAMES]);
+        }
+        let out = play(&mut node, &[0.1; 64]);
+        assert!(out.iter().all(|s| (s - 0.3).abs() < 1e-6), "{}", out[0]);
+    }
+
+    #[test]
+    fn a_broken_sound_has_a_silent_change() {
+        for bad in [f32::NAN, f32::INFINITY, f32::MAX] {
+            let (mut node, mut controls) = node(Test::wire(0), EffectState::On);
+            controls.hear_change(true);
+            play(&mut node, &[0.5; MAX_FRAMES]);
+            controls.set_parameter(LEVEL, -1.0).unwrap();
+            let [left, right] = play_sides(&mut node, [&[bad; 64], &[bad; 64]]);
+            assert!(left.iter().chain(&right).all(|s| *s == 0.0), "{bad}");
+        }
+    }
+
+    /// Nobody hears the effect then, so it changes nothing.
+    #[test]
+    fn the_change_of_an_effect_that_is_not_heard_is_silent() {
+        let mut random = Random(0x9E37_79B9_7F4A_7C15);
+        for latency in [0, 100] {
+            let (mut node, mut controls) = node(Test::wire(latency), EffectState::On);
+            controls.set_parameter(LEVEL, -1.0).unwrap();
+            controls.hear_change(true);
+            for state in [EffectState::Aside, EffectState::Straight, EffectState::Off] {
+                controls.set_state(EffectState::On);
+                (0..4).for_each(|_| drop(play(&mut node, &[0.5; MAX_FRAMES])));
+                assert_eq!(play(&mut node, &[0.5; 4]), [1.0; 4]);
+                controls.set_state(state);
+                let mut last = 1.0_f32;
+                for _ in 0..if cfg!(miri) { 4 } else { 20 } {
+                    for now in play(&mut node, &[0.5; MAX_FRAMES]) {
+                        assert!((now - last).abs() <= 2.0 / FADE as f32, "{state:?}");
+                        last = now;
+                    }
+                }
+                let sound: Vec<_> = (0..64).map(|_| random.below(100) as f32 / 100.0).collect();
+                let out = play(&mut node, &sound);
+                assert!(out.iter().all(|s| *s == 0.0), "{state:?}");
+            }
         }
     }
 }

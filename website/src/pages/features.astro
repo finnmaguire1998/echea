@@ -1,7 +1,6 @@
 ---
 import Base from '../layouts/Base.astro';
 import Shot from '../components/Shot.astro';
-import Next from '../components/Next.astro';
 import Player from '../components/Player.astro';
 
 const effects = [['dry','No effect'],['echo','Echo'],['reverb','Reverb'],['filter','Filter'],['tone','Tone']];
@@ -24,10 +23,10 @@ import { version } from '../release.js';
   description="What you can make with Echea today: beats, melodies, sounds, effects and whole songs."
 >
 <div class="in banner aside"><div class="say"><h1>Make a whole song</h1><p class="lead">What you can make with Echea today.</p>{!version && <p class="small">Coming soon. There is no download yet.</p>}</div>
-<div class="show shot"><Shot name="app" width="2880" height="1800" alt="Five tracks on a timeline, above the notes of a melody." /></div></div>
+<div class="show shot"><Shot name="app" width="2880" height="1800" alt="Six tracks on a timeline, above the notes of a melody." /></div></div>
 
 <section id="beats"><div class="in"><div class="head"><h2>Build a beat, box by box</h2><p class="lead">Each box is a step in time. Click to add a hit, and drag it up or down to change how loud it is.</p></div></div>
-<div class="bleed"><div class="win crop" role="group" aria-label="Picture of the drum steps"><Shot name="steps" width="2304" height="660" alt="Two bars of drum steps, with rows for kick, snare, clap, hats and tom." /></div></div>
+<div class="bleed"><div class="win crop" role="group" aria-label="Picture of the drum steps"><Shot name="steps" width="2304" height="934" alt="Two bars of drum steps, with a row for each of nine drums, from the kick up to the ride." /></div></div>
 <div class="in trio"><div><h3>Sixteen ready-made kits</h3><p>Start from one, then shape each of its six drums with its own picture.</p></div><div><h3>Or draw notes</h3><p>Move, cut and copy them by mouse or keyboard, and keep every one in the key.</p></div><div><h3>Fix the timing later</h3><p>Quantise, or set a timing you can change at any time.</p></div></div></section>
 
 <section id="sound"><div class="in"><div class="head"><h2>See a sound as you shape it</h2><p class="lead">The synth and its effects draw what they do. Drag the points on the pictures, and listen to the change.</p></div></div>
@@ -37,14 +36,12 @@ import { version } from '../release.js';
 ))}</div><p class="small">One melody, with a different effect each time.<span class="seen"> The line is the sound you are hearing.</span></p></div></div></section>
 
 <section id="playing"><div class="in"><div class="head"><h2>Made for playing</h2><p class="lead">Use your computer's keys, a MIDI keyboard or sixteen drum pads. Then balance the tracks.</p></div>
-<div class="pair"><div class="win crop" role="group" aria-label="Picture of the drum pads"><Shot name="pads" width="1784" height="1076" alt="Sixteen drum pads beside the dials for the kick." /></div><div class="win"><Shot name="mixer" width="896" height="1124" alt="The mixer, with a volume, pan and level for each track." /></div></div>
+<div class="pair"><div class="win crop" role="group" aria-label="Picture of the drum pads"><Shot name="pads" width="1784" height="1076" alt="Sixteen drum pads beside the dials for the kick." /></div><div class="win"><Shot name="mixer" width="1076" height="1124" alt="The mixer, with a volume, pan and level for each track." /></div></div>
 <div class="trio"><div><kbd>⇧⌘R</kbd><h3>Keep what you just played</h3><p>It works even if you weren't recording.</p></div><div><kbd>⌘K</kbd><h3>Find anything</h3><p>Every action, sound, track and effect, from one box.</p></div><div><kbd>Space</kbd><h3>Play and stop</h3><p>Recording has a metronome and a count-in you can switch on.</p></div></div></div></section>
 
 <section id="all"><div class="in"><div class="head"><h2>Everything you can do today</h2></div>
 <div class="list">{features.map(([heading, lines]) => (
 <section><details open><summary><h3>{heading}</h3></summary><ul>{lines.map((line) => <li>{line}</li>)}</ul></details></section>
 ))}</div></div></section>
-
-<Next path="performance/" name="Performance" about="How fast it opens, plays and searches." />
 <Player />
 </Base>

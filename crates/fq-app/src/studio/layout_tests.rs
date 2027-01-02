@@ -40,8 +40,8 @@ impl Test {
         if !inside.contains(&id) || is_in {
             return;
         }
-        // Below the map that a synth has.
-        let point = [panel.x + 2.0, panel.y + panel.h - 2.0];
+        // Below the map that a synth has, and beside the pads of a rack.
+        let point = [panel.x + panel.w - 2.0, panel.y + panel.h - 2.0];
         let delta = [area.x + area.w / 2.0 - panel.x - panel.w / 2.0, 0.0];
         self.send(Event::Scroll { point, delta });
         self.studio.layout(self.size, &mut self.text);

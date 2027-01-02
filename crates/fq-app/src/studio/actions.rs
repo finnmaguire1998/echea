@@ -429,6 +429,7 @@ impl<O: Output> Studio<O> {
         let name = match action {
             ActionId::Play => return either(self.is_playing(), "Stop", "Play"),
             ActionId::PlayOn => "Play from where it stopped",
+            ActionId::StopAll => "Stop all sound",
             ActionId::Record => {
                 return either(self.live.is_recording(), "Stop recording", "Record");
             }
@@ -486,6 +487,14 @@ impl<O: Output> Studio<O> {
             },
             ActionId::DeleteClip => "Delete the chosen clip",
             ActionId::SplitClips => "Split at the cursor",
+            ActionId::LockClips => {
+                let chosen = self.chosen_for_lock();
+                return either(
+                    self.all_locked(&chosen),
+                    "Unlock the chosen clips",
+                    "Lock the chosen clips",
+                );
+            }
             ActionId::FindSound => "Find the sound file of the clip",
             ActionId::Export => {
                 return either(self.is_exporting(), "Cancel the export", "Export");
@@ -503,6 +512,7 @@ impl<O: Output> Studio<O> {
                     "Stop showing shortcuts while I hold ⌘",
                 );
             }
+            ActionId::ShowTour => "Show me around",
             ActionId::ShowNotes => "Show Notes",
             ActionId::ShowSound => "Show Sound",
             ActionId::ShowMixer => "Show Mixer",
@@ -528,6 +538,9 @@ impl<O: Output> Studio<O> {
                 );
             }
             ActionId::ClearPeak => "Clear the peak",
+            ActionId::AllEffects => "All effects",
+            ActionId::ClearSolo => "Clear every solo",
+            ActionId::ClearMutes => "Clear every mute",
             ActionId::Solo => {
                 let soloed = self.solo.contains(&self.tracks.chosen);
                 return either(soloed, "Stop soloing the track", "Solo the track");
@@ -610,6 +623,12 @@ impl<O: Output> Studio<O> {
             ActionId::Track(choice) => match choice {
                 Choice::Rename => "Rename the track",
                 Choice::Duplicate => "Duplicate track",
+                Choice::DuplicateEmpty => "Duplicate without clips",
+                Choice::Lock => {
+                    let track = self.song().track(self.tracks.chosen);
+                    let locked = track.is_some_and(Track::is_locked);
+                    return either(locked, "Unlock the track", "Lock the track");
+                }
                 Choice::Up => "Move the track up",
                 Choice::Down => "Move the track down",
                 Choice::Delete => "Delete the track",
@@ -663,6 +682,12 @@ impl<O: Output> Studio<O> {
                     let off = effect.is_some_and(|effect| !effect.is_on());
                     return either(off, "Turn the effect on", "Turn the effect off");
                 }
+                effect_row::Choice::HearChange => {
+                    let effect = self.sound.change_of(self.song());
+                    let hears = effect.is_some() && effect == self.sound_panel.chosen();
+                    let only = "Hear only what the effect changes";
+                    return either(hears, "Hear everything again", only);
+                }
                 effect_row::Choice::Duplicate => "Duplicate effect",
                 effect_row::Choice::Copy => "Copy the effect",
                 effect_row::Choice::CopyAll => "Copy all effects",
@@ -681,11 +706,15 @@ impl<O: Output> Studio<O> {
             ActionId::Pad(choice) => {
                 let pad = self.chosen_pad();
                 let muted = pad.as_ref().is_some_and(|(_, info)| info.muted);
-                let solo = self.sound_panel.pad();
-                let solo = solo.is_some_and(|id| self.sound_panel.solo.contains(&id));
+                // As choosing it does: it stops only if every chosen pad is soloed.
+                let chosen = self.sound_panel.chosen_pads();
+                let solo = !chosen.is_empty()
+                    && chosen.iter().all(|id| self.sound_panel.solo.contains(id));
                 return match choice {
                     PadChoice::Mute => either(muted, "Unmute the pad", "Mute the pad"),
                     PadChoice::Solo => either(solo, "Stop soloing the pad", "Solo the pad"),
+                    PadChoice::Copy => "Copy the pad".into(),
+                    PadChoice::Paste => "Paste onto the pad".into(),
                     PadChoice::Color => "Change the pad's colour".into(),
                     PadChoice::MoveOut => "Move the pad to its own track".into(),
                     PadChoice::CopyOut => "Copy the pad to its own track".into(),
@@ -730,6 +759,8 @@ impl<O: Output> Studio<O> {
             ActionId::Undo => (self.history.can_undo(), "There is nothing to undo."),
             ActionId::Redo => (self.history.can_redo(), "There is nothing to redo."),
             ActionId::ClearPeak => (self.mixer.has_peak(), "There is no peak to clear."),
+            ActionId::ClearSolo => (self.solos_and_mutes()[0], "Nothing is soloed."),
+            ActionId::ClearMutes => (self.solos_and_mutes()[1], "Nothing is muted."),
             ActionId::RubOut => (
                 self.live.rub.is_on() || self.sound.is_playing(),
                 "Play the song first.",
@@ -754,6 +785,16 @@ impl<O: Output> Studio<O> {
                 (notes.is_some(), CHOOSE_CLIP)
             }
             ActionId::LoopClip | ActionId::DeleteClip => (self.tracks.clip.is_some(), CHOOSE_CLIP),
+            ActionId::LockClips => {
+                let clip = self.tracks.clip;
+                let sound = clip.is_some_and(|clip| self.song().sound_clip(clip).is_some());
+                let reason = if sound {
+                    "A clip of sound is locked with its track."
+                } else {
+                    CHOOSE_CLIP
+                };
+                (!self.chosen_for_lock().is_empty(), reason)
+            }
             ActionId::FindSound => {
                 let lost = self.tracks.clip.is_some_and(|clip| self.is_lost(clip));
                 (lost, "Choose a missing or damaged clip.")
@@ -827,6 +868,9 @@ impl<O: Output> Studio<O> {
                 let count = self.song().tracks().count();
                 (count < Song::MOST_TRACKS, track_list::FULL)
             }
+            ActionId::Pad(PadChoice::Paste) if self.copied_pad.is_none() => {
+                (false, "Copy a pad first.")
+            }
             ActionId::Pad(_) => (self.sound_panel.pad().is_some(), "Choose a pad first."),
             ActionId::MovePad(way) => match self.sound_panel.pad() {
                 Some(pad) => (
@@ -877,6 +921,16 @@ impl<O: Output> Studio<O> {
                 (reason.is_none(), reason.unwrap_or_default())
             }
             ActionId::Note(note) if self.acts_on_clips(action) => self.can_arrange(note),
+            ActionId::Note(note) if self.pad_with_keys(action).is_some() => {
+                let pad = self
+                    .pad_with_keys(action)
+                    .and_then(|note| self.pad_on(note));
+                if note == NoteAction::Copy {
+                    (pad.is_some(), "This pad is empty.")
+                } else {
+                    (self.copied_pad.is_some(), "Copy a pad first.")
+                }
+            }
             ActionId::Note(action) => {
                 let roll = self.roll();
                 let reason = match action {
@@ -951,9 +1005,15 @@ impl<O: Output> Studio<O> {
                         self.tracks.list.is_shown(&self.tree),
                         "The list of tracks is hidden.",
                     ),
-                    Choice::Duplicate => {
+                    Choice::Lock => (true, ""),
+                    Choice::Duplicate | Choice::DuplicateEmpty => {
                         let id = self.tracks.chosen;
-                        match self.song().room_to_copy(id) {
+                        let room = if choice == Choice::Duplicate {
+                            self.song().room_to_copy(id)
+                        } else {
+                            self.song().room_to_copy_without_clips(id)
+                        };
+                        match room {
                             Ok(()) => (true, ""),
                             Err(EditError::TooManyTracks) => (false, "A song can have 16 tracks."),
                             Err(EditError::TooManyClips) => {
@@ -997,6 +1057,17 @@ impl<O: Output> Studio<O> {
                 let count = self.effect_ids().len();
                 match (self.chosen_effect(), choice) {
                     (None, _) => (false, "Show an effect first."),
+                    (Some(place), effect_row::Choice::HearChange) => {
+                        let now = self.effect_now(self.effect_ids()[place]);
+                        let why = if !now.on {
+                            "Turn the effect on first."
+                        } else if self.effect_on_notes() == Some(place) {
+                            "It changes the notes, not the sound."
+                        } else {
+                            "The effect cannot be heard."
+                        };
+                        (now.plays, why)
+                    }
                     (Some(place), effect_row::Choice::Duplicate)
                         if self.effect_on_notes() == Some(place) =>
                     {
@@ -1042,6 +1113,8 @@ impl<O: Output> Studio<O> {
                 Asked::Choose(place) => self.track_at(place).map(ActionId::ChooseTrack),
                 Asked::Add(kind) => Some(ActionId::AddTrack(kind)),
                 Asked::AddSound => Some(ActionId::AddSound),
+                Asked::ClearSolo => Some(ActionId::ClearSolo),
+                Asked::ClearMutes => Some(ActionId::ClearMutes),
                 Asked::AddPlayed => Some(ActionId::AddPlayed),
                 _ => None,
             };
@@ -1080,6 +1153,9 @@ impl<O: Output> Studio<O> {
         match self.mixer.respond(id, action) {
             Some(Request::Mute(_)) => return Some(ActionId::MuteTrack),
             Some(Request::Solo(_)) => return Some(ActionId::Solo),
+            Some(Request::ClearSolo) => return Some(ActionId::ClearSolo),
+            Some(Request::ClearMutes) => return Some(ActionId::ClearMutes),
+            Some(Request::AllEffects) => return Some(ActionId::AllEffects),
             Some(Request::Effect(place, asked)) => {
                 return match asked {
                     InStrip::Add(kind) => Some(ActionId::AddEffect(kind)),
@@ -1270,6 +1346,10 @@ impl<O: Output> Studio<O> {
         let Some(action) = keys.and_then(|keys| self.shortcuts.action(keys)) else {
             return false;
         };
+        // See `is_stop_all`.
+        if action == ActionId::StopAll {
+            return self.run(action, repeat, text);
+        }
         if self.shell().is_feedback_open() || self.shell().is_check_open() {
             return false;
         }
@@ -1338,7 +1418,8 @@ impl<O: Output> Studio<O> {
             && (self.notes_have_keys()
                 || self.zooms_song(action)
                 || self.acts_on_clips(action)
-                || self.effect_with_keys(action).is_some())
+                || self.effect_with_keys(action).is_some()
+                || self.pad_with_keys(action).is_some())
             || self.acts_on_dial(action)
     }
 
@@ -1383,8 +1464,23 @@ impl<O: Output> Studio<O> {
             self.clip_action(note, text);
             return true;
         }
+        if let ActionId::Note(asked) = action
+            && let Some(note) = self.pad_with_keys(action)
+        {
+            if asked == NoteAction::Copy {
+                if let Some(pad) = self.pad_on(note) {
+                    self.copy_pad(pad);
+                }
+            } else if let Some(copied) = self.copied_pad.clone() {
+                self.paste_pad(&copied, note);
+            }
+            return true;
+        }
         // Anything but listening keeps a sound that is being tried.
-        if !matches!(action, ActionId::Play | ActionId::PlayOn) {
+        if !matches!(
+            action,
+            ActionId::Play | ActionId::PlayOn | ActionId::StopAll
+        ) {
             self.keep_tried();
         }
         match action {
@@ -1396,6 +1492,7 @@ impl<O: Output> Studio<O> {
                 self.play_on();
                 return false;
             }
+            ActionId::StopAll => self.stop_all_sound(),
             ActionId::Record => {
                 self.toggle_recording();
                 return false;
@@ -1471,6 +1568,10 @@ impl<O: Output> Studio<O> {
                 self.edit_loop(edit);
             }
             ActionId::DeleteClip => self.clip_action(NoteAction::Delete, text),
+            ActionId::LockClips => {
+                let chosen = self.chosen_for_lock();
+                self.toggle_clip_locks(&chosen, text);
+            }
             ActionId::SplitClips => {
                 self.cancel_drag(text);
                 let chosen = self.tracks.list.timeline().selection();
@@ -1487,6 +1588,7 @@ impl<O: Output> Studio<O> {
             }
             ActionId::SendFeedback => return self.open_feedback(text),
             ActionId::HeldShortcuts => self.toggle_held_shortcuts(),
+            ActionId::ShowTour => return self.start_tour(text),
             ActionId::RestoreShortcuts => {
                 if !self.shell().is_finder_open() && !self.open_finder(text) {
                     return false;
@@ -1512,6 +1614,13 @@ impl<O: Output> Studio<O> {
             ActionId::ShowScore => self.reveal_panel(SCORE, false),
             ActionId::Solo => self.toggle_solo(self.chosen_place()),
             ActionId::ClearPeak => self.mixer.clear_peak(&mut self.tree),
+            ActionId::AllEffects => {
+                self.show_all_effects(true);
+                self.show_mixer();
+                self.tracks.to_focus = Some(self.mixer.page().list);
+            }
+            ActionId::ClearSolo => self.clear_solo(),
+            ActionId::ClearMutes => self.clear_mutes(),
             ActionId::Expand => {
                 let expanded = self.shell().is_expanded();
                 self.set_expanded(!expanded);

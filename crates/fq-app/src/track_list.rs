@@ -30,6 +30,7 @@ use crate::loudness::Line;
 use crate::movement;
 use crate::reflow::Reflow;
 use crate::{
+    clears::Clears,
     mixer::is_heard,
     row_height::{Height, Heights},
     shell::{MARGIN, STRIP},
@@ -66,6 +67,8 @@ pub const DIVIDE: f32 = LEFT - CLIP_INSET - LINE;
 // Where things are in a row, from the left of the song. The list itself starts this much
 // further in.
 const SHIFT: f32 = look::RING_REACH;
+/// The room that a padlock takes after a name.
+const PADLOCK: f32 = 18.0;
 /// Between a name and the mute button.
 const NAME_GAP: f32 = 8.0;
 const MUTE: f32 = 102.0;
@@ -82,9 +85,11 @@ const NAME_IN_STATUS: usize = 24;
 pub const FULL: &str = "A song can have 16 tracks for now.";
 
 /// What a row's menu has, in its order.
-const CHOICES: [Choice; 5] = [
+const CHOICES: [Choice; 7] = [
     Choice::Rename,
     Choice::Duplicate,
+    Choice::DuplicateEmpty,
+    Choice::Lock,
     Choice::Up,
     Choice::Down,
     Choice::Delete,
@@ -101,6 +106,10 @@ pub const PLAYED_FILE: &str = "Sound file played by notes…";
 pub enum Choice {
     Rename,
     Duplicate,
+    /// A copy with the same sound and mix, and one empty clip.
+    DuplicateEmpty,
+    /// Locks the track, or unlocks it.
+    Lock,
     Up,
     Down,
     Delete,
@@ -121,6 +130,8 @@ pub enum Request {
         keep: bool,
     },
     Mute(usize),
+    ClearSolo,
+    ClearMutes,
     Volume(usize, f32),
     ResetVolume(usize),
     /// The row's arrow.
@@ -176,6 +187,8 @@ pub struct TrackList {
     strip_menu: WidgetId,
     strip_clips: WidgetId,
     turn_loop: WidgetId,
+    ruler: WidgetId,
+    clears: Clears,
     timeline: Shared,
     /// What is shown.
     infos: Vec<TrackInfo>,
@@ -193,6 +206,7 @@ impl TrackList {
         let timeline = Shared::new(Timeline::new().into());
         let song = tree.add(parent, SongArea::new(timeline.clone()));
         let turn_loop = tree.add(song, turn_loop);
+        let clears = Clears::new(tree, song);
         let ruler = tree.add(song, Ruler(timeline.clone()));
         let scroll = tree.add(song, ScrollArea::new("Tracks"));
         let rows_area = tree.add(scroll, Rows::new(timeline.clone()));
@@ -218,6 +232,7 @@ impl TrackList {
         let area = tree.get_mut::<SongArea>(song);
         area.expect("this widget is the song area").parts = Some(Parts {
             turn_loop,
+            clears: [clears.solo, clears.mutes],
             ruler,
             list: scroll,
             menu: strip_menu,
@@ -234,6 +249,8 @@ impl TrackList {
             strip_menu,
             strip_clips,
             turn_loop,
+            ruler,
+            clears,
             timeline,
             infos: Vec::new(),
             ids: Vec::new(),
@@ -254,6 +271,38 @@ impl TrackList {
 
     pub fn turn_loop(&self) -> WidgetId {
         self.turn_loop
+    }
+
+    /// Where the last layout put the list with "+ Add track", the clips, and the loop in
+    /// the ruler with its button. A song that is a strip has only its clips.
+    pub fn areas(&self, tree: &Tree) -> [Option<Rect>; 3] {
+        let song = tree.rect(self.song);
+        if !self.is_shown(tree) {
+            return [None, Some(tree.rect(self.strip_clips)), None];
+        }
+        let (ruler, button) = (tree.rect(self.ruler), tree.rect(self.turn_loop));
+        let top = ruler.y + ruler.h;
+        let height = song.y + song.h - top;
+        let list = Rect::new(song.x, top, ruler.x - song.x, height);
+        let clips = Rect::new(ruler.x, top, ruler.w, height);
+        let across = ruler.x + ruler.w - button.x;
+        let turns = Rect::new(button.x, ruler.y, across, ruler.h);
+        [Some(list), Some(clips), Some(turns)]
+    }
+
+    /// Lights "Clear solo" and "Clear mutes" above the tracks.
+    pub fn show_clears(&mut self, tree: &mut Tree, lit: [bool; 2]) {
+        self.clears.show(tree, lit);
+    }
+
+    #[cfg(test)]
+    pub fn clears(&self) -> [WidgetId; 2] {
+        [self.clears.solo, self.clears.mutes]
+    }
+
+    #[cfg(test)]
+    pub fn lit(&self) -> [bool; 2] {
+        self.clears.lit()
     }
 
     /// What the ruler and the clips show. Do not keep this while the tree is used.
@@ -366,7 +415,7 @@ impl TrackList {
             let volume = tree.get_mut::<Volume>(row.volume);
             let volume = volume.expect("this widget is a volume");
             volume.0.set_value(info.volume_db.into());
-            let items = menu_items(place, count, song.room_to_copy(id).is_ok());
+            let items = menu_items(place, count, Copies::of(song, id), track.is_locked());
             let menu = tree.get_mut::<MenuButton>(row.menu);
             let menu = menu.expect("this widget is a menu");
             if menu.items() != items {
@@ -381,7 +430,12 @@ impl TrackList {
         let names = self.infos.iter().map(|info| info.name.clone()).collect();
         let menu = tree.get_mut::<TrackMenu>(self.strip_menu);
         let menu = menu.expect("this widget is a menu");
-        menu.show(names, self.chosen);
+        let chosen = song.tracks().nth(self.chosen);
+        menu.show(
+            names,
+            self.chosen,
+            chosen.is_some_and(|(_, t)| t.is_locked()),
+        );
         let rows = tree.get_mut::<Rows>(self.rows_area);
         let rows = rows.expect("this widget holds the rows");
         rows.colors = self.infos.iter().map(|info| info.color).collect();
@@ -414,6 +468,8 @@ impl TrackList {
     pub fn respond(&self, id: WidgetId, action: &Action) -> Option<Request> {
         let renamed = |keep| Some(Request::Renamed { keep });
         match action {
+            Action::Pressed if id == self.clears.solo => return Some(Request::ClearSolo),
+            Action::Pressed if id == self.clears.mutes => return Some(Request::ClearMutes),
             Action::Chosen(item) if id == self.add => {
                 let kind = INSTRUMENTS.get(*item).map(|(_, kind)| Request::Add(kind));
                 let files = match item.saturating_sub(INSTRUMENTS.len()) {
@@ -458,6 +514,10 @@ impl TrackList {
         let mut rows = self.rows.iter().enumerate().take(self.infos.len());
         if let Some((place, _)) = rows.find(|(_, row)| row.name == hit) {
             return Some(TrackPointed::Track(place));
+        }
+        // The name of the chosen track, where there is no room for the list.
+        if hit == self.strip_menu {
+            return Some(TrackPointed::Track(self.chosen));
         }
         if hit != self.rows_area || !self.is_shown(tree) {
             return None;
@@ -722,7 +782,9 @@ pub fn shorten(
 /// Lit while the track is muted.
 pub fn mute_button(muted: bool) -> Button {
     let button = Button::new("M").width(SQUARE).quiet();
-    let button = button.about("Silences this track. Press it again to hear it.");
+    let button = button.about(
+        "Silences this track. Press it again to hear it. Option-click mutes all the others.",
+    );
     if muted {
         button.named("Unmute").primary()
     } else {
@@ -732,15 +794,34 @@ pub fn mute_button(muted: bool) -> Button {
 
 /// The menu of what can be done with a track.
 fn row_menu() -> MenuButton {
-    let menu = MenuButton::new("Rename, duplicate, move or delete", Vec::new());
+    let menu = MenuButton::new("Rename, duplicate, lock, move or delete", Vec::new());
     menu.icon_only(Icon::More).width(SQUARE)
 }
 
+/// Which copies of a track there is room for.
+#[derive(Clone, Copy)]
+pub struct Copies {
+    /// With its clips.
+    pub whole: bool,
+    /// Without them.
+    pub empty: bool,
+}
+
+impl Copies {
+    pub fn of(song: &Song, track: TrackId) -> Self {
+        Self {
+            whole: song.room_to_copy(track).is_ok(),
+            empty: song.room_to_copy_without_clips(track).is_ok(),
+        }
+    }
+}
+
 /// Whether this can be done with the track at this place, of so many.
-pub fn can_choose(choice: Choice, place: usize, count: usize, can_copy: bool) -> bool {
+pub fn can_choose(choice: Choice, place: usize, count: usize, can: Copies) -> bool {
     match choice {
-        Choice::Rename => true,
-        Choice::Duplicate => can_copy,
+        Choice::Rename | Choice::Lock => true,
+        Choice::Duplicate => can.whole,
+        Choice::DuplicateEmpty => can.empty,
         Choice::Up => place > 0,
         Choice::Down => place + 1 < count,
         Choice::Delete => count > 1,
@@ -757,11 +838,14 @@ pub enum TrackPointed {
 }
 
 /// One for each of [`CHOICES`]. Those that cannot be used now are faint.
-fn menu_items(place: usize, count: usize, can_copy: bool) -> Vec<MenuItem> {
+fn menu_items(place: usize, count: usize, can_copy: Copies, locked: bool) -> Vec<MenuItem> {
     let items = CHOICES.map(|choice| {
         let name = match choice {
             Choice::Rename => "Rename",
             Choice::Duplicate => "Duplicate track",
+            Choice::DuplicateEmpty => "Duplicate without clips",
+            Choice::Lock if locked => "Unlock",
+            Choice::Lock => "Lock",
             Choice::Up => "Move up",
             Choice::Down => "Move down",
             Choice::Delete => "Delete",
@@ -954,6 +1038,7 @@ struct Name {
     /// Which track it names, so that another in its place does not fade from this one.
     key: u8,
     plays: String,
+    locked: bool,
     /// The instrument and preset that `plays` was made for.
     sound: Option<(String, Option<PresetId>)>,
     #[cfg(test)]
@@ -970,6 +1055,10 @@ impl Name {
             self.shaped = None;
         }
         self.faint = faint;
+        if self.locked != track.is_locked() {
+            self.locked = track.is_locked();
+            self.shaped = None;
+        }
         // Making an instrument to read its name is slow, and this runs after every edit.
         let (kind, preset) = (track.kind(), track.instrument().1.preset());
         let known = self.sound.as_ref();
@@ -994,7 +1083,15 @@ impl Widget for Name {
                 (&self.name, look::STRONG_TEXT),
                 (&self.plays, look::SMALL_TEXT),
             ];
-            let lines = lines.map(|(line, style)| shorten(line, style, width, ctx.text).1);
+            let mut room = [width; 2];
+            // The padlock is beside the name.
+            if self.locked {
+                room[0] -= PADLOCK;
+            }
+            let lines = [0, 1].map(|i| {
+                let (line, style) = lines[i];
+                shorten(line, style, room[i], ctx.text).1
+            });
             self.shaped = Some((lines, width));
         }
         max
@@ -1037,6 +1134,10 @@ impl Widget for Name {
             let lines = if folded { first } else { first + second };
             let y = area.y + (area.h.min(ROW) - lines) / 2.0;
             draw_text(scene, name, Rect::new(x, y, area.w, first), color);
+            if self.locked {
+                let middle = [x + name.width() + PADLOCK / 2.0, y + first / 2.0];
+                Icon::Lock.paint(scene, middle, color);
+            }
             if !folded {
                 let below = Rect::new(x, y + first, area.w, second);
                 draw_text(scene, plays, below, theme.faint_text());

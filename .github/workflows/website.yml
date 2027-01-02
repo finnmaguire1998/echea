@@ -51,6 +51,7 @@ jobs:
     needs: check
     runs-on: ubuntu-latest
     permissions:
+      actions: read # to see whether a newer version is already out
       pages: write
       id-token: write
     # One publishes at a time, and the others wait. Without `queue: max`, GitHub
@@ -62,5 +63,25 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      # Checks can finish out of order, so an older version may get here last. It
+      # must not replace a newer one. Only one job publishes at a time, so nothing
+      # newer can go out between this step and the next.
+      - name: Look for a newer version that is already out
+        id: newer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/website.yml/runs?branch=main&per_page=100" \
+            --jq ".workflow_runs[] | select(.run_number > $GITHUB_RUN_NUMBER) | .id")
+          for run in $runs; do
+            published=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?filter=all&per_page=100" \
+              --jq '.jobs[] | select(.name == "Publish the website" and .conclusion == "success") | .id')
+            if [ -n "$published" ]; then
+              echo "::notice::Not published: run $run has already put out a newer version."
+              echo "found=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
       - id: deployment
+        if: steps.newer.outputs.found != 'true'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

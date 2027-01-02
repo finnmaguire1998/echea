@@ -149,6 +149,8 @@ pub enum ActionId {
     Play,
     /// Play from the place where the song last stopped.
     PlayOn,
+    /// Stop the song and everything that still rings.
+    StopAll,
     Record,
     /// How many bars Record goes on for, or 0 for until it is pressed again.
     RecordFor(u8),
@@ -189,6 +191,8 @@ pub enum ActionId {
     SendFeedback,
     /// Whether shortcuts show while Command is held.
     HeldShortcuts,
+    /// The tour of the window.
+    ShowTour,
     ShowNotes,
     ShowSound,
     ShowMixer,
@@ -255,6 +259,8 @@ pub enum ActionId {
     LoopEdit(LoopEdit),
     DeleteClip,
     SplitClips,
+    /// Locks the chosen clips, or unlocks them.
+    LockClips,
     /// Choose the file of a clip of sound that is missing or damaged.
     FindSound,
     /// With this type of instrument.
@@ -268,8 +274,11 @@ pub enum ActionId {
     MuteTrack,
     /// Hear only the tracks that have this on. It is the chosen track here.
     Solo,
+    ClearSolo,
+    ClearMutes,
     /// Forget the highest level in the Mixer.
     ClearPeak,
+    AllEffects,
     /// Rename, move up, move down or delete the chosen track.
     Track(Choice),
     /// How tall the chosen track's row is.
@@ -337,6 +346,7 @@ pub fn all() -> Vec<ActionId> {
     let mut all = vec![
         Play,
         PlayOn,
+        StopAll,
         Record,
         RecordFor(0),
         RecordFor(1),
@@ -367,6 +377,7 @@ pub fn all() -> Vec<ActionId> {
         LoopClip,
         DeleteClip,
         SplitClips,
+        LockClips,
         FindSound,
         Export,
         ShareLast,
@@ -375,6 +386,7 @@ pub fn all() -> Vec<ActionId> {
         Find,
         SendFeedback,
         HeldShortcuts,
+        ShowTour,
         ShowNotes,
         ShowSound,
         ShowMixer,
@@ -387,6 +399,7 @@ pub fn all() -> Vec<ActionId> {
         NotesWindow,
         SoundWindow,
         ClearPeak,
+        AllEffects,
         Expand,
         ShowKeys,
         Instruments,
@@ -463,7 +476,11 @@ pub fn all() -> Vec<ActionId> {
         Track(Choice::Rename),
         MuteTrack,
         Solo,
+        ClearSolo,
+        ClearMutes,
         Track(Choice::Duplicate),
+        Track(Choice::DuplicateEmpty),
+        Track(Choice::Lock),
         Track(Choice::Up),
         Track(Choice::Down),
         Track(Choice::Delete),
@@ -501,6 +518,8 @@ pub fn all() -> Vec<ActionId> {
     all.extend(PRESETS.iter().chain(KITS).map(|preset| Preset(preset.id)));
     all.extend((0..one_drum::DRUMS.len() as u8).map(AddDrum));
     let pad = [
+        PadChoice::Copy,
+        PadChoice::Paste,
         PadChoice::Color,
         PadChoice::Mute,
         PadChoice::Solo,
@@ -520,6 +539,7 @@ impl ActionId {
         let id = match self {
             Self::Play => "song.play",
             Self::PlayOn => "song.play_on",
+            Self::StopAll => "song.stop_all",
             Self::Record => "song.record",
             Self::RecordFor(bars) => return Some(format!("song.record_for_{bars}")),
             Self::RubOut => "song.rub_out",
@@ -555,6 +575,7 @@ impl ActionId {
             },
             Self::DeleteClip => "clip.delete",
             Self::SplitClips => "clip.split",
+            Self::LockClips => "clip.lock",
             Self::FindSound => "clip.find_file",
             Self::Export => "song.export",
             Self::ShareLast => "song.share_last",
@@ -563,6 +584,7 @@ impl ActionId {
             Self::Find => "view.find",
             Self::SendFeedback => "help.feedback",
             Self::HeldShortcuts => "help.held_shortcuts",
+            Self::ShowTour => "help.tour",
             Self::ShowNotes => "view.notes",
             Self::ShowSound => "view.sound",
             Self::ShowMixer => "view.mixer",
@@ -575,6 +597,7 @@ impl ActionId {
             Self::NotesWindow => "view.notes_window",
             Self::SoundWindow => "view.sound_window",
             Self::ClearPeak => "view.clear_peak",
+            Self::AllEffects => "view.all_effects",
             Self::Expand => "view.expand",
             Self::ShowKeys => "view.keys",
             Self::Instruments => "view.instruments",
@@ -646,9 +669,13 @@ impl ActionId {
             Self::ReplaceSound => "track.replace_sound",
             Self::MuteTrack => "track.mute",
             Self::Solo => "track.solo",
+            Self::ClearSolo => "track.clear_solo",
+            Self::ClearMutes => "track.clear_mutes",
             Self::Track(choice) => match choice {
                 Choice::Rename => "track.rename",
                 Choice::Duplicate => "track.duplicate",
+                Choice::DuplicateEmpty => "track.duplicate_empty",
+                Choice::Lock => "track.lock",
                 Choice::Up => "track.up",
                 Choice::Down => "track.down",
                 Choice::Delete => "track.delete",
@@ -684,6 +711,7 @@ impl ActionId {
             Self::AddWave => "sound.add_wave",
             Self::Effect(choice) => match choice {
                 effect_row::Choice::Switch => "effects.switch",
+                effect_row::Choice::HearChange => "effects.hear_change",
                 effect_row::Choice::Duplicate => "effects.duplicate",
                 effect_row::Choice::Copy => "effects.copy",
                 effect_row::Choice::CopyAll => "effects.copy_all",
@@ -700,6 +728,8 @@ impl ActionId {
                 return Some(format!("pads.add.{name}"));
             }
             Self::Pad(choice) => match choice {
+                PadChoice::Copy => "pads.copy",
+                PadChoice::Paste => "pads.paste",
                 PadChoice::Color => "pads.colour",
                 PadChoice::Mute => "pads.mute",
                 PadChoice::Solo => "pads.solo",
@@ -735,6 +765,7 @@ impl ActionId {
         match self {
             Self::Play
             | Self::PlayOn
+            | Self::StopAll
             | Self::Record
             | Self::RecordFor(_)
             | Self::RubOut
@@ -763,6 +794,7 @@ impl ActionId {
             | Self::LoopEdit(_)
             | Self::DeleteClip
             | Self::SplitClips
+            | Self::LockClips
             | Self::FindSound
             | Self::Export
             | Self::ShareLast
@@ -782,6 +814,7 @@ impl ActionId {
             | Self::NotesWindow
             | Self::SoundWindow
             | Self::ClearPeak
+            | Self::AllEffects
             | Self::Expand
             | Self::ShowKeys
             | Self::Instruments
@@ -798,7 +831,7 @@ impl ActionId {
             | Self::ScrollTurnsDials
             | Self::RestoreShortcuts => "View",
             Self::UsualValue => "Dials",
-            Self::SendFeedback | Self::HeldShortcuts => "Help",
+            Self::SendFeedback | Self::HeldShortcuts | Self::ShowTour => "Help",
             Self::Note(_)
             | Self::Louder
             | Self::Quieter
@@ -822,6 +855,8 @@ impl ActionId {
             | Self::ReplaceSound
             | Self::MuteTrack
             | Self::Solo
+            | Self::ClearSolo
+            | Self::ClearMutes
             | Self::Track(_)
             | Self::Height(_)
             | Self::AllHeights(_)
@@ -853,6 +888,7 @@ impl ActionId {
         match self {
             Self::Play => "start pause",
             Self::PlayOn => "carry on resume continue",
+            Self::StopAll => "panic silence quiet hang stuck howl echo reverb ring",
             Self::Record => "capture",
             Self::RecordFor(_) => "record length loop",
             Self::RubOut => "erase delete remove notes hits",
@@ -888,12 +924,14 @@ impl ActionId {
             },
             Self::DeleteClip => "remove erase",
             Self::SplitClips => "cut divide",
+            Self::LockClips => "unlock protect padlock part",
             Self::FindSound => "missing damaged relink wave",
             Self::Export => "wav bounce render mixdown",
             Self::ShareLast => "send upload soundcloud airdrop mail finder",
             Self::CheckSong => "export problems mistakes muted solo missing",
             Self::StartEmpty => "clear blank",
             Self::Find => "search help shortcuts",
+            Self::ShowTour => "tour guide walk through getting started onboarding help new",
             Self::SendFeedback => "help bug report broken idea question contact email",
             Self::HeldShortcuts => "help command key panel hint cheat sheet",
             Self::ShowNotes => "piano roll grid",
@@ -908,6 +946,7 @@ impl ActionId {
                 "separate second screen pop out detach float dock"
             }
             Self::ClearPeak => "meter reset loud clip",
+            Self::AllEffects => "list every plug-in find echo reverb",
             Self::Expand => "bigger full",
             Self::ShowKeys => "piano keyboard",
             Self::Instruments => "panel browser sounds library presets",
@@ -983,9 +1022,13 @@ impl ActionId {
             Self::ReplaceSound => "change swap sample audio wav load",
             Self::MuteTrack => "silence quiet",
             Self::Solo => "hear only alone",
+            Self::ClearSolo => "stop soloing all hear everything",
+            Self::ClearMutes => "unmute all",
             Self::Track(choice) => match choice {
                 Choice::Rename => "name",
                 Choice::Duplicate => "copy double clone",
+                Choice::DuplicateEmpty => "copy double clone empty sound parts",
+                Choice::Lock => "unlock protect padlock",
                 Choice::Up | Choice::Down => "order",
                 Choice::Delete => "remove erase",
             },
@@ -1037,6 +1080,7 @@ impl ActionId {
             Self::AddWave => "new oscillator layer thicker synth",
             Self::Effect(choice) => match choice {
                 effect_row::Choice::Switch => "bypass fx",
+                effect_row::Choice::HearChange => "delta difference removed listen fx",
                 effect_row::Choice::Duplicate => "copy double clone fx",
                 effect_row::Choice::Copy | effect_row::Choice::CopyAll => "clipboard fx",
                 effect_row::Choice::Earlier | effect_row::Choice::Later => "order fx",
@@ -1097,6 +1141,8 @@ impl ActionId {
                 Way::Down => "⌥ ↓",
             }),
             Self::PlayOn => Keys::Fixed("⇧ Space"),
+            // What a Mac uses to call something off.
+            Self::StopAll => letter('.'),
             Self::Record => letter('r'),
             Self::Keep => shifted('r'),
             Self::Undo => letter('z'),
@@ -1580,6 +1626,7 @@ mod tests {
         let mut ids: Vec<_> = [
             "song.play",
             "song.play_on",
+            "song.stop_all",
             "song.record",
             "song.record_for_0",
             "song.record_for_1",
@@ -1616,6 +1663,7 @@ mod tests {
             "song.loop_end",
             "clip.delete",
             "clip.split",
+            "clip.lock",
             "clip.find_file",
             "song.export",
             "song.share_last",
@@ -1624,6 +1672,7 @@ mod tests {
             "view.find",
             "help.feedback",
             "help.held_shortcuts",
+            "help.tour",
             "view.notes",
             "view.sound",
             "view.mixer",
@@ -1636,6 +1685,7 @@ mod tests {
             "view.notes_window",
             "view.sound_window",
             "view.clear_peak",
+            "view.all_effects",
             "view.expand",
             "view.keys",
             "view.instruments",
@@ -1785,7 +1835,11 @@ mod tests {
             "track.rename",
             "track.mute",
             "track.solo",
+            "track.clear_solo",
+            "track.clear_mutes",
             "track.duplicate",
+            "track.duplicate_empty",
+            "track.lock",
             "track.up",
             "track.down",
             "track.delete",
@@ -1827,6 +1881,7 @@ mod tests {
             "sound.add_slide",
             "sound.add_wave",
             "effects.switch",
+            "effects.hear_change",
             "effects.duplicate",
             "effects.copy",
             "effects.copy_all",
@@ -1865,6 +1920,8 @@ mod tests {
                 "add.crash",
                 "add.ride",
                 "add.hand_drum",
+                "copy",
+                "paste",
                 "colour",
                 "mute",
                 "solo",

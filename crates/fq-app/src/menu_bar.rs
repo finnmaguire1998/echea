@@ -60,7 +60,7 @@ const ZOOM: [&[ActionId]; 1] = [&[
     ActionId::WindowZoomReset,
 ]];
 const HELP: [&[ActionId]; 2] = [
-    &[ActionId::Find, ActionId::SendFeedback],
+    &[ActionId::Find, ActionId::ShowTour, ActionId::SendFeedback],
     &[ActionId::HeldShortcuts],
 ];
 
@@ -233,6 +233,7 @@ fn name(action: ActionId, exporting: bool) -> String {
         ActionId::WindowZoomOut => "Zoom out",
         ActionId::WindowZoomReset => "Actual size",
         ActionId::Find => "Find anything…",
+        ActionId::ShowTour => "Show me around",
         ActionId::SendFeedback => "Send feedback…",
         ActionId::HeldShortcuts => "Show shortcuts while I hold ⌘",
         _ => unreachable!("no menu has this"),
@@ -403,7 +404,12 @@ mod tests {
             ("Window", &["Minimise { keys: true }", "Zoom"]),
             (
                 "Help",
-                &["Find anything… ⌘K", "-", "Show shortcuts while I hold ⌘"],
+                &[
+                    "Find anything… ⌘K",
+                    "Show me around",
+                    "-",
+                    "Show shortcuts while I hold ⌘",
+                ],
             ),
         ];
         let expected = expected.map(|(title, items)| {
@@ -529,7 +535,7 @@ mod tests {
             _ => None,
         });
         let ids: Vec<_> = ids.collect();
-        assert_eq!(ids.len(), 28);
+        assert_eq!(ids.len(), 29);
         for id in ids {
             assert!(asked.contains(&chosen(id).unwrap()));
         }

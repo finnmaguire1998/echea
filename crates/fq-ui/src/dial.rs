@@ -56,6 +56,13 @@ const NOW: f32 = 0.45;
 
 /// Closer to the hand than this, as a part of the range, the mark is behind it.
 const HIDDEN: f32 = 1e-3;
+/// One line of text below a very small circle, for a row of dials in little room. The line has
+/// the name, and the value while the dial is being used.
+const TINY: Shape = Shape {
+    size: Size::new(44.0, 40.0),
+    across: 22.0,
+    text: look::TINY_TEXT,
+};
 
 /// How much of a range one press of an arrow key moves, as a part of it.
 pub const ARROW: f64 = STEP;
@@ -115,6 +122,20 @@ impl DialRange {
         }
     }
 
+    /// Where `value` ends up if it moves as a dial did that went from `from` to `to`: by
+    /// the same amount, or for an exponential range by the same share of the turn.
+    pub fn moved_as(&self, value: f64, from: f64, to: f64) -> f64 {
+        if from == to {
+            return value;
+        }
+        let moved = if self.exponential {
+            self.at(self.along(value) + self.along(to) - self.along(from))
+        } else {
+            value + (to - from)
+        };
+        self.nearest(moved)
+    }
+
     /// The nearest value that is allowed.
     fn nearest(&self, value: f64) -> f64 {
         let value = if self.whole { value.round() } else { value };
@@ -144,6 +165,8 @@ pub struct Dial {
     range: DialRange,
     show: Box<dyn Fn(f64) -> String>,
     value: f64,
+    /// Where something else has taken the value, which the dial does not show itself.
+    shadow: Option<f64>,
     shape: &'static Shape,
     faint: bool,
     /// Where the sound is now and how strongly that shows, while something moves it.
@@ -195,6 +218,7 @@ impl Dial {
             range,
             show: Box::new(show),
             value: range.nearest(range.default),
+            shadow: None,
             shape: &LARGE,
             faint: false,
             now: None,
@@ -213,6 +237,12 @@ impl Dial {
     /// For the detailed controls.
     pub fn small(mut self) -> Self {
         self.shape = &SMALL;
+        self
+    }
+
+    /// For a row of dials in little room: see [`TINY`].
+    pub fn tiny(mut self) -> Self {
+        self.shape = &TINY;
         self
     }
 
@@ -293,10 +323,25 @@ impl Dial {
         self.now
     }
 
+    /// Draws a faint line where something else has taken the value, or no line with `None`.
+    /// Returns whether that is a change.
+    pub fn set_shadow(&mut self, value: Option<f64>) -> bool {
+        let value = value.map(|value| self.range.nearest(value));
+        std::mem::replace(&mut self.shadow, value) != value
+    }
+
+    pub fn shadow(&self) -> Option<f64> {
+        self.shadow
+    }
+
     fn change(&mut self, value: f64, ctx: &mut EventCtx) {
         if self.set_value(value) {
             ctx.emit(Action::ValueChanged(self.value));
         }
+    }
+
+    fn is_tiny(&self) -> bool {
+        std::ptr::eq(self.shape, &TINY)
     }
 
     fn steps_away(&self, part: f64) -> f64 {
@@ -320,9 +365,11 @@ impl Dial {
     /// The square around the round part.
     fn circle(&self, area: Rect) -> Rect {
         let across = self.shape.across;
+        // A tiny one has its only line of text below it.
+        let below = if self.is_tiny() { 0.0 } else { 0.5 };
         Rect::new(
             area.x + (area.w - across) / 2.0,
-            area.y + (self.shape.size.h - across) / 2.0,
+            area.y + (self.shape.size.h - across) * below,
             across,
             across,
         )
@@ -485,8 +532,17 @@ impl Widget for Dial {
                 });
             }
         };
-        text(&self.shaped_label, false, theme.faint_text());
-        text(&self.shaped_value, true, ink);
+        if self.is_tiny() {
+            let used = self.drag.is_some() || ctx.shows_ring() || ctx.hovered();
+            if used {
+                text(&self.shaped_value, true, ink);
+            } else {
+                text(&self.shaped_label, true, theme.faint_text());
+            }
+        } else {
+            text(&self.shaped_label, false, theme.faint_text());
+            text(&self.shaped_value, true, ink);
+        }
 
         let circle = self.circle(rect);
         let along = self.range.along(self.value) as f32;
@@ -509,6 +565,15 @@ impl Widget for Dial {
         if along != zero {
             let used = [along.min(zero), along.max(zero)];
             Self::arc(scene, circle, used, accent);
+        }
+        if let Some(shadow) = self.shadow {
+            let shadow = self.range.along(shadow) as f32;
+            scene.push(Primitive::Line {
+                from: on_circle(circle, circle.w * 0.15, shadow),
+                to: on_circle(circle, circle.w * 0.5, shadow),
+                width: LINE,
+                color: theme.faint_text(),
+            });
         }
         let mut hand = |along, color| {
             scene.push(Primitive::Line {
@@ -1229,5 +1294,17 @@ mod tests {
         f.move_to([x, y + 1.0]);
         f.rest();
         assert_eq!(f.help(), None, "until the pointer has been elsewhere");
+    }
+
+    #[test]
+    fn a_shadow_draws_a_line_of_its_own_and_moves_nothing() {
+        let mut dial = dial(PERCENT);
+        assert_eq!(dial.shadow(), None);
+        assert!(!dial.set_shadow(None));
+        assert!(dial.set_shadow(Some(250.0)));
+        assert_eq!(dial.shadow(), Some(100.0));
+        assert!(!dial.set_shadow(Some(100.0)));
+        assert_eq!(dial.value(), 0.0);
+        assert!(dial.set_shadow(None));
     }
 }

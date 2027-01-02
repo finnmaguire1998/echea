@@ -95,7 +95,7 @@ impl Test {
     }
 
     /// Types something into the box and presses Enter.
-    fn ask(&mut self, typed: &str) {
+    pub fn ask(&mut self, typed: &str) {
         self.show_box();
         self.type_text(typed);
         self.key(Key::Enter);
@@ -275,8 +275,15 @@ fn check_every_button(t: &mut Test) {
     left_out.push(instruments.other_tab());
     // "Keep this search" is about the words in the panel's box, and shows only with some.
     left_out.push(instruments.keep_button());
+    // How the list of all effects is set out.
+    left_out.push(t.studio.mixer.page().by_kind);
+    // Choosing from a list that several pads share is like turning a control.
+    left_out.extend(t.studio.sound_panel.pad_card().shared_widgets());
     // The window of packs is about what is installed, not about the song.
     left_out.extend(t.studio.pack_window.buttons());
+    // The card of the tour moves around the window, and does nothing to the song.
+    let guide = t.studio.ids.guide;
+    left_out.extend([guide.close, guide.back, guide.next, guide.other]);
     // The list before an export is about what it found, and the actions have "Check the song".
     left_out.extend(t.studio.check_window.buttons());
     left_out.extend((0..crate::check_window::MOST).map(|line| t.studio.check_window.line(line)));

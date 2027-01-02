@@ -827,3 +827,19 @@ fn score_shows_below_the_song_and_has_no_window_of_its_own() {
         assert!(!t.is_visible(t.studio.ids.own_window), "{out} in windows");
     }
 }
+
+#[test]
+fn copy_in_the_notes_window_does_not_mean_the_pad_beside_it() {
+    let mut t = Test::new();
+    t.add_with(1);
+    t.studio.show_panel(NOTES, true);
+    t.studio.layout(t.size, &mut t.text);
+    t.click_on(t.studio.ids.own_window);
+    assert_eq!(t.follow_windows(), Some(Place::Notes));
+    t.go_to(Place::Main);
+    t.show_sound_tab();
+    let copy = ActionId::Note(NoteAction::Copy);
+    assert!(t.studio.pad_with_keys(copy).is_some(), "on the Sound tab");
+    t.go_to(Place::Notes);
+    assert_eq!(t.studio.pad_with_keys(copy), None);
+}

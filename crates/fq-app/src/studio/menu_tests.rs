@@ -201,6 +201,7 @@ fn faint_items_follow_what_can_be_done() {
         ActionId::ScrollTurnsDials,
         ActionId::Find,
         ActionId::HeldShortcuts,
+        ActionId::ShowTour,
     ];
     let last: Vec<_> = last
         .into_iter()
