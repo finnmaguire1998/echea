@@ -147,18 +147,77 @@ fn every_hit_rings_out_to_silence() {
     }
 }
 
+/// The loudest sample. Every drum is at its loudest well within the time that this listens.
+fn loudest(kind: DrumKind, rate: f32, hit: Hit) -> f64 {
+    let mut drum = Drum::new(kind, rate);
+    drum.hit(hit);
+    let frames = drum.remaining().min((0.3 * rate) as u64);
+    let mut sound = vec![0.0; frames as usize];
+    drum.add_to(&mut sound);
+    f64::from(peak(&sound))
+}
+
+/// Compares each drum with a kick that has the same dials, in every combination of these. The
+/// kick's own dial stays in the middle.
+fn compare_with_the_kick(rate: f32, pitches: &[f32], lengths: &[f32]) {
+    const ENDS: [f32; 3] = [-1.0, 0.0, 1.0];
+    let hits = pitches.iter().flat_map(|semitones| {
+        lengths.iter().flat_map(move |length| {
+            (0..27).map(move |i| Hit {
+                semitones: *semitones,
+                length: *length,
+                shape: Shape {
+                    attack: ENDS[i % 3],
+                    tone: ENDS[i / 3 % 3],
+                    dirt: [0.0, 0.5, 1.0][i / 9],
+                    own: 0.0,
+                },
+                ..FULL
+            })
+        })
+    });
+    let hits: Vec<_> = hits
+        .map(|hit| (hit, loudest(DrumKind::Kick, rate, hit)))
+        .collect();
+    std::thread::scope(|scope| {
+        for (kind, name, _) in NEW {
+            let hits = &hits;
+            scope.spawn(move || {
+                let mut closest = (f64::MIN, FULL);
+                for (hit, kick) in hits {
+                    for own in ENDS {
+                        let shape = Shape { own, ..hit.shape };
+                        let hit = Hit { shape, ..*hit };
+                        let over = decibels(loudest(kind, rate, hit) / kick);
+                        if over > closest.0 {
+                            closest = (over, hit);
+                        }
+                    }
+                }
+                let (over, hit) = closest;
+                println!("{name} at {rate} Hz: {over:+.2} dB from the kick at most, with {hit:?}");
+                assert!(over <= 0.0, "{name} at {rate} Hz: {over:+.2} dB, {hit:?}");
+            });
+        }
+    });
+}
+
 #[test]
 fn none_is_louder_than_the_kick() {
-    let kick = whole(DrumKind::Kick, RATE, FULL);
-    let kick = f64::from(peak(&kick));
-    println!("Kick: peak {:.1} dBFS", decibels(kick));
+    compare_with_the_kick(RATE, &[0.0], &[1.0]);
     for (kind, name, _) in NEW {
         for own in [-1.0, -0.5, 0.0, 0.5, 1.0] {
-            let found = f64::from(peak(&whole(kind, RATE, with_own(own))));
+            let found = loudest(kind, RATE, with_own(own));
             println!("{name} at {own}: peak {:.1} dBFS", decibels(found));
-            assert!(found <= kick, "{name} at {own}");
             assert!(found > 0.05, "{name} at {own}");
         }
+    }
+}
+
+#[test]
+fn none_is_louder_than_the_kick_at_any_pitch_or_length() {
+    for rate in [44_100.0, 48_000.0, 96_000.0] {
+        compare_with_the_kick(rate, &[-12.0, 0.0, 12.0], &[0.25, 1.0, 4.0]);
     }
 }
 
