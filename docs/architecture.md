@@ -22,7 +22,7 @@ This describes what exists. Anything not built yet is marked as planned, with it
                stretch, export     └─────────────────┘  └─────────────────┘
 ```
 
-**Not built yet:** level meters, disk streaming, recording sound, plugin processes, and every background job shown except export. The app also renders on a single audio thread for now. The engine can share the work between threads, but so far only its tests, a benchmark and the soak test do that.
+**Not built yet:** level meters, disk streaming, recording sound, plugin processes, and every background job shown except export.
 
 **The main rule:** the document is the only source of truth. The UI never changes audio state directly, and the audio threads never read the document. The plan compiler is the only bridge between them.
 
@@ -37,19 +37,21 @@ Packages are published and imported with an `fq-` prefix (`fq-engine`, `fq-model
 | `time` | Ticks, tempo, the grid, and how long a tick lasts in samples. Planned: tempo changes | yes, checked |
 | `model` | Document, commands, undo | yes, checked |
 | `format` | Project files, reading older versions, journal, settings, MIDI files, writing WAV files. Planned: DAWproject | yes, checked |
-| `dsp` | Filters, oscillators, envelopes, noise, resampling. Planned: FFT, oversampling and SIMD | yes, checked |
+| `dsp` | Filters, oscillators, envelopes, noise, resampling (live, and of whole files), oversampling, loudness, and how strong each frequency in a sound is. Planned: SIMD | yes, checked |
 | `devices` | Built-in instruments and effects | yes, checked |
 | `engine` | Building and running render plans, scheduler, transport, note playback, the interface for devices | yes, checked |
 | `compiler` | Translates the document into data the engine can use, and renders songs without a sound card | yes, checked |
 | `media` | Reads whole sound files into memory, for the sampler, recorded instruments and the timeline, and finds where each is loud and quiet, for drawing it. Planned: streaming and time-stretch | yes, checked |
-| `maker` | For the instrument maker: works out the note, tuning and loudness of a recording, and where its sound starts and ends. Uses only `media` | yes, checked |
+| `maker` | For the instrument maker: works out the note, tuning and loudness of a recording, and where its sound starts and ends. Uses only `media` and `dsp` | yes, checked |
+| `master` | For the mastering app: a release and its file, the effects that each song goes through, and bringing each to the same loudness. Uses only `dsp`, `devices` and `engine` | yes, checked |
 | `platform` | Sound output, MIDI input, real-time threads, clipboard, dialogs and menus. Only macOS has a full version. Planned: Windows and Linux (M6) | planned for M8 |
 | `gfx` | GPU renderer | planned for M8 |
 | `ui` | Widgets, layout, input, focus, accessibility | planned for M8 |
 | `window` | Passes a window's input, typed text and the clipboard to `ui` | no |
 | `shell` | What the apps share about a window: opening and drawing it, its title bar, themes, zoom, options at start and dropped files. Also what they share about MIDI keyboards | no |
 | `app` | The studio itself: tracks, piano roll, sound controls, and the panel of instruments and your own sound files. Planned: mixer | planned for M8 |
-| `instrument-maker` | A second app, which turns recordings into instruments. It reads dropped files, places them on the keys and plays them with the same engine and instrument as the studio. It cannot add them to the studio yet. A working name | no |
+| `instrument-maker` | A second app, which turns recordings into instruments. It reads dropped files, places them on the keys and plays them with the same engine and instrument as the studio. The owner can fix what was found and add the instrument to the studio, through the shared pack folder. A working name | no |
+| `mastering` | A second app, which finishes songs. It reads sound files on a thread of its own, works out how to bring each to the same loudness, and plays the chosen one as it came or finished, through one node on the audio thread that holds the song, its effects and the switch. Its sound goes to the speakers without the safety net that Echea has, because that would change the finished song. It cannot export yet. A working name | no |
 | `cli` | Planned: rendering and checking projects without a window, and running tests | no |
 | `plugin-host`, `plugin-sandbox` | Planned for M4: plugin formats and the isolated child process | no |
 
@@ -100,7 +102,7 @@ MySong.echea/
 - **Sound tracks:** a track of sound is a player whose device, `sound_track`, plays stretches of files instead of notes. They travel with the pattern, so they change on the same sample as the tempo and the loop. The device works out what to play from the place in the song, so the same place always gives the same samples. The compiler joins clips that carry straight on from each other into one stretch, so a cut that changes nothing is never heard. Where a clip, a jump or an edit cuts into the sound, it fades for 3 ms.
 - **Arpeggiator:** it works on notes, not sound. A track's notes, live and from the song, pass through it inside the track's player, and the instrument gets the notes that it makes. In the song file it is an ordinary effect of the track. Previews and metronome clicks go straight to the instrument. Stopping, jumping, or turning it off ends every note that it started. Every track but a drum rack has one that waits, turned off, so adding it changes nothing else that plays.
 - Blocks split at loop points and transport jumps. Notes are sample-accurate. Automation is planned to be too.
-- The engine can render independent tracks in parallel. On macOS, `platform` can give the workers real-time scheduling and add them to the audio device's **workgroup**, which Apple provides for coordinating such threads. The soak test uses both. The app does not start any workers yet.
+- The engine can render independent tracks in parallel. On macOS, `platform` can give the workers real-time scheduling and add them to the audio device's **workgroup**, which Apple provides for coordinating such threads. The app starts up to three workers with each engine, and never more than the Mac's fast cores less one. They end with the engine, and move to the new workgroup when the device changes. A worker that cannot get the audio thread's priority stays asleep. To save energy, the workers sleep while the audio thread needs less than a fifth of a block's time by itself, or two fifths once the song is silent. If a block takes longer, it wakes them to help with the rest. Exports and the instrument maker use one thread.
 - 32-bit float audio, with 64-bit internals where filters need the precision.
 - **Real-time code never** allocates, frees, locks, does file I/O, logs or panics. Tests check part of this, and an ordinary debug build checks none of it:
   - Some tests in `engine`, `dsp`, `devices` and `platform` count memory use, and fail if code for the audio thread allocates or frees any.
@@ -235,4 +237,4 @@ Measured on an Apple M3 with 16 GB. M0 gave no reason to change a target, but no
 | Memory, empty project | under 250 MB | 70 MB |
 | Idle CPU, stopped | under 1% | 0.13%, or about 0.7% with the sound device still open |
 | Interface | display refresh rate, up to 120 fps | Met at 60 Hz. 120 Hz is untested |
-| 64 tracks, each with synth, EQ and compressor, 128-sample buffer | under 50% of the audio deadline | Not measured: the EQ and compressor do not exist yet. An early benchmark was inconclusive |
+| 64 tracks, each with synth, EQ and compressor, 128-sample buffer | under 50% of the audio deadline | Met, January 2027: half the blocks took under 12% with three workers, and 43% on one thread, on the sound device (`audio-soak --full 1`). The `full_song` benchmark, whose threads have no special priority, gives 45 to 48% |

@@ -8,11 +8,12 @@ use fq_devices::{
     sampler,
 };
 use fq_format::Version;
-use fq_model::{Key, OutOfRange, Scale, change_key, semitones};
+use fq_model::{Key, OutOfRange, Scale, Spread, change_key, semitones};
 use fq_model::{Timing, Track};
 use fq_time::bar_start;
 use fq_ui::finder::{Finder, Row};
 
+use super::in_key::{KeyPlaying, PlayMode};
 use crate::effect_row::ON_NOTES;
 
 use super::*;
@@ -144,6 +145,7 @@ pub fn note_actions(folded: [bool; 2]) -> Vec<NoteAction> {
 pub fn note_items(
     folded: [bool; 2],
     marks: bool,
+    chords: (bool, bool),
     can: impl Fn(NoteAction) -> bool,
     shortcuts: &Shortcuts,
 ) -> Vec<MenuItem> {
@@ -160,9 +162,15 @@ pub fn note_items(
         if action == NoteAction::MarkCrowded {
             item = item.ticked(marks);
         }
+        if action == NoteAction::Chords {
+            item = item.ticked(chords.0);
+        }
+        if action == NoteAction::ChordSpread {
+            item = item.ticked(chords.1);
+        }
         let starts_group = matches!(
             action,
-            NoteAction::OctaveUp | NoteAction::OpenUp | NoteAction::Fit
+            NoteAction::OctaveUp | NoteAction::OpenUp | NoteAction::Chords | NoteAction::Fit
         );
         if starts_tools || starts_group {
             item = item.line_above();
@@ -180,6 +188,7 @@ pub fn key_items(
     has_clip: bool,
     view: (bool, bool),
     moves: bool,
+    playing: &KeyPlaying,
     shortcuts: &Shortcuts,
 ) -> Vec<MenuItem> {
     let scale = key.map_or(Scale::Major, |key| key.scale);
@@ -198,14 +207,40 @@ pub fn key_items(
             KeyChoice::Only => ("Show only the key's notes".into(), view.1),
             KeyChoice::Move => ("Move notes with the key".into(), moves),
             KeyChoice::Part => ("Only for this clip".into(), own),
+            KeyChoice::Find => ("Find the key from my notes".into(), false),
+            KeyChoice::InKey => ("Play in key".into(), playing.mode == Some(PlayMode::Notes)),
+            KeyChoice::Chords => (
+                "One key plays a chord".into(),
+                playing.mode == Some(PlayMode::Chords),
+            ),
+            KeyChoice::Size(size) => (
+                format!("Chords of {size} notes"),
+                playing.chords.size == size,
+            ),
+            KeyChoice::Spread => (
+                "Spread chords out".into(),
+                playing.chords.spread == Spread::Open,
+            ),
+            KeyChoice::Smooth => ("Move smoothly between chords".into(), playing.chords.smooth),
+            KeyChoice::Next => ("Show what fits next".into(), playing.next),
         };
         let item = with_keys(MenuItem::new(name), ActionId::Key(choice), shortcuts).ticked(ticked);
         let starts = matches!(
             choice,
-            KeyChoice::Root(0) | KeyChoice::Scale(Scale::Major) | KeyChoice::Keep
+            KeyChoice::Root(0)
+                | KeyChoice::Scale(Scale::Major)
+                | KeyChoice::Find
+                | KeyChoice::Keep
+                | KeyChoice::InKey
         );
         let item = if starts { item.line_above() } else { item };
-        if choice == KeyChoice::Part && !has_clip {
+        let only_for_chords = matches!(
+            choice,
+            KeyChoice::Size(_) | KeyChoice::Spread | KeyChoice::Smooth | KeyChoice::Next
+        );
+        if choice == KeyChoice::Part && !has_clip
+            || only_for_chords && playing.mode != Some(PlayMode::Chords)
+        {
             item.disabled()
         } else {
             item
@@ -222,7 +257,7 @@ fn capital(name: &str) -> String {
 
 /// Whether a track's notes stay where they are when the key changes: drums, and a sound
 /// from a file that is only ever played on one pitch, which is most likely a loop or a hit.
-fn stays_put(track: &Track) -> bool {
+pub(super) fn stays_put(track: &Track) -> bool {
     let notes = track.clips().flat_map(|(_, clip)| clip.notes());
     let mut pitches = notes.map(|(_, note)| note.pitch);
     let first = pitches.next();
@@ -334,6 +369,12 @@ fn note_name(action: NoteAction) -> &'static str {
         NoteAction::Reshape => "Reshape",
         NoteAction::OpenUp => "Open up low notes",
         NoteAction::MarkCrowded => "Mark crowded low notes",
+        NoteAction::Chords => "Place whole chords",
+        NoteAction::ChordSize => "Next chord: 3, 4 or 5 notes",
+        NoteAction::ChordTurn => "Next chord: turn upside down",
+        NoteAction::ChordSpread => "Next chord: spread out",
+        NoteAction::ChordTry => "Try the next chord of the key",
+        NoteAction::ChangeChord => "Change the chord",
     }
 }
 
@@ -421,6 +462,8 @@ impl<O: Output> Studio<O> {
                 return either(on, "Turn the metronome off", "Turn the metronome on");
             }
             ActionId::CountIn(bars) => return count_in_name(bars),
+            ActionId::Swing(swing::Choice::Straight) => "Swing: straight",
+            ActionId::Swing(choice) => return format!("Swing: {}", choice.name()),
             ActionId::ClickOnlyRecording => {
                 let only = self.sound.clicks().only_recording;
                 return either(
@@ -445,6 +488,7 @@ impl<O: Output> Studio<O> {
             },
             ActionId::DeleteClip => "Delete the chosen clip",
             ActionId::SplitClips => "Split at the cursor",
+            ActionId::FindSound => "Find the sound file of the clip",
             ActionId::Export => {
                 return either(self.is_exporting(), "Cancel the export", "Export");
             }
@@ -455,8 +499,20 @@ impl<O: Output> Studio<O> {
             ActionId::ShowNotes => "Show Notes",
             ActionId::ShowSound => "Show Sound",
             ActionId::ShowMixer => "Show Mixer",
+            ActionId::NotesWindow => {
+                let out = self.has_window(Place::Notes);
+                return either(out, "Put Notes back", "Open Notes in its own window");
+            }
+            ActionId::SoundWindow => {
+                let out = self.has_window(Place::Sound);
+                return either(out, "Put Sound back", "Open Sound in its own window");
+            }
+            ActionId::ShowWords => "Show Words",
+            ActionId::WordsFull => "Show words in the full window",
+            ActionId::MarkLine => "Start this line of the words here",
+            ActionId::LineBar => "Type the bar of this line of the words",
             ActionId::MixerWindow => {
-                let out = self.has_mixer_window();
+                let out = self.has_window(Place::Mixer);
                 return either(
                     out,
                     "Put the Mixer back",
@@ -489,6 +545,7 @@ impl<O: Output> Studio<O> {
             ActionId::WindowZoomOut => "Zoom the window out",
             ActionId::WindowZoomReset => "Window at actual size",
             ActionId::Theme(theme) => return format!("Theme: {}", theme.name()),
+            ActionId::MatchMac => "Theme: Match the Mac",
             ActionId::RestoreShortcuts => "Restore all shortcuts",
             ActionId::Louder => match self.roll().lane_for_keys() {
                 Lane::Loudness => "Louder",
@@ -533,6 +590,7 @@ impl<O: Output> Studio<O> {
             ActionId::AddTrack(kind) if kind == Track::SYNTH => "Add a synth track",
             ActionId::AddTrack(_) => "Add a track",
             ActionId::AddSound => "Add a sound file",
+            ActionId::AddPlayed => "Add a sound file played by notes",
             ActionId::ReplaceSound => "Replace the sound",
             ActionId::MuteTrack => {
                 let track = self.song().track(self.tracks.chosen);
@@ -580,6 +638,11 @@ impl<O: Output> Studio<O> {
             ActionId::AddEffect(kind) if kind == fq_devices::crush::ID => "Add a crush effect",
             ActionId::AddEffect(kind) if kind == fq_devices::drive::ID => "Add a drive effect",
             ActionId::AddEffect(kind) if kind == fq_devices::compressor::ID => "Add a compressor",
+            ActionId::AddEffect(kind) if kind == fq_devices::equaliser::ID => "Add an equaliser",
+            ActionId::AddEffect(kind) if kind == fq_devices::soften_s::ID => "Add Soften S",
+            ActionId::AddEffect(kind) if kind == fq_devices::cloud::ID => "Add a cloud",
+            ActionId::AddEffect(kind) if kind == fq_devices::halo::ID => "Add a halo",
+            ActionId::AddEffect(kind) if kind == fq_devices::smear::ID => "Add a smear",
             ActionId::AddEffect(kind) if kind == ON_NOTES.1 => "Add an arpeggiator",
             ActionId::AddEffect(_) => "Add an effect",
             ActionId::Effect(choice) => match choice {
@@ -675,8 +738,22 @@ impl<O: Output> Studio<O> {
                 let can = auto_grid::coarser(self.roll().grid_size()).is_some();
                 (can, "There is no coarser grid.")
             }
-            ActionId::Key(KeyChoice::Part) => (self.tracks.clip.is_some(), CHOOSE_CLIP),
+            ActionId::Key(KeyChoice::Part) => {
+                let notes = self.tracks.clip.and_then(|id| self.song().clip(id));
+                (notes.is_some(), CHOOSE_CLIP)
+            }
             ActionId::LoopClip | ActionId::DeleteClip => (self.tracks.clip.is_some(), CHOOSE_CLIP),
+            ActionId::FindSound => {
+                let lost = self.tracks.clip.is_some_and(|clip| self.is_lost(clip));
+                (lost, "Choose a missing or damaged clip.")
+            }
+            ActionId::SplitClips => {
+                let chosen = self.tracks.list.timeline().selection();
+                let song = self.song();
+                let is_sound = |id: &fq_model::ClipId| song.sound_clip(*id).is_some();
+                let can = chosen.is_empty() || !chosen.iter().all(is_sound);
+                (can, "A clip of sound cannot be split yet.")
+            }
             ActionId::LoopEdit(edit) => return self.why_not_loop(edit),
             ActionId::DoublePart => {
                 let why = match self.tracks.clip.filter(|_| self.chosen_times().is_some()) {
@@ -743,6 +820,10 @@ impl<O: Output> Studio<O> {
                 None => (false, "Choose a pad first."),
             },
             // Any track can take one, unless its notes are for drums.
+            ActionId::Preset(_) if self.holds_sound() => (
+                self.song().tracks().count() < Song::MOST_TRACKS,
+                track_list::FULL,
+            ),
             ActionId::Preset(id) if self.packs.find(id).is_some() => (
                 self.may_become(Track::RECORDED),
                 "This track has notes for drums.",
@@ -837,7 +918,7 @@ impl<O: Output> Studio<O> {
                     reason,
                 )
             }
-            ActionId::AddTrack(_) | ActionId::AddSound => {
+            ActionId::AddTrack(_) | ActionId::AddSound | ActionId::AddPlayed => {
                 let count = self.song().tracks().count();
                 (count < Song::MOST_TRACKS, track_list::FULL)
             }
@@ -945,8 +1026,12 @@ impl<O: Output> Studio<O> {
                 Asked::Choose(place) => self.track_at(place).map(ActionId::ChooseTrack),
                 Asked::Add(kind) => Some(ActionId::AddTrack(kind)),
                 Asked::AddSound => Some(ActionId::AddSound),
+                Asked::AddPlayed => Some(ActionId::AddPlayed),
                 _ => None,
             };
+        }
+        if id == self.ids.find_file {
+            return Some(ActionId::FindSound);
         }
         if let Some(asked) = self.sound_panel.asked(&self.tree, id, action) {
             return Some(match asked {
@@ -1003,8 +1088,13 @@ impl<O: Output> Studio<O> {
                     (ids.quantise, ActionId::Note(NoteAction::Quantise)),
                     (ids.reshape, ActionId::Note(NoteAction::Reshape)),
                     (ids.expand, ActionId::Expand),
-                    (ids.mixer_window, ActionId::MixerWindow),
+                    (
+                        ids.own_window,
+                        window_action(self.shell_ref().shown_panel()),
+                    ),
                     (ids.show_keys, ActionId::ShowKeys),
+                    (self.words.open_full, ActionId::WordsFull),
+                    (self.words.close, ActionId::WordsFull),
                     (self.instruments.close(), ActionId::Instruments),
                 ];
                 let button = buttons.into_iter().find(|(button, _)| *button == id);
@@ -1043,7 +1133,14 @@ impl<O: Output> Studio<O> {
             }
             Action::Chosen(item) if id == ids.click_menu => match u8::try_from(item) {
                 Ok(bars @ 0..=Clicks::MOST_BARS) => Some(ActionId::CountIn(bars)),
-                _ => Some(ActionId::ClickOnlyRecording),
+                _ => {
+                    let first = usize::from(Clicks::MOST_BARS) + 2;
+                    let swing = item.checked_sub(first);
+                    let swing = swing.map(|place| swing::Choice::all().nth(place));
+                    swing.map_or(Some(ActionId::ClickOnlyRecording), |choice| {
+                        choice.map(ActionId::Swing)
+                    })
+                }
             },
             Action::Chosen(item) if id == ids.lane => {
                 Lane::ALL.get(item).copied().map(ActionId::ShowLane)
@@ -1062,6 +1159,7 @@ impl<O: Output> Studio<O> {
             Action::Selected(NOTES) if id == ids.tabs => Some(ActionId::ShowNotes),
             Action::Selected(SOUND) if id == ids.tabs => Some(ActionId::ShowSound),
             Action::Selected(MIXER) if id == ids.tabs => Some(ActionId::ShowMixer),
+            Action::Selected(WORDS) if id == ids.tabs => Some(ActionId::ShowWords),
             _ => {
                 let preset = self.sound_panel.preset_of(id, action);
                 preset.map(ActionId::Preset)
@@ -1088,6 +1186,7 @@ impl<O: Output> Studio<O> {
             quantise,
             reshape,
             note_menu,
+            own_window,
             ..
         } = self.ids;
         // Whether it opens a box that takes the keyboard.
@@ -1108,12 +1207,14 @@ impl<O: Output> Studio<O> {
             draw,
             quantise,
             reshape,
+            own_window,
         ];
         if !finds && from_button.contains(&id) {
             self.free_space(event, text);
         }
         // For the arrows and shortcuts that come next.
-        self.to_panel |= id == note_menu;
+        // But not from the menu of a chord, which it opens and which has the keyboard.
+        self.to_panel |= id == note_menu && meaning != ActionId::Note(NoteAction::ChangeChord);
         let opens = matches!(
             meaning,
             ActionId::Note(NoteAction::Reshape) | ActionId::Reshape(_)
@@ -1143,6 +1244,9 @@ impl<O: Output> Studio<O> {
             return false;
         }
         if self.shell().is_finder_open() && action != ActionId::Find {
+            return false;
+        }
+        if !self.words_allow(action) {
             return false;
         }
         if action.is_for_grid() && !self.grid_has_keys(action) {
@@ -1177,7 +1281,7 @@ impl<O: Output> Studio<O> {
         self.run(action, repeat, text);
         if self.windows.to_front.is_some() {
             // The panel of the window that comes to the front takes it then.
-            self.windows.back = None;
+            self.windows.back = [None; 4];
         } else {
             self.to_panel = true;
         }
@@ -1191,6 +1295,7 @@ impl<O: Output> Studio<O> {
             self.ids.length_field,
             self.ids.position_field,
             self.instruments.field(),
+            self.words.typing,
         ];
         self.tree.focused().is_some_and(|id| fields.contains(&id))
     }
@@ -1311,6 +1416,10 @@ impl<O: Output> Studio<O> {
                 });
             }
             ActionId::GoToBar => self.start_going(text),
+            ActionId::Swing(choice) => {
+                self.cancel_drag(text);
+                self.choose_swing(choice);
+            }
             ActionId::Loop => self.toggle_loop(),
             ActionId::LoopClip => self.loop_clip(),
             ActionId::LoopEdit(edit) => {
@@ -1323,6 +1432,7 @@ impl<O: Output> Studio<O> {
                 let chosen = self.tracks.list.timeline().selection();
                 self.split_clips(&chosen);
             }
+            ActionId::FindSound => self.find_file(),
             ActionId::StartEmpty => self.start_empty(text),
             ActionId::Find => {
                 if self.shell().is_finder_open() {
@@ -1338,13 +1448,22 @@ impl<O: Output> Studio<O> {
                 }
                 self.ask_to_restore();
             }
-            ActionId::ShowNotes | ActionId::ShowSound => {
-                let notes = action == ActionId::ShowNotes;
-                self.show_panel(if notes { NOTES } else { SOUND }, false);
-                self.bring_main();
-            }
+            ActionId::ShowNotes => self.reveal_panel(NOTES, false),
+            ActionId::ShowSound => self.reveal_panel(SOUND, false),
             ActionId::ShowMixer => self.show_mixer(),
-            ActionId::MixerWindow => self.toggle_mixer_window(text),
+            ActionId::ShowWords => self.open_words(text),
+            ActionId::WordsFull => {
+                if self.shell().is_words_full() {
+                    self.close_words_full(text);
+                } else {
+                    self.open_words_full(text);
+                }
+            }
+            ActionId::MarkLine => self.mark_line(),
+            ActionId::LineBar => self.type_line_bar(text),
+            ActionId::NotesWindow => self.toggle_window(Place::Notes, text),
+            ActionId::SoundWindow => self.toggle_window(Place::Sound, text),
+            ActionId::MixerWindow => self.toggle_window(Place::Mixer, text),
             ActionId::Solo => self.toggle_solo(self.chosen_place()),
             ActionId::ClearPeak => self.mixer.clear_peak(&mut self.tree),
             ActionId::Expand => {
@@ -1361,6 +1480,7 @@ impl<O: Output> Studio<O> {
                 self.zoom_window(action);
             }
             ActionId::Theme(theme) => self.choose_theme(theme),
+            ActionId::MatchMac => self.match_mac(),
             ActionId::Louder | ActionId::Quieter => {
                 let louder = action == ActionId::Louder;
                 self.roll().change_lane(louder, !repeat);
@@ -1382,18 +1502,18 @@ impl<O: Output> Studio<O> {
                 self.show_tools();
             }
             ActionId::ShowLane(lane) => {
-                self.show_panel(NOTES, false);
-                if !self.shell().is_expanded() {
+                self.reveal_panel(NOTES, false);
+                if !self.has_window(Place::Notes) && !self.shell().is_expanded() {
                     self.set_expanded(true);
                 }
                 self.roll().choose_lane(lane);
             }
             ActionId::Note(NoteAction::Reshape) => {
-                self.show_panel(NOTES, false);
+                self.reveal_panel(NOTES, false);
                 self.toggle_reshape();
             }
             ActionId::Reshape(kind) => {
-                self.show_panel(NOTES, false);
+                self.reveal_panel(NOTES, false);
                 self.choose_tool(kind);
             }
             ActionId::Note(action) => {
@@ -1448,7 +1568,8 @@ impl<O: Output> Studio<O> {
                 }
             }
             ActionId::AddTrack(kind) => self.change_tracks(Asked::Add(kind), None, text),
-            ActionId::AddSound => self.files.ask_for_sounds(None, true),
+            ActionId::AddSound => self.put_chosen_files(),
+            ActionId::AddPlayed => self.files.ask_for_sounds(None, true),
             ActionId::ReplaceSound => {
                 let track = self.tracks.chosen;
                 let pad = self.chosen_pad();
@@ -1501,6 +1622,16 @@ impl<O: Output> Studio<O> {
             ActionId::MovePad(way) => {
                 if let Some(pad) = self.sound_panel.pad() {
                     self.move_pad_by(pad, way);
+                }
+            }
+            ActionId::Preset(id) if self.holds_sound() => {
+                let recorded = self.packs.find(id).map(|found| found.item);
+                let built_in = || {
+                    let mut all = crate::instruments::items(&[]).into_iter();
+                    all.find(|item| item.id == id)
+                };
+                if let Some(item) = recorded.or_else(built_in) {
+                    self.add_sound(item, text);
                 }
             }
             ActionId::Preset(id) if self.packs.find(id).is_some() => {
@@ -1582,7 +1713,7 @@ impl<O: Output> Studio<O> {
         // If it no longer shows, the panel gets the keyboard.
         let back = self.finding.back.take();
         // It may have been opened from the Mixer's own window, which is behind now.
-        self.tracks.to_focus = back.filter(|id| !self.tree.is_in_second(*id));
+        self.tracks.to_focus = back.filter(|id| self.tree.window_of_widget(*id) == 0.0);
         self.move_keyboard(text);
     }
 
@@ -1728,11 +1859,15 @@ impl<O: Output> Studio<O> {
             _ if action.is_for_grid() || action.group() == "Notes" => Some(NOTES),
             _ => None,
         };
-        if let Some(panel) = panel.filter(|panel| *panel != self.shell().shown_panel()) {
+        if let Some(panel) = panel.filter(|panel| !self.shows(*panel)) {
             self.show_panel(panel, false);
             // What scrolls or zooms must know its size.
             let Rect { w, h, .. } = self.tree.rect(self.tree.root());
             self.tree.layout(Size::new(w, h), text);
+        }
+        // Its own window comes to the front, so that the change is seen.
+        if let Some(panel) = panel.filter(|panel| self.windows.is_out(*panel)) {
+            self.reveal_panel(panel, false);
         }
         self.run(action, false, text);
     }
@@ -1753,11 +1888,18 @@ impl<O: Output> Studio<O> {
             KeyChoice::Only => "Show only the key's notes".into(),
             KeyChoice::Move => "Move notes with the key".into(),
             KeyChoice::Part => "Key only for this clip".into(),
+            KeyChoice::Find => "Find the key from my notes".into(),
+            KeyChoice::InKey => "Play in key".into(),
+            KeyChoice::Chords => "One key plays a chord".into(),
+            KeyChoice::Size(size) => format!("Chords of {size} notes"),
+            KeyChoice::Spread => "Spread chords out".into(),
+            KeyChoice::Smooth => "Move smoothly between chords".into(),
+            KeyChoice::Next => "Show what fits next".into(),
         }
     }
 
     /// Each change of key is one step.
-    fn change_key(&mut self, command: &Command) {
+    pub(super) fn change_key(&mut self, command: &Command) {
         // One that is refused changes nothing.
         let commands = std::slice::from_ref(command);
         if self.history.apply_to(None, commands).is_ok() {
@@ -1799,6 +1941,22 @@ impl<O: Output> Studio<O> {
                 }
                 return;
             }
+            KeyChoice::Find => return self.find_the_key(),
+            KeyChoice::InKey => return self.choose_play(PlayMode::Notes),
+            KeyChoice::Chords => return self.choose_play(PlayMode::Chords),
+            KeyChoice::Size(size) => return self.change_playing(|p| p.chords.size = size),
+            KeyChoice::Spread => {
+                return self.change_playing(|playing| {
+                    playing.chords.spread = match playing.chords.spread {
+                        Spread::Close => Spread::Open,
+                        Spread::Open => Spread::Close,
+                    };
+                });
+            }
+            KeyChoice::Smooth => {
+                return self.change_playing(|p| p.chords.smooth = !p.chords.smooth);
+            }
+            KeyChoice::Next => return self.change_playing(|p| p.next = !p.next),
         };
         let only = self.tracks.clip.filter(|_| own);
         if self.moves_with_key {

@@ -344,7 +344,10 @@ impl WindowRenderer {
         let window: SharedWindow = Arc::new(window);
         let size = [width, height];
         let graphics = self.graphics.borrow();
-        let surface = graphics.surface(Arc::clone(&window), size)?;
+        let mut surface = graphics.surface(Arc::clone(&window), size)?;
+        // One frame fewer waits to be shown than in the main window, which saves a picture
+        // as large as the window.
+        surface.config.desired_maximum_frame_latency = 1;
         graphics.configure_new(&surface)?;
         Ok(Self {
             surface,
@@ -399,8 +402,10 @@ impl WindowRenderer {
     fn replace_surface(&mut self) -> Result<(), String> {
         let window = self.window.clone().ok_or("the window cannot be reused")?;
         let graphics = self.graphics.borrow();
+        let latency = self.surface.config.desired_maximum_frame_latency;
         // Assigning drops the old surface before the new one is configured.
         self.surface = graphics.surface(window, self.size)?;
+        self.surface.config.desired_maximum_frame_latency = latency;
         graphics.configure_new(&self.surface)
     }
 
@@ -411,6 +416,8 @@ impl WindowRenderer {
         let (mut new, mut surface) = Graphics::connect(window.into(), self.size, self.times_gpu)?;
         let mut graphics = self.graphics.borrow_mut();
         new.generation = graphics.generation + 1;
+        surface.config.desired_maximum_frame_latency =
+            self.surface.config.desired_maximum_frame_latency;
         surface.generation = new.generation;
         // Assigning drops the old surface before the new one is configured.
         self.surface = surface;

@@ -201,7 +201,11 @@ fn faint_items_follow_what_can_be_done() {
         ActionId::WindowZoomOut,
         ActionId::Find,
     ];
-    let last: Vec<_> = last.into_iter().chain(zoom).collect();
+    let last: Vec<_> = last
+        .into_iter()
+        .chain([ActionId::MatchMac])
+        .chain(zoom)
+        .collect();
     let with = |middle: &[ActionId]| [&always, middle, &last].concat();
     assert_eq!(t.choosable(), with(&[]), "there is nothing in the song");
 

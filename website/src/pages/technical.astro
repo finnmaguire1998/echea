@@ -45,7 +45,7 @@ import { version } from '../release.js';
 <div class="in banner aside"><div class="say"><h1>Under the bonnet</h1><p class="lead">How Echea is implemented, for people who write software.</p>{!version && <p class="small">Coming soon. There is no download yet.</p>}</div>
 <div class="show"><pre tabindex="0" aria-label="The Device trait in Rust, the interface every instrument and effect has"><code>{device}</code></pre></div></div>
 
-<section id="shape"><div class="in"><div class="head"><h2>One song, two worlds.</h2><p class="lead">The song lives on the interface’s thread. The audio thread never reads it. A compiler is the only bridge between them.</p></div>
+<section id="shape"><div class="in"><div class="head"><h2>One song, two worlds</h2><p class="lead">The song lives on the interface’s thread. The audio thread never reads it. A compiler is the only bridge between them.</p></div>
 <ol class="flow">
 <li><b>Views</b><span>Every edit becomes a command.</span></li>
 <li><b>Document</b><span>The one source of truth, with undo and a journal.</span></li>
@@ -54,21 +54,21 @@ import { version } from '../release.js';
 </ol>
 <p class="back">Meter readings and old plans travel back the other way, so old plans are freed away from the audio thread.</p></div></section>
 
-<section id="engine"><div class="in"><div class="head"><h2>The audio engine.</h2><p class="lead">A render plan is a list of nodes in order, with their buffers made in advance. Reverb tails and held notes survive when a plan is swapped, so editing while a song plays does not click.</p></div>
+<section id="engine"><div class="in"><div class="head"><h2>The audio engine</h2><p class="lead">A render plan is a list of nodes in order, with their buffers made in advance. Reverb tails and held notes survive when a plan is swapped, so editing while a song plays does not click.</p></div>
 <div class="split"><div><h3>What real-time code never does</h3><ul class="never"><li>Allocate or free memory</li><li>Wait for a lock</li><li>Read or write a file</li><li>Log a message</li><li>Panic</li></ul><p>Some tests count memory use, and fail if code for the audio thread allocates or frees any.</p></div>
 <dl class="spec">
 <div><dt>Samples</dt><dd><span>32-bit floating point, with 64-bit inside filters where they need the precision.</span></dd></div>
 <div><dt>Timing</dt><dd><span>Blocks split at loop points and jumps. Notes start on their exact sample.</span></dd></div>
 <div><dt>Drum racks</dt><dd><span>Each pad is its own node, with its own instrument, effects, volume and pan. One faulty pad does not silence the others.</span></dd></div>
-<div><dt>Several cores</dt><dd><span>The engine can render independent tracks in parallel. The app does not do this yet: it renders on one audio thread.</span></dd></div>
+<div><dt>Several cores</dt><dd><span>A large song’s tracks are rendered in parallel, on the audio thread and up to three more. A small song stays on one, which saves energy.</span></dd></div>
 </dl></div></div></section>
 
-<section id="time"><div class="in"><div class="head"><h2>One beat, divided exactly.</h2><p class="lead">Musical time is a whole number: 80,640 steps to a quarter note. That divides evenly by 3, 4, 5 and 7, so nothing drifts from rounding. This shows how finely time is counted, not the grids you can choose.</p></div>
+<section id="time"><div class="in"><div class="head"><h2>One beat, divided exactly</h2><p class="lead">Musical time is a whole number: 80,640 steps to a quarter note. That divides evenly by 3, 4, 5 and 7, so nothing drifts from rounding. This shows how finely time is counted, not the grids you can choose.</p></div>
 <ul class="beats">{beats.map(([parts, name, steps], row) => (
 <li><p><b>{name}</b> {steps} steps each</p><div class="beat" aria-hidden="true" style={`--c:var(--t${row})`}>{Array.from({ length: parts }, () => <i></i>)}</div></li>
 ))}</ul></div></section>
 
-<section id="drawing"><div class="in"><div class="head"><h2>Drawn from scratch.</h2><p class="lead">There is no web page inside, and no ready-made widget library.</p></div>
+<section id="drawing"><div class="in"><div class="head"><h2>Drawn from scratch</h2><p class="lead">There is no web page inside, and no ready-made widget library.</p></div>
 <ol class="flow three">
 <li><b>Widgets</b><span>A tree that is kept from one frame to the next. Large views draw only what is visible.</span></li>
 <li><b>Display list</b><span>Rounded boxes, lines, triangles, arcs, shadows and letters.</span></li>
@@ -76,7 +76,7 @@ import { version } from '../release.js';
 </ol>
 <p class="back">When nothing changes, nothing is drawn.</p></div></section>
 
-<section id="files"><div class="in"><div class="head"><h2>A song is a folder.</h2><p class="lead">You can look inside it, and nothing in it is a database.</p></div>
+<section id="files"><div class="in"><div class="head"><h2>A song is a folder</h2><p class="lead">You can look inside it, and nothing in it is a database.</p></div>
 <div class="split"><pre tabindex="0" aria-label="What a song’s folder holds"><code>{`MySong.echea/
   project.json   the song, as readable text
   media/         its sound files
@@ -88,7 +88,7 @@ import { version } from '../release.js';
 <div><dt>Other people’s songs</dt><dd><span>Links and special files inside a project are refused, and sizes have limits.</span></dd></div>
 </dl></div></div></section>
 
-<section id="code"><div class="in"><div class="head"><h2>The code.</h2><p class="lead">About 220,000 lines of Rust and more than 3,700 tests, in 13 parts. The engine uses no outside libraries. Other parts use a few, for jobs such as windows, fonts and reading MP3 files.</p></div>
+<section id="code"><div class="in"><div class="head"><h2>The code</h2><p class="lead">About 220,000 lines of Rust and more than 3,700 tests, in 13 parts. The engine uses no outside libraries. Other parts use a few, for jobs such as windows, fonts and reading MP3 files.</p></div>
 <ul class="crates">{crates.map(([name, does, lines]) => (
 <li><code>{name}</code><span>{does}</span><span class="lines">{lines} lines</span></li>
 ))}</ul>

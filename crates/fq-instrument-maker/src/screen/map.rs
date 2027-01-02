@@ -55,6 +55,13 @@ pub struct Map {
 }
 
 impl Map {
+    /// How high the line of this recording's block is, from 0 to 1.
+    #[cfg(test)]
+    pub fn level(&self, id: u64) -> Option<f32> {
+        let block = self.blocks.iter().find(|block| block.id == id)?;
+        Some(block.level)
+    }
+
     pub fn show(&mut self, range: Range, blocks: Vec<Block>, chosen: Option<u64>) {
         let same_names = blocks.len() == self.blocks.len()
             && blocks

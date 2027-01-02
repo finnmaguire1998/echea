@@ -4,19 +4,27 @@
 //! It never changes the song. It shows what the studio tells it to, and collects what people
 //! ask for.
 
-use std::{cell::RefCell, collections::BTreeSet, rc::Rc, time::Instant};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+    rc::Rc,
+    sync::Arc,
+    time::Instant,
+};
 
-use fq_gfx::{Rect, Scene, TextLayout};
+use fq_gfx::{Color, Rect, Scene, TextLayout, TextSystem};
+use fq_media::Overview;
 use fq_model::{Clip, ClipId, ClipTimes, LoopRange, Song, Track, TrackId};
-use fq_time::{TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH, bar_start, grid::GridSize};
+use fq_time::{TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH, Tempo, bar_start, grid::GridSize};
 use fq_ui::{
     accesskit,
     lanes::{self, Lane, Look, Mark, Shade},
     look::{self, Theme},
-    timeline::Axis,
+    timeline::{Axis, AxisGlide},
     tree::{
-        Event, EventCtx, Handled, Key, LayoutCtx, Modifiers, PaintCtx, PointerShape, Pointing,
-        Size, Widget,
+        Event, EventCtx, Handled, Key, LayoutCtx, Modifiers, Motion, PaintCtx, PointerShape,
+        Pointing, Size, Widget,
     },
 };
 
@@ -26,6 +34,7 @@ use crate::playing::{Head, Playing};
 use crate::{
     clip_drag::{self, Part},
     mixer::is_heard,
+    movement,
     piano_roll::{KEY_ZOOM, grid_lines, shape_numbers},
     row_height::{Height, Heights},
     song_area::MUTED,
@@ -58,10 +67,22 @@ const SLACK: f32 = 4.0;
 const COVERED: f32 = 0.65;
 /// How much of its colour a clip keeps while the song plays and it is not playing.
 const RESTING_CLIP: f32 = 0.8;
+// What moves by itself.
+const LEAVING: u8 = 0;
+const LOOPING: u8 = 1;
+/// The first of the numbers for muted tracks.
+const HUSH: u8 = 2;
 /// The thickness of the cursor, the playhead and the edge of the chosen clip.
 const CURSOR: f32 = 1.0;
 const PLAYHEAD: f32 = 1.5;
 const CHOSEN_EDGE: f32 = 1.5;
+/// A clip of sound that is narrower than this has no name on it.
+const LEAST_NAMED: f32 = 50.0;
+/// Between the name of a clip of sound and its edges.
+const NAME_LEFT: f32 = 6.0;
+const NAME_TOP: f32 = 2.0;
+/// The dashes around a clip whose sound cannot be played.
+const DASH: f32 = 4.0;
 /// Notes that are close in pitch are not spread over the whole height of a clip.
 const LEAST_PITCHES: u8 = 12;
 
@@ -112,6 +133,12 @@ pub enum Asked {
 
 pub type Shared = Rc<RefCell<Timeline>>;
 
+/// Further up or down than any row can be from another.
+const ANY_ROW: f32 = 10_000.0;
+
+mod clip_movement;
+pub use clip_movement::Origin;
+
 /// What the ruler and the rows show.
 pub struct Timeline {
     across: Axis,
@@ -136,8 +163,16 @@ pub struct Timeline {
     /// reaches there until the song gets shorter.
     reach: i64,
     playhead: Option<i64>,
+    /// Where the playhead was when the song stopped, where it fades away.
+    left_at: Option<i64>,
     /// Which clips are heard, and how far the others have stepped back.
     playing: Playing<ClipId>,
+    /// The view on its way to where it has been put.
+    view_glide: Option<AxisGlide>,
+    /// What may move by itself. Nothing, until the window says.
+    motion: Motion,
+    /// What clips do after an edit.
+    clips: clip_movement::Clips,
     head: Head,
     /// How loud each track is, and was.
     loudness: Loudness,
@@ -159,6 +194,10 @@ pub struct Timeline {
     asked: Vec<Asked>,
     /// The numbers of the bars in sight, with each bar counted from 0.
     numbers: Vec<(i64, TextLayout)>,
+    /// What is known of each sound file in the song, by its name in `media/`.
+    files: BTreeMap<String, FileState>,
+    /// The names that are drawn on clips of sound, by what they say.
+    names: BTreeMap<String, TextLayout>,
     /// The height that the rows have to fill.
     pub height: f32,
     /// The tracks whose rows are folded or tall.
@@ -169,12 +208,47 @@ pub struct Timeline {
     below: f32,
 }
 
+/// What is known of a sound file on the timeline.
+#[derive(Clone, Debug)]
+pub enum FileState {
+    /// It is still being read.
+    Reading,
+    Ready(Arc<Overview>),
+    Missing,
+    Damaged,
+}
+
+impl FileState {
+    /// What a clip says after its name.
+    fn word(&self) -> Option<&'static str> {
+        match self {
+            Self::Reading => Some("Reading…"),
+            Self::Ready(_) => None,
+            Self::Missing => Some("Missing"),
+            Self::Damaged => Some("Damaged"),
+        }
+    }
+}
+
+/// What a clip of sound plays.
+struct Sounded {
+    file: String,
+    name: String,
+    /// The first sample that it plays, and how many of the file's samples pass in a tick.
+    from: u64,
+    per_tick: f64,
+}
+
 /// The clips of one track.
 struct Row {
     track: TrackId,
     lane: Lane,
     /// One for each clip in the lane.
     ids: Vec<ClipId>,
+    /// One for each clip of a track of sound, and none for a track of notes.
+    sounds: Vec<Sounded>,
+    /// Whether it holds sound.
+    is_sound: bool,
     times: Vec<ClipTimes>,
     color: u8,
     muted: bool,
@@ -251,7 +325,11 @@ impl Timeline {
             cursor: 0,
             reach: 0,
             playhead: None,
+            left_at: None,
             playing: Playing::default(),
+            view_glide: None,
+            motion: Motion::Off,
+            clips: clip_movement::Clips::default(),
             head: Head::default(),
             loudness: Loudness::default(),
             drag: None,
@@ -264,6 +342,8 @@ impl Timeline {
             box_drag: None,
             asked: Vec::new(),
             numbers: Vec::new(),
+            files: BTreeMap::new(),
+            names: BTreeMap::new(),
             height: 0.0,
             heights: Heights::new(),
             above: 0.0,
@@ -352,7 +432,7 @@ impl Timeline {
             .tracks()
             .map(|(id, track)| {
                 let faint = !is_heard(&self.solo, id, track.info());
-                Row::new(id, track, faint)
+                Row::new(id, track, faint, song.tempo())
             })
             .collect();
         let heights = std::mem::take(&mut self.heights);
@@ -383,6 +463,24 @@ impl Timeline {
         self.loop_range = song.loop_range();
         self.set_content();
         self.cursor = self.cursor.min(self.content());
+        self.bring_out_copies();
+    }
+
+    /// What is known of each sound file in the song. Call it before [`show`](Self::show).
+    pub fn set_files(&mut self, files: BTreeMap<String, FileState>) {
+        self.files = files;
+    }
+
+    /// The grid line at or before a point this far into the timeline.
+    pub fn line_before(&self, x: f32) -> i64 {
+        let tick = self.across.at(x).floor() as i64;
+        let tick = tick.clamp(0, Song::LONGEST - ClipTimes::SHORTEST);
+        self.grid().before(tick)
+    }
+
+    /// How far into the timeline a tick is drawn.
+    pub fn place(&self, tick: i64) -> f32 {
+        self.across.place(tick as f64) as f32
     }
 
     /// Starts again at the beginning of another song. Show it afterwards.
@@ -401,6 +499,9 @@ impl Timeline {
         self.following = false;
         self.jumping = false;
         self.whole = true;
+        self.left_at = None;
+        self.view_glide = None;
+        self.clips.clear();
         // This fits it in the next layout, when its length is known.
         self.width = 0.0;
     }
@@ -439,11 +540,53 @@ impl Timeline {
         self.jumping = false;
     }
 
+    /// What may move by itself.
+    pub fn set_motion(&mut self, motion: Motion) {
+        self.motion = motion;
+        self.clips.set_motion(motion);
+        if motion != Motion::Full {
+            self.land();
+        }
+    }
+
+    /// Ends a glide of the view where it was going.
+    fn land(&mut self) {
+        if let Some(glide) = self.view_glide.take() {
+            self.across = glide.goal().clone();
+        }
+    }
+
+    /// Where the view is going, or where it is.
+    fn aim(&self) -> &Axis {
+        self.view_glide
+            .as_ref()
+            .map_or(&self.across, AxisGlide::goal)
+    }
+
+    /// Takes the view on, unless something is held, which must not slide from under the
+    /// pointer. Returns whether it moved.
+    fn follow_view(&mut self, now: Instant) -> bool {
+        if self.is_dragging() {
+            self.view_glide = None;
+        }
+        let Some(glide) = &mut self.view_glide else {
+            return false;
+        };
+        if glide.follow(&mut self.across, now) {
+            self.view_glide = None;
+        }
+        true
+    }
+
     /// Moves the playhead to a position in ticks, and the view with it. Returns whether
     /// anything changed.
     pub fn set_playhead(&mut self, position: Option<i64>, now: Instant) -> bool {
         let faded = self.follow_heard(position, now);
         let old = std::mem::replace(&mut self.playhead, position);
+        self.left_at = match position {
+            Some(_) => None,
+            None => old.or(self.left_at),
+        };
         if position.is_some_and(|at| at > self.end) {
             self.set_content();
         }
@@ -453,12 +596,20 @@ impl Timeline {
         let landed = self.cursor..self.cursor + TICKS_PER_QUARTER;
         let arrived = |at| seen.contains(&(at as f64)) || landed.contains(&at);
         self.jumping &= position.is_some_and(|at| !arrived(at));
+        let mut aim = self.aim().clone();
         let turned = self.following
             && !self.jumping
             && self.drag.is_none()
-            && position.is_some_and(|at| self.across.turn_page(at as f64));
+            && position.is_some_and(|at| aim.turn_page(at as f64));
         self.whole &= !turned;
-        turned || faded || old != position
+        if turned {
+            let before = std::mem::replace(&mut self.across, aim);
+            if self.motion == Motion::Full {
+                self.view_glide = AxisGlide::new(&before, &mut self.across, movement::TURN);
+            }
+        }
+        let glided = self.follow_view(now) | self.follow_clips(now);
+        turned || glided || faded || old != position
     }
 
     /// Fades the clips by which of them the playhead is in. Returns whether anything changed.
@@ -520,7 +671,7 @@ impl Timeline {
     }
 
     /// The shape of loudness to draw behind a clip's notes.
-    fn shade(&self, theme: Theme, row: &Row, id: ClipId) -> Option<Shade<'_>> {
+    fn shade(&self, theme: Theme, row: &Row, id: ClipId, hush: f32) -> Option<Shade<'_>> {
         let (shape, left) = self.loudness.shape(id)?;
         // It fades with its clip, when that is not playing or its track is not heard.
         let rests = if self.is_heard(row) {
@@ -528,7 +679,7 @@ impl Timeline {
         } else {
             1.0
         };
-        let muted = if row.muted { MUTED } else { 1.0 };
+        let muted = 1.0 - (1.0 - MUTED) * hush;
         Some(Shade {
             levels: shape.levels(),
             step: STEP,
@@ -544,7 +695,10 @@ impl Timeline {
 
     /// Whether clips still fade, or a line still falls.
     pub fn is_fading(&self) -> bool {
-        self.playing.is_moving() || self.loudness.is_moving()
+        self.playing.is_moving()
+            || self.loudness.is_moving()
+            || self.view_glide.is_some()
+            || self.clips.is_moving()
     }
 
     #[cfg(test)]
@@ -692,7 +846,11 @@ impl Timeline {
     /// Shows the whole song, because someone asked for that.
     pub fn fit(&mut self) {
         self.following = false;
+        let before = self.across.clone();
         self.fit_song();
+        if self.motion == Motion::Full {
+            self.view_glide = AxisGlide::new(&before, &mut self.across, movement::FIT);
+        }
     }
 
     /// The song from its start to its end, and at least 8 bars.
@@ -829,6 +987,9 @@ impl Timeline {
             self.asked.push(Asked::Clip { id, open: true });
             return;
         }
+        if row.is_sound {
+            return;
+        }
         let times = new_clip(row, self.grid().before(self.cursor), bar_start(1));
         self.asked.push(Asked::Place {
             id: None,
@@ -848,7 +1009,9 @@ impl Timeline {
         }
         let grid = self.grid();
         let later = matches!(key, Key::Right | Key::Down);
+        let is_sound = self.rows.get(self.row).is_some_and(|row| row.is_sound);
         let (row, times) = match key {
+            Key::Left | Key::Right if edge && is_sound => return,
             Key::Left | Key::Right if edge => match clip_drag::resized(old, later, grid) {
                 Some(times) => (self.row, times),
                 None => return,
@@ -856,9 +1019,16 @@ impl Timeline {
             Key::Left | Key::Right => (self.row, clip_drag::nudged(old, later, grid)),
             _ if edge => return,
             _ => {
-                let last = self.rows.len() - 1;
-                let row = self.row.saturating_add_signed(if later { 1 } else { -1 });
-                (row.min(last), old)
+                // The next track that holds the same kind of thing.
+                let mut rows = self.rows.iter().enumerate();
+                let same =
+                    |(place, row): (usize, &Row)| (row.is_sound == is_sound).then_some(place);
+                let next = if later {
+                    rows.skip(self.row + 1).find_map(same)
+                } else {
+                    rows.by_ref().take(self.row).filter_map(same).last()
+                };
+                (next.unwrap_or(self.row), old)
             }
         };
         if (row, times) == (self.row, old) {
@@ -891,7 +1061,14 @@ impl Timeline {
             Key::Up => (0, -1),
             _ => (0, 1),
         };
-        let (shift, rows) = (shift.clamp(back, on), rows.clamp(up, down));
+        let (shift, mut rows) = (shift.clamp(back, on), rows.clamp(up, down));
+        let holds = |row: usize| self.rows.get(row).map(|row| row.is_sound);
+        if places
+            .iter()
+            .any(|(row, _)| holds(row.saturating_add_signed(rows)) != holds(*row))
+        {
+            rows = 0;
+        }
         if (shift, rows) == (0, 0) {
             return;
         }
@@ -1028,7 +1205,16 @@ impl Timeline {
         let mut places = under.into_iter().chain(beside.into_iter().flatten());
         places.find_map(|place| {
             let times = row.times.get(place)?;
-            let part = self.part_of(x, times.start, times.length)?;
+            let mut part = self.part_of(x, times.start, times.length)?;
+            if row.is_sound {
+                // Its edges do not move yet, and only what is under the pointer is held.
+                part = Part::Body;
+                let [start, end] = [times.start, times.end()];
+                let [start, end] = [start, end].map(|tick| self.across.place(tick as f64));
+                if !(start..end).contains(&f64::from(x)) {
+                    return None;
+                }
+            }
             Some((place, part))
         })
     }
@@ -1063,6 +1249,7 @@ impl Timeline {
         });
         let (id, part, old) = match held {
             Some((id, part, old)) => (Some(id), part, old),
+            None if self.rows.get(row).is_some_and(|row| row.is_sound) => return,
             None => {
                 let at = (tick.floor() as i64).clamp(0, Song::LONGEST - ClipTimes::SHORTEST);
                 (None, Part::End, ClipTimes::new(at, ClipTimes::SHORTEST))
@@ -1101,7 +1288,7 @@ impl Timeline {
 
     /// Asks for an empty clip of one bar at this place of a row.
     fn ask_new(&mut self, row: usize, tick: f64, free: bool) {
-        let Some(row) = self.rows.get(row) else {
+        let Some(row) = self.rows.get(row).filter(|row| !row.is_sound) else {
             return;
         };
         let at = tick.floor() as i64;
@@ -1149,7 +1336,11 @@ impl Timeline {
             }
         };
         if drag.id.is_some() && drag.part == Part::Body && !in_strip {
-            drag.row = under;
+            let holds = |row: usize| self.rows.get(row).map(|row| row.is_sound);
+            // Notes stay on tracks of notes, and sound on tracks of sound.
+            if holds(under) == holds(drag.from) {
+                drag.row = under;
+            }
         }
         if !drag.with.is_empty() {
             // The whole group stops where one of them would leave.
@@ -1164,6 +1355,19 @@ impl Timeline {
             if let Some(drag) = &mut self.clip_drag {
                 drag.now.start = old.start + shift.clamp(back, on);
                 drag.row = from.saturating_add_signed(down.clamp(up, under));
+            }
+            // If one of them would land on the other kind of track, none changes tracks.
+            let fits = self.clip_drag.as_ref().is_some_and(|drag| {
+                let down = drag.row as isize - drag.from as isize;
+                let held = std::iter::once(drag.from);
+                let mut rows = held.chain(drag.with.iter().map(|(_, row, _)| *row));
+                rows.all(|row| {
+                    let holds = |row: usize| self.rows.get(row).map(|row| row.is_sound);
+                    holds(row.saturating_add_signed(down)) == holds(row)
+                })
+            });
+            if let Some(drag) = self.clip_drag.as_mut().filter(|_| !fits) {
+                drag.row = drag.from;
             }
         }
         self.set_content();
@@ -1219,6 +1423,10 @@ impl Timeline {
             return;
         };
         self.set_content();
+        if drag.moved && !drag.copy {
+            let others = drag.with.iter().map(|(id, ..)| *id);
+            self.clips.settle(drag.id.into_iter().chain(others));
+        }
         if !drag.moved {
             // The second press of a double click was let go where it was.
             if drag.id.is_none() {
@@ -1316,19 +1524,28 @@ impl Timeline {
     }
 
     /// Draws the lines of the grid, the cursor and the playhead, behind the clips.
-    pub fn paint_empty(&self, area: Rect, theme: Theme, scene: &mut Scene) {
+    pub fn paint_empty(&self, area: Rect, theme: Theme, leaving: f32, scene: &mut Scene) {
         for (tick, color) in grid_lines(&self.across, self.grid().ticks(), LINE_GAP, theme) {
             if let Some(x) = self.x(area, tick) {
                 scene.fill(Rect::new(x - 0.5, area.y, 1.0, area.h), 0.0, color);
             }
         }
-        self.paint_place(area, theme, scene);
+        self.paint_place(area, theme, leaving, scene);
     }
 
-    /// Draws the cursor and the playhead.
-    fn paint_place(&self, area: Rect, theme: Theme, scene: &mut Scene) {
+    /// How strong the playhead shows, as it comes at once and leaves gently. Ask in every
+    /// frame.
+    pub fn playhead_strength(&self, ctx: &PaintCtx) -> f32 {
+        let (strength, time) = movement::playhead(self.playhead.is_some());
+        ctx.ease(LEAVING, strength, time)
+    }
+
+    /// Draws the cursor and the playhead, the latter this strong.
+    fn paint_place(&self, area: Rect, theme: Theme, strength: f32, scene: &mut Scene) {
         let cursor = (Some(self.cursor), CURSOR, theme.faint_text());
-        let playhead = (self.playhead, PLAYHEAD, theme.playhead());
+        let at = self.playhead.or(self.left_at).filter(|_| strength > 0.0);
+        let color = theme.playhead().with_opacity(strength);
+        let playhead = (at, PLAYHEAD, color);
         for (tick, width, color) in [cursor, playhead] {
             if let Some(x) = tick.and_then(|tick| self.x(area, tick)) {
                 // Not outside, even at the very ends.
@@ -1338,10 +1555,12 @@ impl Timeline {
         }
     }
 
-    fn clip_look(theme: Theme, row: &Row, chosen: bool) -> Look {
+    /// `hush` is how far the row has sunk back, from 0 to 1 when muted.
+    fn clip_look(theme: Theme, row: &Row, chosen: bool, hush: f32) -> Look {
         let color = theme.track(row.color);
-        let strength = if row.muted { MUTED } else { 1.0 };
-        let muted_edge = theme.muted_clip_edge(row.color).filter(|_| row.muted);
+        let strength = 1.0 - (1.0 - MUTED) * hush;
+        let muted_edge = theme.muted_clip_edge(row.color).filter(|_| hush > 0.0);
+        let muted_edge = muted_edge.map(|edge| edge.with_opacity(hush));
         let chosen = chosen.then(|| (CHOSEN_EDGE, theme.chosen_note()));
         Look {
             fill: theme.clip(row.color).with_opacity(strength),
@@ -1352,7 +1571,7 @@ impl Timeline {
     }
 
     /// Draws the clips of a row, and what a drag would do to them.
-    fn paint_row(&self, place: usize, area: Rect, theme: Theme, scene: &mut Scene) {
+    fn paint_row(&self, place: usize, area: Rect, theme: Theme, hush: f32, scene: &mut Scene) {
         let Some(row) = self.rows.get(place) else {
             return;
         };
@@ -1364,9 +1583,17 @@ impl Timeline {
             Some(drag) if !drag.copy => landings.iter().filter_map(|(id, ..)| *id).collect(),
             _ => BTreeSet::new(),
         };
+        // Those on their way are drawn over the rows, by `paint_moving`.
+        let away: BTreeSet<ClipId> = row
+            .ids
+            .iter()
+            .copied()
+            .filter(|id| self.is_away(*id))
+            .collect();
+        let gone: BTreeSet<ClipId> = gone.union(&away).copied().collect();
         let look = |at: usize| {
             let id = row.ids[at];
-            let mut look = Self::clip_look(theme, row, self.is_chosen(id));
+            let mut look = Self::clip_look(theme, row, self.is_chosen(id), hush);
             if self.is_heard(row) {
                 let strength = self.playing.strength(id, RESTING_CLIP);
                 let rest = |color| theme.resting(color, strength);
@@ -1374,18 +1601,26 @@ impl Timeline {
                 look.repeats = rest(look.repeats);
             }
             if gone.contains(&id) {
-                look.fill = fq_gfx::Color::TRANSPARENT;
+                look.fill = Color::TRANSPARENT;
                 look.edge = None;
-                look.marks = fq_gfx::Color::TRANSPARENT;
-                look.repeats = fq_gfx::Color::TRANSPARENT;
+                look.marks = Color::TRANSPARENT;
+                look.repeats = Color::TRANSPARENT;
             }
             look
         };
         let shade = |at: usize| {
             let id = row.ids[at];
-            self.shade(theme, row, id).filter(|_| !gone.contains(&id))
+            self.shade(theme, row, id, hush)
+                .filter(|_| !gone.contains(&id))
         };
         row.lane.paint(&view, look, shade, scene);
+        for (at, sound) in row.sounds.iter().enumerate() {
+            if !gone.contains(&row.ids[at]) {
+                let chosen = self.is_chosen(row.ids[at]);
+                let drawn = self.drawn_sound(row, sound, row.times[at], chosen, theme, hush);
+                drawn.paint(&view, row.lane.area(at, &view), scene);
+            }
+        }
         for (id, _, times) in landings.iter().filter(|(_, at, _)| *at == place) {
             for (at, under) in row.times.iter().enumerate() {
                 let from = under.start.max(times.start);
@@ -1401,18 +1636,24 @@ impl Timeline {
                     scene.fill(Lane::area_of(covered, &view), look::NOTE_RADIUS, color);
                 }
             }
+            let view = self.lifted(*times, view, self.clips.risen(), scene);
             // What is held looks like itself, in the colours of where it would land.
-            let looks = Self::clip_look(theme, row, true);
+            let looks = Self::clip_look(theme, row, true, hush);
             let source = id.and_then(|id| {
                 self.rows.iter().find_map(|row| {
                     let at = row.ids.iter().position(|other| *other == id)?;
-                    Some((&row.lane, at))
+                    Some((row, at))
                 })
             });
             match source {
-                Some((lane, at)) => {
-                    let shade = id.and_then(|id| self.shade(theme, row, id));
+                Some((from, at)) => {
+                    let lane = &from.lane;
+                    let shade = id.and_then(|id| self.shade(theme, row, id, hush));
                     lane.paint_moved(at, lane_times(*times), &view, looks, shade, scene);
+                    if let Some(sound) = from.sounds.get(at) {
+                        let drawn = self.drawn_sound(row, sound, *times, true, theme, hush);
+                        drawn.paint(&view, Lane::area_of(lane_times(*times), &view), scene);
+                    }
                 }
                 None => {
                     let new = lanes::Clip::new(lane_times(*times), Vec::new());
@@ -1421,6 +1662,64 @@ impl Timeline {
             }
         }
         self.paint_box(place, area, theme, scene);
+    }
+
+    /// Dims what is before and after the loop, as far as it is on.
+    fn paint_outside_loop(&self, area: Rect, theme: Theme, on: f32, scene: &mut Scene) {
+        if on <= 0.0 {
+            return;
+        }
+        let LoopRange { start, length, .. } = self.shown_loop();
+        let view = self.view(area);
+        let right = area.x + area.w;
+        let edges = [start, start + length].map(|at| {
+            let x = view.x(at).clamp(area.x.into(), right.into());
+            x as f32
+        });
+        let color = theme.panel().with_opacity(movement::OUTSIDE_LOOP * on);
+        for [from, to] in [[area.x, edges[0]], [edges[1], right]] {
+            if to > from {
+                scene.fill(Rect::new(from, area.y, to - from, area.h), 0.0, color);
+            }
+        }
+    }
+
+    /// A clip of sound, ready to draw over its box.
+    fn drawn_sound<'a>(
+        &'a self,
+        row: &Row,
+        sound: &'a Sounded,
+        times: ClipTimes,
+        chosen: bool,
+        theme: Theme,
+        hush: f32,
+    ) -> DrawnSound<'a> {
+        let state = self.files.get(&sound.file).unwrap_or(&FileState::Reading);
+        let strength = 1.0 - (1.0 - MUTED) * hush;
+        let name = self.names.get(&name_of(&sound.name, state));
+        DrawnSound {
+            sound,
+            times: lane_times(times),
+            state,
+            name,
+            wave: theme.track(row.color).with_opacity(strength),
+            words: theme.text().with_opacity(strength),
+            edge: (!chosen).then(|| theme.track(row.color)),
+        }
+    }
+
+    /// Shapes the names of the clips of sound in a row.
+    fn shape_names(&mut self, place: usize, text: &mut TextSystem) {
+        let Some(row) = self.rows.get(place) else {
+            return;
+        };
+        for sound in &row.sounds {
+            let state = self.files.get(&sound.file).unwrap_or(&FileState::Reading);
+            let words = name_of(&sound.name, state);
+            self.names
+                .entry(words)
+                .or_insert_with_key(|words| text.layout(words, look::TINY_TEXT, None));
+        }
     }
 
     /// Draws the part of the choosing box that is in a row.
@@ -1492,14 +1791,109 @@ fn lane_times(times: ClipTimes) -> lanes::Times {
     }
 }
 
+/// The name on a clip of sound.
+fn name_of(name: &str, state: &FileState) -> String {
+    match state.word() {
+        Some(word) => format!("{name} · {word}"),
+        None => name.to_owned(),
+    }
+}
+
+/// A clip of sound, ready to draw over its box.
+struct DrawnSound<'a> {
+    sound: &'a Sounded,
+    times: lanes::Times,
+    state: &'a FileState,
+    name: Option<&'a TextLayout>,
+    wave: Color,
+    words: Color,
+    /// The colour of the dashes around it if it cannot be played. `None` for a chosen one,
+    /// which has its own edge.
+    edge: Option<Color>,
+}
+
+impl DrawnSound<'_> {
+    fn paint(&self, view: &lanes::View, area: Rect, scene: &mut Scene) {
+        if area.is_empty() {
+            return;
+        }
+        match self.state {
+            FileState::Ready(overview) => {
+                let sample = |tick: i64| {
+                    let passed = (tick as f64 * self.sound.per_tick).max(0.0) as u64;
+                    usize::try_from(self.sound.from + passed).unwrap_or(usize::MAX)
+                };
+                let edges = |ticks: Range<i64>| {
+                    let (from, to) = (sample(ticks.start), sample(ticks.end));
+                    overview.edges(from..to.max(from + 1))
+                };
+                lanes::paint_wave(self.times, view, area, edges, self.wave, scene);
+            }
+            FileState::Missing | FileState::Damaged => {
+                if let Some(color) = self.edge {
+                    paint_dashes(area, color, scene);
+                }
+            }
+            FileState::Reading => {}
+        }
+        if let Some(name) = self.name.filter(|_| area.w >= LEAST_NAMED) {
+            scene.push_clip(area);
+            scene.push(fq_gfx::Primitive::Text {
+                layout: name.clone(),
+                origin: [area.x + NAME_LEFT, area.y + NAME_TOP],
+                color: self.words,
+            });
+            scene.pop_clip();
+        }
+    }
+}
+
+/// A dashed line just inside the sides of an area.
+fn paint_dashes(area: Rect, color: Color, scene: &mut Scene) {
+    let (right, bottom) = (area.x + area.w, area.y + area.h);
+    let mut x = area.x;
+    while x < right {
+        let width = DASH.min(right - x);
+        scene.fill(Rect::new(x, area.y, width, 1.0), 0.0, color);
+        scene.fill(Rect::new(x, bottom - 1.0, width, 1.0), 0.0, color);
+        x += 2.0 * DASH;
+    }
+    let mut y = area.y;
+    while y < bottom {
+        let height = DASH.min(bottom - y);
+        scene.fill(Rect::new(area.x, y, 1.0, height), 0.0, color);
+        scene.fill(Rect::new(right - 1.0, y, 1.0, height), 0.0, color);
+        y += 2.0 * DASH;
+    }
+}
+
 impl Row {
-    fn new(id: TrackId, track: &Track, muted: bool) -> Self {
+    fn new(id: TrackId, track: &Track, muted: bool, tempo: Tempo) -> Self {
         let info = track.info();
+        let is_sound = track.is_sound();
+        let mut lanes: Vec<_> = track.clips().map(|(_, clip)| drawn(clip)).collect();
+        let mut ids: Vec<_> = track.clips().map(|(id, _)| id).collect();
+        let mut times: Vec<_> = track.clips().map(|(_, clip)| clip.times()).collect();
+        let mut sounds = Vec::new();
+        for (id, clip, place) in track.sound_places(tempo) {
+            let at = ClipTimes::new(place.start, place.end - place.start);
+            lanes.push(lanes::Clip::new(lane_times(at), Vec::new()));
+            ids.push(id);
+            times.push(at);
+            sounds.push(Sounded {
+                file: clip.sound.file.clone(),
+                name: clip.sound.name.clone(),
+                from: clip.times.from,
+                per_tick: tempo.samples_per_tick(clip.sound.sample_rate.into()),
+            });
+        }
         Self {
             track: id,
-            lane: Lane::new(track.clips().map(|(_, clip)| drawn(clip)).collect()),
-            ids: track.clips().map(|(id, _)| id).collect(),
-            times: track.clips().map(|(_, clip)| clip.times()).collect(),
+            lane: Lane::new(lanes),
+            ids,
+            times,
+            sounds,
+            is_sound,
             color: info.color,
             muted,
             height: Height::Normal.points(),
@@ -1631,7 +2025,8 @@ impl Widget for Ruler {
         let strength = if on { 1.0 } else { LOOP_OFF };
         let color = theme.accent().with_opacity(strength);
         scene.fill(bar, LOOP_RADIUS.min(bar.w / 2.0), color);
-        timeline.paint_place(area, theme, scene);
+        let leaving = timeline.playhead_strength(ctx);
+        timeline.paint_place(area, theme, leaving, scene);
         scene.pop_clip();
     }
 
@@ -1672,7 +2067,10 @@ impl RowView {
 impl Widget for RowView {
     fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
         ctx.accept_focus();
-        self.timeline.borrow_mut().set_width(max.w);
+        let mut timeline = self.timeline.borrow_mut();
+        timeline.set_width(max.w);
+        let place = self.place.unwrap_or(timeline.row);
+        timeline.shape_names(place, ctx.text);
         max
     }
 
@@ -1833,14 +2231,31 @@ impl Widget for RowView {
             area.w,
             (area.h - 2.0 * self.inset).max(0.0),
         );
+        let leaving = timeline.playhead_strength(ctx);
+        // Another track in this row starts where it is, without a movement.
+        let part = HUSH + (row.track.number() % u64::from(u8::MAX - HUSH)) as u8;
+        let hush = ctx.ease(part, row.muted.into(), movement::MUTE);
+        let on = timeline.shown_loop().on;
+        let on = ctx.ease(LOOPING, on.into(), movement::LOOP);
         scene.push_clip(area);
         if self.place.is_none() {
-            timeline.paint_empty(area, theme, scene);
+            timeline.paint_empty(area, theme, leaving, scene);
         }
         let place = self.place.unwrap_or(timeline.row);
-        timeline.paint_row(place, inside, theme, scene);
+        timeline.paint_row(place, inside, theme, hush, scene);
+        timeline.paint_outside_loop(area, theme, on, scene);
         // As high as the row, so that it is one line through every track.
-        timeline.paint_place(area, theme, scene);
+        timeline.paint_place(area, theme, leaving, scene);
+        scene.pop_clip();
+        // A clip on its way can be partly outside its row, but not past the timeline's sides.
+        let sides = Rect::new(
+            inside.x,
+            inside.y - ANY_ROW,
+            inside.w,
+            inside.h + 2.0 * ANY_ROW,
+        );
+        scene.push_clip(sides);
+        timeline.paint_moving(place, inside, theme, [hush, on], scene);
         scene.pop_clip();
         if ctx.shows_ring() {
             let reach = look::RING_REACH;
@@ -1926,5 +2341,18 @@ mod tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod sound_name_tests {
+    use super::{FileState, name_of};
+
+    #[test]
+    fn a_clip_that_cannot_be_played_says_why_after_its_name() {
+        let words = |state| name_of("Vocal", &state);
+        assert_eq!(words(FileState::Reading), "Vocal · Reading…");
+        assert_eq!(words(FileState::Missing), "Vocal · Missing");
+        assert_eq!(words(FileState::Damaged), "Vocal · Damaged");
     }
 }

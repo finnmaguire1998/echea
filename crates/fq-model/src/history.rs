@@ -294,11 +294,17 @@ impl History {
                 clip.is_some_and(|clip| clip.timing() == *timing)
             }
             Command::SetKey(key) => self.song.key() == *key,
+            Command::SpliceWords(splice) => {
+                let end = splice.at.saturating_add(splice.remove);
+                let now = self.song.words().get(splice.at..end);
+                now.is_some_and(|now| now == splice.insert)
+            }
             Command::SetPartKey(id, key) => {
                 let clip = self.song.clip(*id);
                 clip.is_some_and(|clip| clip.own_key() == *key)
             }
             Command::SetTempo(tempo) => self.song.tempo() == *tempo,
+            Command::SetSwing(swing) => self.song.swing() == *swing,
             Command::SetMainVolume(volume_db) => self.song.main_volume_db() == *volume_db,
             Command::SetLoop(range) => self.song.loop_range() == *range,
             Command::SetControl(device, id, value) => {
@@ -434,8 +440,15 @@ fn covers(earlier: &Command, later: &Command) -> bool {
         }
         (Command::ChangePad(a, _) | Command::RemovePad(a), Command::ChangePad(b, _)) => a == b,
         (Command::SetTempo(_), Command::SetTempo(_))
+        | (Command::SetSwing(_), Command::SetSwing(_))
         | (Command::SetMainVolume(_), Command::SetMainVolume(_))
         | (Command::SetLoop(_), Command::SetLoop(_)) => true,
+        // The same line, typed in again.
+        (Command::SpliceWords(a), Command::SpliceWords(b)) => {
+            let one =
+                |splice: &crate::words::Splice| (splice.remove, splice.insert.len()) == (1, 1);
+            one(a) && one(b) && a.at == b.at
+        }
         _ => false,
     }
 }

@@ -50,7 +50,7 @@ pub fn built_in_song(file: &[u8]) -> Option<Song> {
 
 /// Names a file's contents, to tell versions of a file apart. This is the
 /// 64-bit FNV-1a hash. It is no protection against deliberate changes.
-fn fingerprint(bytes: &[u8]) -> String {
+pub fn fingerprint(bytes: &[u8]) -> String {
     let mut fingerprint = Fingerprint::default();
     fingerprint.add(bytes);
     fingerprint.to_string()

@@ -26,6 +26,15 @@ impl PianoRoll {
                 .any(|(_, moves)| moves.count() > 0),
             NoteAction::ToKey => self.outside_key().next().is_some(),
             NoteAction::MarkCrowded => true,
+            NoteAction::Chords => !self.is_drums() && !self.shows_steps(),
+            NoteAction::ChordSize | NoteAction::ChordTurn | NoteAction::ChordSpread => {
+                self.places_chords()
+            }
+            NoteAction::ChordTry => self.places_chords() && self.scale_key.is_some(),
+            NoteAction::ChangeChord => {
+                let chosen: Vec<_> = self.chosen.iter().copied().collect();
+                self.chord_of(&chosen).is_some()
+            }
             NoteAction::OpenUp => {
                 !self.crowding.marked().is_empty() && self.crowding.can_open(&self.open_targets())
             }
@@ -45,7 +54,14 @@ impl PianoRoll {
         }
         if !matches!(
             action,
-            NoteAction::Fit | NoteAction::Reshape | NoteAction::MarkCrowded
+            NoteAction::Fit
+                | NoteAction::Reshape
+                | NoteAction::MarkCrowded
+                | NoteAction::Chords
+                | NoteAction::ChordSize
+                | NoteAction::ChordTurn
+                | NoteAction::ChordSpread
+                | NoteAction::ChordTry
         ) {
             self.anchor = None;
         }
@@ -112,10 +128,14 @@ impl PianoRoll {
                 let commands: Vec<_> = others.map(switch).collect();
                 self.commands.extend(commands);
             }
-            NoteAction::Join => self.commands.extend(self.joined()),
+            NoteAction::Join => {
+                self.commands.extend(self.joined());
+                self.expect(Cause::Move);
+            }
             NoteAction::ToKey => {
                 let placed = self.moved_to_key();
                 self.commands.extend(self.place_notes(&placed));
+                self.expect(Cause::Move);
             }
             NoteAction::ClearMoves => {
                 for (id, _) in self.targets() {
@@ -128,15 +148,56 @@ impl PianoRoll {
                     self.commands.extend(kinds.map(clear));
                 }
             }
-            NoteAction::OctaveUp => self.nudge_octave(true),
-            NoteAction::OctaveDown => self.nudge_octave(false),
+            NoteAction::OctaveUp => {
+                self.nudge_octave(true);
+                self.expect(Cause::Move);
+            }
+            NoteAction::OctaveDown => {
+                self.nudge_octave(false);
+                self.expect(Cause::Move);
+            }
             NoteAction::Fit => self.fit(),
             NoteAction::EditLane => self.enter_lane(),
-            NoteAction::StretchLonger => self.stretch_by_step(true),
-            NoteAction::StretchShorter => self.stretch_by_step(false),
+            NoteAction::StretchLonger => {
+                self.stretch_by_step(true);
+                self.expect(Cause::Move);
+            }
+            NoteAction::StretchShorter => {
+                self.stretch_by_step(false);
+                self.expect(Cause::Move);
+            }
             NoteAction::Quantise => self.quantise(),
-            NoteAction::OpenUp => self.open_up(),
+            NoteAction::OpenUp => {
+                self.open_up();
+                self.expect(Cause::Move);
+            }
             NoteAction::MarkCrowded => self.marks_crowded = !self.marks_crowded,
+            NoteAction::Chords => {
+                self.chord_mode = !self.chord_mode;
+                self.shape.tried = None;
+            }
+            NoteAction::ChordSize => {
+                self.shape.size = if self.shape.size >= 5 {
+                    3
+                } else {
+                    self.shape.size + 1
+                };
+            }
+            NoteAction::ChordTurn => {
+                self.shape.inversion = (self.shape.inversion + 1) % self.shape.size;
+            }
+            NoteAction::ChordSpread => {
+                self.shape.spread = match self.shape.spread {
+                    fq_model::Spread::Close => fq_model::Spread::Open,
+                    fq_model::Spread::Open => fq_model::Spread::Close,
+                };
+            }
+            NoteAction::ChordTry => self.try_next_chord(),
+            NoteAction::ChangeChord => {
+                let ids: Vec<_> = self.chosen.iter().copied().collect();
+                let at = [self.rows.names(), NUMBERS];
+                self.ask_about(ids, at);
+            }
             // The studio does this.
             NoteAction::Reshape => {}
         }
@@ -153,6 +214,13 @@ impl PianoRoll {
     }
 
     /// The right-click since the last call.
+    /// How the next chord is to be: its notes, how far it is turned and whether spread.
+    pub fn chord_shape(&self) -> (u8, u8, bool) {
+        let shape = self.shape;
+        let spread = shape.spread == fq_model::Spread::Open;
+        (shape.size, shape.inversion, spread)
+    }
+
     pub fn take_pointed(&mut self) -> Option<Pointed> {
         self.pointed.take()
     }
@@ -297,6 +365,7 @@ impl PianoRoll {
         self.pasted_to_end = false;
         let commands = self.place_notes(&changes);
         self.commands.extend(commands);
+        self.expect(Cause::Move);
     }
 
     /// The chosen notes.
@@ -351,7 +420,9 @@ impl PianoRoll {
         let mut commands = self.place_notes(&copies.notes);
         note_edits::copy_moves(&mut commands, &copies, moving);
         let Copies {
-            notes, left_out, ..
+            notes,
+            left_out,
+            later,
         } = copies;
         if !self.has_room(&commands) {
             return false;
@@ -364,6 +435,7 @@ impl PianoRoll {
             return false;
         }
         self.commands.extend(commands);
+        self.expect(Cause::Copy(later));
         self.chosen = notes.iter().map(|(id, _)| *id).collect();
         self.reveal_notes(&notes);
         true

@@ -19,12 +19,26 @@ pub fn menus(screen: &Screen, full_screen: bool) -> Vec<Menu> {
             enabled: screen.can(choice),
         };
         match choice {
-            Choice::AddRecordings => file.push(item),
+            Choice::NewInstrument | Choice::AddRecordings => file.push(item),
+            Choice::RemoveFromEchea => file.extend([Item::Line, item]),
             Choice::Undo | Choice::Redo => edit.push(item),
             Choice::Remove => edit.extend([Item::Line, item]),
             Choice::ZoomIn => view.extend([Item::Line, item]),
             Choice::Theme(_) | Choice::ZoomOut | Choice::ZoomReset => view.push(item),
         }
+    }
+    // The other instruments, after what is always there.
+    for (place, name) in screen.others().enumerate() {
+        if place == 0 {
+            file.push(Item::Line);
+        }
+        file.push(Item::Choice {
+            id: Choice::ALL.len() + place,
+            name: format!("Open “{name}”"),
+            keys: None,
+            ticked: false,
+            enabled: !screen.is_busy(),
+        });
     }
     view.extend([
         Item::Line,

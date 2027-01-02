@@ -69,6 +69,8 @@ pub enum Asked {
     Silence,
     /// The other button, on one of the user's folders.
     Menu(PathBuf),
+    /// The other button, or Shift and Enter, on a file.
+    FileMenu(Arc<File>),
 }
 
 /// What the list shows.
@@ -723,13 +725,17 @@ impl Widget for FileList {
                 let Some((place, _)) = self.at(inside(point), width) else {
                     return Handled::No;
                 };
-                let Some(Row::Folder { path, depth: 0, .. }) = self.shows.rows.get(place) else {
-                    return Handled::No;
+                let asked = match self.shows.rows.get(place) {
+                    Some(Row::Folder { path, depth: 0, .. }) => Asked::Menu(path.clone()),
+                    Some(row) => match row.file() {
+                        Some(file) => Asked::FileMenu(file.clone()),
+                        None => return Handled::No,
+                    },
+                    None => return Handled::No,
                 };
-                let path = path.clone();
                 self.menu_at = point;
                 self.choose(place, ctx);
-                self.ask(Asked::Menu(path), ctx);
+                self.ask(asked, ctx);
             }
             Event::PointerCancel => {
                 if self.press.take().is_some_and(|press| press.pull.dragging) {
@@ -744,6 +750,27 @@ impl Widget for FileList {
                     self.ask(Asked::Dropped(false), ctx);
                 }
                 ctx.redraw();
+            }
+            // The menu of a file, as the other button opens it.
+            Event::KeyDown {
+                key: Key::Enter,
+                modifiers,
+                ..
+            } if modifiers
+                == Modifiers {
+                    shift: true,
+                    ..Modifiers::default()
+                } =>
+            {
+                let Some(place) = self.place else {
+                    return Handled::No;
+                };
+                let file = self.shows.rows.get(place).and_then(|row| row.file());
+                let Some(file) = file.cloned() else {
+                    return Handled::No;
+                };
+                self.menu_at = [INSET, self.top(place) + self.shows.row_height()];
+                self.ask(Asked::FileMenu(file), ctx);
             }
             Event::KeyDown { key, modifiers, .. } if modifiers == Modifiers::default() => {
                 return self.key(key, ctx);

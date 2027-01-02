@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// What moves by itself: the playhead as it leaves.
+const LEAVING: u8 = 0;
+
 impl Widget for PianoRoll {
     fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
         ctx.accept_focus();
@@ -22,6 +25,7 @@ impl Widget for PianoRoll {
             self.lane_names = names.into();
         }
         self.set_size(max);
+        self.shape_chord_names(ctx.text);
         shape_numbers(&self.across, &mut self.numbers, ctx.text);
         self.no_clip
             .get_or_insert_with(|| ctx.text.layout(NO_CLIP, look::TEXT, None));
@@ -127,6 +131,14 @@ impl Widget for PianoRoll {
                 }
                 let tick = self.place(ctx.size(), point).1.floor() as i64;
                 self.point_out(under, tick, true);
+            }
+            Event::SecondaryDown { point, .. }
+                if !self.is_dragging()
+                    && self.chord_name_at(ctx.size().area(), point).is_some() =>
+            {
+                if let Some(ids) = self.chord_name_at(ctx.size().area(), point) {
+                    self.ask_about(ids, point);
+                }
             }
             Event::SecondaryDown { point, modifiers } => {
                 let (row, tick) = self.place(ctx.size(), point);
@@ -290,12 +302,16 @@ impl Widget for PianoRoll {
         }
         let lane = self.lane_area(roll);
         let outline = self.outline(size);
-        let outline = outline.filter(|_| ctx.hovered());
+        let outline = outline.filter(|_| ctx.hovered() && !self.places_chords());
         self.paint_ghosts(grid, theme, scene);
         if self.shows_steps() {
             self.paint_steps(grid, outline, theme, scene);
         } else {
             self.paint_notes(grid, outline, theme, scene);
+        }
+        if !self.shows_steps() {
+            let preview = self.chord_preview(size, ctx.hovered(), ctx.shows_ring());
+            self.paint_chords(grid, &preview, theme, scene);
         }
         if let Some(choice) = self.choice_box.as_ref().filter(|choice| choice.drawn) {
             self.paint_box(grid, choice, theme, scene);
@@ -336,14 +352,18 @@ impl Widget for PianoRoll {
             scene.pop_clip();
         }
         let seen = self.across.visible();
+        let (strength, time) = movement::playhead(self.playhead.is_some());
+        let leaving = ctx.ease(LEAVING, strength, time);
         let playhead = self
             .playhead
+            .or(self.left_at)
+            .filter(|_| leaving > 0.0)
             .filter(|at| (seen.start..=seen.end).contains(&(*at as f64)));
         if let Some(position) = playhead {
             let x = self.x(grid, position);
             for (top, bottom) in [(grid.y, bottom), (lane.y, lane.y + lane.h)] {
                 let line = Rect::new(x - 0.75, top, 1.5, bottom - top);
-                scene.fill(line, 0.0, theme.playhead());
+                scene.fill(line, 0.0, theme.playhead().with_opacity(leaving));
             }
         }
         let gap = (INSET - BAR) / 2.0;

@@ -4,7 +4,7 @@ use fq_gfx::{Color, Primitive, Rect, Scene, TextLayout, TextSystem};
 
 use crate::{
     help::Help,
-    look,
+    look::{self, Theme},
     tree::{
         Action, Event, EventCtx, Handled, Key, LayoutCtx, PaintCtx, PointerShape, Pointing, Size,
         Tree, Widget, WidgetId,
@@ -26,6 +26,12 @@ pub const WORDS: f32 = 20.0;
 const FINE: f32 = 10.0;
 /// How strong the colour below a line is.
 const FILL: f32 = 0.26;
+/// How far from another a point is added with the keyboard, as a part of the width.
+const BESIDE: f32 = 0.1;
+/// Two points that are this close to being as near as each other are in the same place.
+const SAME: f32 = 1.0;
+/// How much of the colour of its picture goes when it is as dim as it gets.
+const DIMMEST: f32 = 0.75;
 /// How thick a mark for a note is.
 const NOTE: f32 = 5.0;
 
@@ -40,6 +46,8 @@ pub enum Drawing {
     Two(Vec<[f32; 2]>, Vec<[f32; 2]>),
     /// A line that goes above and below a level height, filled between the two.
     Around(Vec<[f32; 2]>, f32),
+    /// The same, without a line at that height.
+    Level(Vec<[f32; 2]>, f32),
     /// Heights at even steps, the same above and below the middle.
     Wave(Vec<f32>),
     /// Each has its middle and its height.
@@ -47,10 +55,13 @@ pub enum Drawing {
     /// Flat marks, as notes are drawn. Each has where it starts, its middle from bottom to top,
     /// and its length.
     Notes(Vec<[f32; 3]>),
+    /// Lines from left to right, from the lowest to the highest. Each is filled down to the one
+    /// below it, and has how strong its colour is, from 0 to 1.
+    Layers(Vec<(Vec<[f32; 2]>, f32)>),
 }
 
 /// A point to drag.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Point {
     pub at: [f32; 2],
     /// Its value, for people to read while they hold it.
@@ -72,6 +83,8 @@ struct Drag {
 struct PointKeys {
     point: usize,
     label: String,
+    /// The picture is of [`many`](Graph::many) points.
+    many: bool,
 }
 
 impl Widget for PointKeys {
@@ -90,6 +103,17 @@ impl Widget for PointKeys {
             Key::Right => [1, 0],
             Key::Up => [0, 1],
             Key::Down => [0, -1],
+            // Only getting here chooses nothing, because Tab also passes points on its way to
+            // the controls of the chosen one.
+            _ if self.many => {
+                ctx.emit(match key {
+                    Key::Enter => Action::PointChosen(self.point),
+                    Key::Character('+' | '=') => Action::PointAddedBeside(self.point),
+                    Key::Delete | Key::Backspace => Action::PointReset(self.point),
+                    _ => return Handled::No,
+                });
+                return Handled::Yes;
+            }
             _ => return Handled::No,
         };
         ctx.emit(Action::PointStepped(self.point, way));
@@ -111,11 +135,28 @@ impl Widget for PointKeys {
     }
 }
 
+/// What a picture has if its points can be added and taken away.
+#[derive(Default)]
+struct Many {
+    /// Marks from the bottom to the top, as those of `marks` are from left to right.
+    heights: &'static [(f32, &'static str)],
+    shaped: Vec<TextLayout>,
+    /// The height of a new point that is added beside another.
+    level: f32,
+    /// Which of the points are not there. They keep their number.
+    missing: Vec<bool>,
+    /// The points that are wider or narrower when the pointer scrolls over them.
+    wide: Vec<usize>,
+    chosen: Option<usize>,
+}
+
 /// Shows a sound, and sends [`Action::PointMoved`] while one of its points is dragged and
 /// [`Action::PointReset`] after a double click. A press beside the points does nothing.
 ///
 /// It never changes itself. The program shows what came of a drag. The keyboard reaches each
 /// point through [`add_keys`](Self::add_keys), and sends [`Action::PointStepped`].
+///
+/// The points of [`many`](Self::many) can also be added and taken away, and one is chosen.
 pub struct Graph {
     label: String,
     /// The usual name for what it shows. Can be empty, and then it has no box.
@@ -138,10 +179,13 @@ pub struct Graph {
     upright: bool,
     /// It shows something that is not heard now.
     faint: bool,
+    /// How far the picture is dimmed, from 0 to 1. Its points never are.
+    dim: f32,
     /// Which of a synth's waves it has the colour of. 0 is the track's own.
     wave: usize,
     shaped_marks: Vec<TextLayout>,
     keys: Vec<WidgetId>,
+    many: Option<Many>,
 }
 
 impl Graph {
@@ -160,9 +204,11 @@ impl Graph {
             marks: None,
             upright: false,
             faint: false,
+            dim: 0.0,
             wave: 0,
             shaped_marks: Vec::new(),
             keys: Vec::new(),
+            many: None,
         }
     }
 
@@ -187,10 +233,39 @@ impl Graph {
         self
     }
 
+    /// Has points that can be added and taken away. `marks` is its scale from left to right, and
+    /// `heights` from the bottom to the top. `level` is the height at which a point does
+    /// nothing. Show it with [`show_many`](Self::show_many).
+    ///
+    /// A press on a point and Enter send [`Action::PointChosen`]. A double click on an empty
+    /// place sends [`Action::PointAdded`], and + sends [`Action::PointAddedBeside`]. A double
+    /// click on a point and ⌫ send [`Action::PointReset`], which takes it away here. Scrolling
+    /// over some points sends [`Action::PointScrolled`].
+    pub fn many(
+        mut self,
+        marks: &'static [(f32, &'static str)],
+        heights: &'static [(f32, &'static str)],
+        level: f32,
+    ) -> Self {
+        self.marks = Some(marks);
+        self.many = Some(Many {
+            heights,
+            level,
+            ..Many::default()
+        });
+        self
+    }
+
     /// Makes it look faint, because it does nothing at the moment. Returns whether that is a
     /// change.
     pub fn set_faint(&mut self, faint: bool) -> bool {
         std::mem::replace(&mut self.faint, faint) != faint
+    }
+
+    /// Dims the picture and leaves its points as they are, because what it shows is turned
+    /// down at the moment. `dim` goes from 0 to 1. Returns whether that is a change.
+    pub fn set_dim(&mut self, dim: f32) -> bool {
+        std::mem::replace(&mut self.dim, dim) != dim
     }
 
     /// Gives it the colour of one of a synth's waves, where 0 has the track's own. Returns
@@ -202,11 +277,13 @@ impl Graph {
     /// Lets the keyboard reach up to `most` points of the picture `id`, one after the other.
     /// Returns a widget for each, which sends [`Action::PointStepped`].
     pub fn add_keys(tree: &mut Tree, id: WidgetId, most: usize) -> Vec<WidgetId> {
-        let label = tree.get::<Self>(id).map(|graph| graph.label.clone());
+        let graph = tree.get::<Self>(id);
+        let many = graph.is_some_and(|graph| graph.many.is_some());
+        let label = graph.map(|graph| graph.label.clone());
         let label = label.unwrap_or_default();
         let keys = (0..most).map(|point| {
             let label = label.clone();
-            tree.add(id, PointKeys { point, label })
+            tree.add(id, PointKeys { point, label, many })
         });
         keys.collect()
     }
@@ -220,6 +297,57 @@ impl Graph {
             self.over = self.over.filter(|over| *over < self.points.len());
         }
         !same
+    }
+
+    /// Shows a picture of [`many`](Self::many) points. `None` is one that is not there, and the
+    /// others keep their number. Scrolling changes those in `wide`. Returns whether anything
+    /// changed.
+    pub fn show_many(
+        &mut self,
+        track: u8,
+        drawing: Drawing,
+        points: Vec<Option<Point>>,
+        chosen: Option<usize>,
+        wide: Vec<usize>,
+    ) -> bool {
+        let missing: Vec<_> = points.iter().map(Option::is_none).collect();
+        let points = points.into_iter().map(Option::unwrap_or_default).collect();
+        let mut changed = self.show(track, drawing, points);
+        if let Some(many) = &mut self.many {
+            changed |= (&many.missing, many.chosen) != (&missing, chosen);
+            (many.missing, many.chosen, many.wide) = (missing, chosen, wide);
+        }
+        self.over = self.over.filter(|over| self.is_there(*over));
+        if self.drag.as_ref().is_some_and(|d| !self.is_there(d.point)) {
+            self.drag = None;
+        }
+        changed
+    }
+
+    /// Whether the picture has this point now.
+    pub fn is_there(&self, point: usize) -> bool {
+        let missing = self.many.as_ref().and_then(|many| many.missing.get(point));
+        point < self.points.len() && missing != Some(&true)
+    }
+
+    /// The point that is chosen, in a picture of [`many`](Self::many).
+    pub fn chosen(&self) -> Option<usize> {
+        self.many.as_ref()?.chosen
+    }
+
+    /// An empty place to the right of this point, or to the left if there is no room. `None`
+    /// if the picture cannot have more points.
+    pub fn beside(&self, point: usize) -> Option<[f32; 2]> {
+        let many = self.many.as_ref()?;
+        let from = self.points.get(point)?.at[0];
+        let is_free = |x: &f32| {
+            let mut others = (0..self.points.len()).filter(|i| self.is_there(*i));
+            (0.0..=1.0).contains(x)
+                && others.all(|i| (self.points[i].at[0] - x).abs() > BESIDE / 2.0)
+        };
+        let steps = |way: f32| (1..=10_u8).map(move |i| from + way * BESIDE * f32::from(i));
+        let free = steps(1.0).chain(steps(-1.0)).find(is_free);
+        Some([free.unwrap_or(from), many.level])
     }
 
     pub fn drawing(&self) -> &Drawing {
@@ -244,10 +372,73 @@ impl Graph {
 
     fn nearest(&self, size: Size, [x, y]: [f32; 2]) -> Option<usize> {
         let area = size.area();
+        let far = |i: usize| {
+            let [px, py] = self.on_screen(area, self.points[i].at);
+            (px - x).hypot(py - y)
+        };
+        if let Some(many) = &self.many {
+            let there = (0..self.points.len()).filter(|i| self.is_there(*i));
+            let near = there.filter(|i| far(*i) <= REACH);
+            let near = near.min_by(|a, b| far(*a).total_cmp(&far(*b)))?;
+            // So that a point can always be pulled off another.
+            let chosen = many.chosen.filter(|i| self.is_there(*i));
+            return chosen
+                .filter(|i| far(*i) <= far(near) + SAME)
+                .or(Some(near));
+        }
         let points = self.points.iter().map(|p| self.on_screen(area, p.at));
         let near = nearest(points, [x, y], REACH);
         let inside = area.contains([x, y]);
         near.or_else(|| (self.marks.is_some() && inside && self.points.len() == 1).then_some(0))
+    }
+
+    /// Where a place on the screen is in the picture, if it is on it.
+    fn in_picture(&self, size: Size, [x, y]: [f32; 2]) -> Option<[f32; 2]> {
+        let picture = self.picture(size.area());
+        let room = inner(picture);
+        let fits = picture.contains([x, y]) && room.w > 0.0 && room.h > 0.0;
+        fits.then(|| {
+            [
+                ((x - room.x) / room.w).clamp(0.0, 1.0),
+                (1.0 - (y - room.y) / room.h).clamp(0.0, 1.0),
+            ]
+        })
+    }
+
+    /// Draws one mark of a scale, and its word where that has room.
+    fn mark(
+        scene: &mut Scene,
+        theme: Theme,
+        picture: Rect,
+        (at, word): (f32, &TextLayout),
+        (upright, lines): (bool, usize),
+    ) {
+        let room = inner(picture);
+        let (line, origin) = if upright {
+            let y = room.y + (1.0 - at) * room.h;
+            (
+                Rect::new(picture.x, y, picture.w, 1.0),
+                [picture.x + MARK_GAP, y - word.height()],
+            )
+        } else {
+            let x = room.x + at * room.w;
+            (
+                Rect::new(x, picture.y, 1.0, picture.h),
+                [x + MARK_GAP, picture.y + MARK_GAP],
+            )
+        };
+        scene.fill(line, 0.0, theme.bar_line());
+        // Only where the word has room.
+        let fits = origin[0] + word.width() <= picture.x + picture.w
+            && origin[1] >= picture.y
+            && picture.h >= 2.0 * lines as f32 * word.height();
+        if fits {
+            scene.push(Primitive::Text {
+                layout: word.clone(),
+                origin,
+                color: theme.faint_text(),
+            });
+        }
     }
 
     fn set_over(&mut self, over: Option<usize>, ctx: &mut EventCtx) {
@@ -299,10 +490,19 @@ impl Widget for Graph {
             let shaped = marks.iter().map(|(_, word)| shape(ctx.text, word));
             self.shaped_marks = shaped.collect();
         }
+        if let Some(many) = &mut self.many
+            && many.shaped.len() != many.heights.len()
+        {
+            let shaped = many.heights.iter().map(|(_, word)| shape(ctx.text, word));
+            many.shaped = shaped.collect();
+        }
         // A point that the picture does not have is not laid out, which hides its keys.
         let area = Rect::new(0.0, 0.0, max.w, max.h);
         self.keys = ctx.children();
-        for (key, point) in self.keys.iter().zip(&self.points) {
+        for (i, (key, point)) in self.keys.iter().zip(&self.points).enumerate() {
+            if !self.is_there(i) {
+                continue;
+            }
             let [x, y] = self.on_screen(area, point.at);
             ctx.layout_child(*key, Size::new(0.0, 0.0));
             ctx.place_child(*key, x, y);
@@ -318,7 +518,12 @@ impl Widget for Graph {
                 modifiers,
             } => {
                 let Some(place) = self.nearest(ctx.size(), point) else {
-                    return Handled::No;
+                    let at = self.in_picture(ctx.size(), point);
+                    let Some(at) = at.filter(|_| clicks == 2 && self.many.is_some()) else {
+                        return Handled::No;
+                    };
+                    ctx.emit(Action::PointAdded(at));
+                    return Handled::Yes;
                 };
                 if clicks == 2 {
                     self.drag = None;
@@ -331,6 +536,9 @@ impl Widget for Graph {
                         fine: modifiers.shift,
                         moved: false,
                     });
+                    if self.many.is_some() {
+                        ctx.emit(Action::PointChosen(place));
+                    }
                 }
                 ctx.redraw();
             }
@@ -364,6 +572,14 @@ impl Widget for Graph {
             }
             // Otherwise the panel would move under the pointer.
             Event::Scroll { .. } if self.drag.is_some() => {}
+            Event::Scroll { point, delta } if delta[1].abs() > delta[0].abs() => {
+                let over = self.nearest(ctx.size(), point);
+                let wide = |i: &usize| self.many.as_ref().is_some_and(|m| m.wide.contains(i));
+                let Some(over) = over.filter(wide) else {
+                    return Handled::No;
+                };
+                ctx.emit(Action::PointScrolled(over, delta[1]));
+            }
             _ => return Handled::No,
         }
         Handled::Yes
@@ -388,42 +604,23 @@ impl Widget for Graph {
         };
         if let Some(marks) = self.marks {
             scene.fill(picture, look::RADIUS, back);
-            let room = inner(picture);
+            let lines = if self.upright { marks.len() } else { 1 };
             for ((at, _), word) in marks.iter().zip(&self.shaped_marks) {
-                let (line, origin) = if self.upright {
-                    let y = room.y + (1.0 - at) * room.h;
-                    (
-                        Rect::new(picture.x, y, picture.w, 1.0),
-                        [picture.x + MARK_GAP, y - word.height()],
-                    )
-                } else {
-                    let x = room.x + at * room.w;
-                    (
-                        Rect::new(x, picture.y, 1.0, picture.h),
-                        [x + MARK_GAP, picture.y + MARK_GAP],
-                    )
-                };
-                scene.fill(line, 0.0, theme.bar_line());
-                // Only where the word has room.
-                let lines = if self.upright { marks.len() } else { 1 };
-                let fits = origin[0] + word.width() <= picture.x + picture.w
-                    && origin[1] >= picture.y
-                    && picture.h >= 2.0 * lines as f32 * word.height();
-                if fits {
-                    scene.push(Primitive::Text {
-                        layout: word.clone(),
-                        origin,
-                        color: theme.faint_text(),
-                    });
+                Self::mark(scene, theme, picture, (*at, word), (self.upright, lines));
+            }
+            if let Some(many) = &self.many {
+                for ((at, _), word) in many.heights.iter().zip(&many.shaped) {
+                    Self::mark(scene, theme, picture, (*at, word), (true, 2));
                 }
             }
         }
+        let drawn = color.mix(back, DIMMEST * self.dim);
         draw(
             scene,
             &self.drawing,
             inner(picture),
-            color,
-            back.mix(color, FILL),
+            drawn,
+            back.mix(drawn, FILL),
         );
         let bottom = picture.y + picture.h;
         if !matches!(self.drawing, Drawing::Wave(_)) {
@@ -435,19 +632,31 @@ impl Widget for Graph {
             .active()
             .filter(|_| self.drag.is_some() || ctx.hovered())
             .or(keyed);
-        for (i, point) in self.points.iter().enumerate() {
+        let chosen = self.chosen();
+        // The chosen one is over the others.
+        let order = (0..self.points.len()).filter(|i| chosen != Some(*i));
+        for i in order.chain(chosen) {
+            let Some(point) = self.points.get(i).filter(|_| self.is_there(i)) else {
+                continue;
+            };
             let [x, y] = self.on_screen(area, point.at);
             let across = if active == Some(i) {
                 POINT + 3.0
             } else {
                 POINT
             };
+            // One that is chosen has to stand out from its line.
+            let (edge, is_filled) = match self.many {
+                Some(_) if !self.faint => (theme.text(), chosen == Some(i)),
+                Some(_) => (color, chosen == Some(i)),
+                None => (color, active == Some(i)),
+            };
             scene.push(Primitive::Quad {
                 rect: Rect::new(x - across / 2.0, y - across / 2.0, across, across),
                 radius: across / 2.0,
-                fill: if active == Some(i) { color } else { back },
+                fill: if is_filled { edge } else { back },
                 border: POINT_EDGE,
-                border_color: color,
+                border_color: edge,
             });
         }
         let mut write = |text: &TextLayout, right: bool, color| {
@@ -520,6 +729,12 @@ pub fn draw(scene: &mut Scene, drawing: &Drawing, area: Rect, line: Color, fill:
         }
         Drawing::Around(points, level) => {
             let base = bottom - level * area.h;
+            let drawing = Drawing::Level(points.clone(), *level);
+            draw(scene, &drawing, area, line, fill);
+            dash(scene, &[[area.x, base], [area.x + area.w, base]], line);
+        }
+        Drawing::Level(points, level) => {
+            let base = bottom - level * area.h;
             let points: Vec<_> = points.iter().map(|point| at(*point)).collect();
             for ends in points.windows(2) {
                 let [from, to] = [ends[0], ends[1]];
@@ -539,7 +754,6 @@ pub fn draw(scene: &mut Scene, drawing: &Drawing, area: Rect, line: Color, fill:
                     }
                 }
             }
-            dash(scene, &[[area.x, base], [area.x + area.w, base]], line);
             join(scene, &points, line);
         }
         Drawing::Wave(heights) => {
@@ -579,6 +793,20 @@ pub fn draw(scene: &mut Scene, drawing: &Drawing, area: Rect, line: Color, fill:
                     fill.mix(line, 0.25 + 0.6 * height.clamp(0.0, 1.0))
                 };
                 scene.fill(bar, 3.0_f32.min(width / 2.0).min(tall / 2.0), color);
+            }
+        }
+        Drawing::Layers(layers) => {
+            // The highest first, and each covers the lower part of the one before.
+            for (points, strength) in layers.iter().rev() {
+                let points: Vec<_> = points.iter().map(|point| at(*point)).collect();
+                for ends in points.windows(2) {
+                    let color = fill.mix(line, *strength);
+                    fill_below(scene, ends[0], ends[1], bottom, color);
+                }
+            }
+            if let Some((points, _)) = layers.last() {
+                let points: Vec<_> = points.iter().map(|point| at(*point)).collect();
+                join(scene, &points, line);
             }
         }
         Drawing::Notes(notes) => {
@@ -685,6 +913,132 @@ mod tests {
     fn point(at: [f32; 2]) -> Point {
         let words = "2.5 kHz".into();
         Point { at, words }
+    }
+
+    /// Points 0 and 2 of a picture whose points can be added, with the last one chosen.
+    fn many() -> (Fixture, WidgetId, Vec<WidgetId>) {
+        let graph = Graph::new("Equaliser", ["", ""]).many(&[(0.5, "1k")], &[(0.8, "+12")], 0.5);
+        let mut f = Fixture::new();
+        f.tree = crate::tree::Tree::new(graph);
+        let id = f.tree.root();
+        let keys = Graph::add_keys(&mut f.tree, id, 3);
+        show_many(&mut f, id, [Some([0.25, 0.5]), None, Some([0.75, 0.9])], 2);
+        (f, id, keys)
+    }
+
+    fn show_many(f: &mut Fixture, id: WidgetId, points: [Option<[f32; 2]>; 3], chosen: usize) {
+        let points = points.map(|at| at.map(point));
+        let graph = f.tree.get_mut::<Graph>(id).unwrap();
+        let line = Drawing::Level(vec![[0.0, 0.2], [1.0, 0.9]], 0.5);
+        graph.show_many(4, line, points.into(), Some(chosen), vec![0]);
+        f.layout();
+    }
+
+    #[test]
+    fn a_double_click_adds_a_point_or_takes_one_away() {
+        let (mut f, id, _) = many();
+        let empty = place(&f, id, [0.5, 0.25]);
+        let outcome = f.down(empty, 1, NONE);
+        assert!(!outcome.used && actions(outcome).is_empty());
+        match actions(f.down(empty, 2, NONE))[..] {
+            [Action::PointAdded(at)] => assert!(near(at, [0.5, 0.25]), "{at:?}"),
+            ref other => panic!("{other:?}"),
+        }
+        let there = place(&f, id, [0.75, 0.9]);
+        assert_eq!(actions(f.down(there, 2, NONE)), [Action::PointReset(2)]);
+        // A point that is missing cannot be pressed, wherever it is.
+        let corner = place(&f, id, [0.0, 0.0]);
+        assert!(actions(f.down(corner, 1, NONE)).is_empty());
+    }
+
+    #[test]
+    fn a_press_chooses_a_point_and_a_drag_moves_it() {
+        let (mut f, id, _) = many();
+        let from = place(&f, id, [0.25, 0.5]);
+        assert_eq!(actions(f.down(from, 1, NONE)), [Action::PointChosen(0)]);
+        let (moving, at) = moved(&actions(f.move_to(place(&f, id, [0.5, 0.75]))));
+        assert!(moving == 0 && near(at, [0.5, 0.75]), "{at:?}");
+        // An undo can take it away while it is held.
+        show_many(&mut f, id, [None, None, Some([0.75, 0.9])], 2);
+        assert!(actions(f.move_to(place(&f, id, [0.4, 0.75]))).is_empty());
+    }
+
+    #[test]
+    fn a_press_on_two_points_in_one_place_takes_the_chosen_one() {
+        for chosen in [0, 2] {
+            let (mut f, id, _) = many();
+            show_many(
+                &mut f,
+                id,
+                [Some([0.5, 0.5]), None, Some([0.5, 0.5])],
+                chosen,
+            );
+            let at = place(&f, id, [0.5, 0.5]);
+            let pressed = actions(f.down([at[0] + 3.0, at[1]], 1, NONE));
+            assert_eq!(pressed, [Action::PointChosen(chosen)]);
+        }
+        // Otherwise the nearest.
+        let (mut f, id, _) = many();
+        show_many(&mut f, id, [Some([0.5, 0.5]), None, Some([0.5, 0.55])], 2);
+        let at = place(&f, id, [0.5, 0.5]);
+        assert_eq!(actions(f.down(at, 1, NONE)), [Action::PointChosen(0)]);
+    }
+
+    #[test]
+    fn scrolling_over_a_point_that_has_a_width_changes_it() {
+        let (mut f, id, _) = many();
+        let [first, last, empty] =
+            [[0.25, 0.5], [0.75, 0.9], [0.5, 0.25]].map(|at| place(&f, id, at));
+        let outcome = f.wheel(first, [0.0, -8.0]);
+        assert!(outcome.used);
+        assert_eq!(actions(outcome), [Action::PointScrolled(0, -8.0)]);
+        for (at, delta) in [
+            (last, [0.0, -8.0]),
+            (empty, [0.0, -8.0]),
+            (first, [8.0, 1.0]),
+        ] {
+            let outcome = f.wheel(at, delta);
+            assert!(!outcome.used && actions(outcome).is_empty());
+        }
+    }
+
+    #[test]
+    fn the_keyboard_chooses_moves_adds_and_takes_away() {
+        let (mut f, id, keys) = many();
+        // Passing a point chooses nothing, and the missing one is left out.
+        for place in [0, 2] {
+            assert_eq!(actions(f.key(Key::Tab, NONE)), []);
+            assert_eq!(f.tree.focused(), Some(keys[place]));
+        }
+        assert_eq!(actions(f.key(Key::Enter, NONE)), [Action::PointChosen(2)]);
+        let stepped = [Action::PointStepped(2, [0, 1])];
+        assert_eq!(actions(f.key(Key::Up, NONE)), stepped);
+        for key in [Key::Backspace, Key::Delete] {
+            assert_eq!(actions(f.key(key, NONE)), [Action::PointReset(2)]);
+        }
+        for (x, to) in [(0.75, 0.85), (0.95, 0.85), (0.25, 0.35)] {
+            show_many(&mut f, id, [None, None, Some([x, 0.9])], 2);
+            let added = actions(f.key(Key::Character('+'), NONE));
+            assert_eq!(added, [Action::PointAddedBeside(2)]);
+            let graph = f.tree.get::<Graph>(id).unwrap();
+            assert!(near(graph.beside(2).unwrap(), [to, 0.5]));
+        }
+        // Not where another is.
+        show_many(&mut f, id, [Some([0.35, 0.5]), None, Some([0.25, 0.9])], 2);
+        let graph = f.tree.get::<Graph>(id).unwrap();
+        assert!(near(graph.beside(2).unwrap(), [0.45, 0.5]));
+    }
+
+    #[test]
+    fn a_picture_with_one_point_has_no_keys_to_add_or_take_away() {
+        let (mut f, id) = anywhere();
+        Graph::add_keys(&mut f.tree, id, 1);
+        f.layout();
+        assert_eq!(actions(f.key(Key::Tab, NONE)), []);
+        for key in [Key::Backspace, Key::Character('+')] {
+            let outcome = f.key(key, NONE);
+            assert!(!outcome.used && actions(outcome).is_empty());
+        }
     }
 
     /// Two points, on a picture that has the whole width of the window.
@@ -833,6 +1187,12 @@ mod tests {
             Drawing::Bars(vec![[0.0, 1.0], [0.5, 0.0]]),
             Drawing::Notes(vec![]),
             Drawing::Notes(vec![[0.0, 0.0, 0.5], [0.5, 1.0, 0.0]]),
+            Drawing::Layers(vec![]),
+            Drawing::Layers(vec![
+                (vec![], 0.0),
+                (vec![[0.0, 0.5], [1.0, 0.0]], 0.5),
+                (vec![[0.0, 1.0], [1.0, 0.2]], 1.0),
+            ]),
         ];
         for drawing in drawings {
             let (mut f, id) = graph();

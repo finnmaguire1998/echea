@@ -167,7 +167,7 @@ fn a_song_from_before_recordings_still_opens() {
     let song = common::song_with_sound("85944171f73967e8.wav");
     let text = text_of(&song);
     assert!(!text.contains("record"), "most songs say nothing of them");
-    let older = text.replacen("\"version\": 18", "\"version\": 15", 1);
+    let older = text.replacen("\"version\": 20", "\"version\": 15", 1);
     assert_ne!(older, text);
     let opened = open_text(&older).unwrap();
     assert_eq!((opened.song, opened.problems.len()), (song, 0));
