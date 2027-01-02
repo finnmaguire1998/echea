@@ -257,6 +257,10 @@ pub enum ActionId {
     Normalise,
     /// Draw the wave of a clip of sound taller, or as it was.
     TallerWave,
+    /// Open the choice of how long a swell before the chosen clip is to be.
+    AddSwell,
+    /// Add a swell of one of these lengths before the chosen clip.
+    Swell(u8),
     /// With this type of instrument.
     AddTrack(&'static str),
     /// Choose sound files, and put each in the song on a sound track.
@@ -366,6 +370,11 @@ pub fn all() -> Vec<ActionId> {
         FindSound,
         Normalise,
         TallerWave,
+        AddSwell,
+        Swell(0),
+        Swell(1),
+        Swell(2),
+        Swell(3),
         Export,
         ShareLast,
         CheckSong,
@@ -553,6 +562,8 @@ impl ActionId {
             Self::FindSound => "clip.find_file",
             Self::Normalise => "clip.normalise",
             Self::TallerWave => "view.taller_wave",
+            Self::AddSwell => "clip.add_swell",
+            Self::Swell(choice) => return Some(format!("clip.swell_{choice}")),
             Self::Export => "song.export",
             Self::ShareLast => "song.share_last",
             Self::CheckSong => "song.check",
@@ -759,6 +770,8 @@ impl ActionId {
             | Self::FindSound
             | Self::Normalise
             | Self::TallerWave
+            | Self::AddSwell
+            | Self::Swell(_)
             | Self::Export
             | Self::ShareLast
             | Self::CheckSong
@@ -883,6 +896,7 @@ impl ActionId {
             Self::FindSound => "missing damaged relink wave",
             Self::Normalise => "level volume loud quiet peak gain",
             Self::TallerWave => "bigger waveform zoom quiet",
+            Self::AddSwell | Self::Swell(_) => "reverse reverb riser rise lead in",
             Self::Export => "wav bounce render mixdown",
             Self::ShareLast => "send upload soundcloud airdrop mail finder",
             Self::CheckSong => "export problems mistakes muted solo missing",
@@ -1608,6 +1622,11 @@ mod tests {
             "clip.find_file",
             "clip.normalise",
             "view.taller_wave",
+            "clip.add_swell",
+            "clip.swell_0",
+            "clip.swell_1",
+            "clip.swell_2",
+            "clip.swell_3",
             "song.export",
             "song.share_last",
             "song.check",

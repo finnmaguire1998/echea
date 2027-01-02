@@ -489,6 +489,12 @@ impl<O: Output> Studio<O> {
             ActionId::FindSound => "Find the sound file of the clip",
             ActionId::Normalise => "Normalise the clip",
             ActionId::TallerWave => "Taller wave",
+            ActionId::AddSwell => "Add a swell before the clip…",
+            ActionId::Swell(choice) => {
+                let lengths = super::swelling::LENGTHS;
+                let (_, length) = lengths.get(usize::from(choice)).copied().unwrap_or((0, ""));
+                return format!("Add a swell of {}", length.to_lowercase());
+            }
             ActionId::Export => {
                 return either(self.is_exporting(), "Cancel the export", "Export");
             }
@@ -750,6 +756,7 @@ impl<O: Output> Studio<O> {
                 let can = chosen.is_some_and(|id| self.song().sound_clip(id).is_some());
                 (can, "Choose a clip of sound first.")
             }
+            ActionId::AddSwell | ActionId::Swell(_) => (self.tracks.clip.is_some(), CHOOSE_CLIP),
             ActionId::TallerWave => (self.holds_sound(), "Choose a clip of sound first."),
             ActionId::FindSound => {
                 let lost = self.tracks.clip.is_some_and(|clip| self.is_lost(clip));
@@ -1461,6 +1468,12 @@ impl<O: Output> Studio<O> {
             ActionId::FindSound => self.find_file(),
             ActionId::Normalise => self.normalise(),
             ActionId::TallerWave => self.draw_taller(),
+            ActionId::AddSwell => self.choose_swell(),
+            ActionId::Swell(choice) => {
+                if let Some(clip) = self.tracks.clip {
+                    self.add_swell(clip, choice.into());
+                }
+            }
             ActionId::StartEmpty => self.start_empty(text),
             ActionId::Find => {
                 if self.shell().is_finder_open() {

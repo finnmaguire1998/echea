@@ -27,6 +27,8 @@ use crate::{
 
 /// What the menu is about, by id, because the song can change while it is open.
 pub(super) enum Subject {
+    /// How long a swell before this clip is to be.
+    Swell(ClipId),
     /// The clip under the pointer, and every clip that the menu is about.
     Clips {
         under: ClipId,
@@ -81,6 +83,8 @@ enum Does {
     FindFile,
     ReplaceClip,
     Normalise,
+    SwellMenu,
+    Swell(u8),
     Rename,
     Mute,
     Change(Choice),
@@ -291,6 +295,14 @@ impl<O: Output> Studio<O> {
         true
     }
 
+    /// Opens the menu of how long a swell before the chosen clip is to be.
+    pub(super) fn choose_swell(&mut self) {
+        let Some(clip) = self.tracks.clip else { return };
+        let shell = self.tree.get_mut::<Shell>(self.tree.root());
+        let point = shell.map_or([0.0; 2], |shell| shell.context_at);
+        self.show_context(Subject::Swell(clip), point);
+    }
+
     /// Opens the menu of the chord whose name was clicked, or that "More" asked about.
     pub(super) fn open_chord_menu(&mut self) {
         let Some((ids, [x, y])) = self.roll().take_asked_chord() else {
@@ -390,8 +402,16 @@ impl<O: Output> Studio<O> {
                 menu.add("Split here", Does::Split, action, split);
                 let action = Some(ActionId::LoopClip);
                 menu.add("Loop this clip", Does::Loop, action, true);
+                let action = Some(ActionId::AddSwell);
+                menu.add("Add a swell before it…", Does::SwellMenu, action, true);
                 menu.line();
                 menu.clip("Delete", NoteAction::Delete);
+            }
+            Subject::Swell(_) => {
+                for (choice, (_, name)) in (0..).zip(super::swelling::LENGTHS) {
+                    let action = Some(ActionId::Swell(choice));
+                    menu.add(name, Does::Swell(choice), action, true);
+                }
             }
             Subject::Space { track, .. } => {
                 // A track of sound gets clips from files.
@@ -645,11 +665,17 @@ impl<O: Output> Studio<O> {
                     Does::Loop if primary == under => self.loop_around(under),
                     Does::FindFile if primary == under => self.find_file_of(under),
                     Does::Normalise if primary == under => self.normalise(),
+                    Does::SwellMenu if primary == under => self.choose_swell(),
                     Does::ReplaceClip if primary == under => {
                         let over = Some(crate::drop::Over::ReplaceClip(under));
                         self.files.ask_for_sounds(over, false);
                     }
                     _ => {}
+                }
+            }
+            Subject::Swell(clip) => {
+                if let Does::Swell(choice) = does {
+                    self.add_swell(clip, choice.into());
                 }
             }
             Subject::Space { track, at } => {

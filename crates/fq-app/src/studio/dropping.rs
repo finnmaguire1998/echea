@@ -683,7 +683,7 @@ impl<O: Output> Studio<O> {
     }
 
     /// Chooses a clip that has just been put in the song.
-    fn show_clip(&mut self, track: TrackId, clip: ClipId) {
+    pub(super) fn show_clip(&mut self, track: TrackId, clip: ClipId) {
         self.set_chosen(track);
         self.tracks.clip = Some(clip);
         self.tracks.reveal = true;

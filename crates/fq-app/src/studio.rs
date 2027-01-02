@@ -128,6 +128,7 @@ mod shortcuts;
 mod sound_clips;
 #[cfg(test)]
 mod start_tests;
+mod swelling;
 mod tracks;
 #[cfg(test)]
 mod try_tests;

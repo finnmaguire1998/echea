@@ -163,6 +163,7 @@ fn the_menu_of_a_clip() {
             "-",
             "Split here",
             "Loop this clip",
+            "Add a swell before it…",
             "-",
             "Delete"
         ]

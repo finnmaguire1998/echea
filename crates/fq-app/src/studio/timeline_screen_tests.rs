@@ -1569,3 +1569,39 @@ fn a_taller_wave_changes_no_sound_and_every_control_fits_a_small_window() {
     t.press_widget(t.studio.ids.taller);
     assert_eq!(*t.studio.song(), before);
 }
+
+#[test]
+fn a_swell_is_added_before_a_sound_as_one_step_and_says_when_there_is_no_room() {
+    let folder = Folder::new();
+    let mut t = Test::with_clip(&folder, 2);
+    let before = t.studio.song().clone();
+    // At the start of the song there is nowhere to put it.
+    t.do_it(ActionId::Swell(2));
+    assert_eq!(*t.studio.song(), before);
+    assert!(t.status().contains("no room before"), "{}", t.status());
+
+    t.studio.tracks.list.timeline().set_cursor(4 * BAR);
+    t.do_it(ActionId::Note(NoteAction::Cut));
+    t.do_it(ActionId::Note(NoteAction::Paste));
+    let moved = t.studio.song().clone();
+    t.do_it(ActionId::Swell(2));
+    t.wait_for_sounds();
+    let sounds = t.sounds();
+    assert_eq!(sounds.len(), 2, "{sounds:?}");
+    assert_eq!(sounds[1].0, "Swell");
+    assert_eq!(sounds[1].1, [(3 * BAR, 4 * BAR)]);
+    assert!(t.undo());
+    assert_eq!(*t.studio.song(), moved);
+
+    // The menu asks how long it is to be.
+    t.do_it(ActionId::AddSwell);
+    t.studio.layout(t.size, &mut t.text);
+    assert_eq!(*t.studio.song(), moved);
+    assert_eq!(
+        crate::studio::context_tests::names(&t),
+        ["Quarter bar", "Half a bar", "One bar", "Two bars"]
+    );
+    t.choose_context("One bar");
+    t.wait_for_sounds();
+    assert_eq!(t.sounds()[1].1, [(3 * BAR, 4 * BAR)]);
+}
