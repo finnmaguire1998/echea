@@ -72,10 +72,10 @@ impl FromKeyboard {
     }
 
     /// What the MIDI thread should call.
-    pub fn receiver(&mut self, sender: LiveSender) -> MidiFn {
+    pub fn receiver(&mut self, sender: LiveSender, plays: Arc<midi::Shared>) -> MidiFn {
         let (turns, turned) = spsc::channel(WAITING_TURNS);
         self.turns = Some(turned);
-        midi::receiver(sender, Arc::clone(&self.touch), turns)
+        midi::receiver(sender, plays, Arc::clone(&self.touch), turns)
     }
 
     pub fn touch(&self) -> Touch {

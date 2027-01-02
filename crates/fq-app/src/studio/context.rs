@@ -2,21 +2,26 @@
 //! effect or a sound. Opening it never changes the song. Each item does what its button or
 //! shortcut does.
 
+use std::borrow::Cow;
+
 use fq_devices::drum_kit;
-use fq_model::{ClipId, ClipTimes, DeviceId, Effect, NoteId, Song, Track, TrackId};
+use fq_model::Key as SongKey;
+use fq_model::{
+    ChordKind, ClipId, ClipTimes, DeviceId, Effect, NoteId, Scale, Song, Spread, Track, TrackId,
+};
 use fq_time::bar_start;
 use fq_ui::{
     menu::{MenuButton, MenuItem},
     tree::WidgetId,
 };
 
-use super::{dials::Dial, *};
+use super::{dials::Dial, in_key::PlayMode, *};
 use crate::{
     dial_value,
     effect_row::{self, Request as AskedOfRow},
     instruments::{Item as Sound, Request as AskedOfPanel},
     knobs::Target,
-    piano_roll::Pointed,
+    piano_roll::{ChordChange, Pointed},
     track_list::{self, Choice, INSTRUMENTS, TrackPointed},
 };
 
@@ -40,6 +45,10 @@ pub(super) enum Subject {
     Effect(DeviceId),
     /// A sound in the Instruments panel.
     Sound(Sound),
+    /// Keys suggested for the song. With a way to play, that starts once one is chosen.
+    Keys(Option<PlayMode>),
+    /// The notes of a chord, by their names.
+    Chord(Vec<NoteId>),
     /// Notes, or with `steps` the hits of the step grid.
     /// A dial or a slider, which a knob can be linked to. `place` is that of its track, if
     /// it is about one.
@@ -80,6 +89,11 @@ enum Does {
     AddAsTrack,
     ForNewTracks,
     UsualForNewTracks,
+    /// Sets the song's key, and then perhaps plays in it.
+    SetKey(SongKey, Option<PlayMode>),
+    /// Only says something.
+    Nothing,
+    Chord(ChordChange),
     ConnectKnob,
     DisconnectKnob,
     CopyValue,
@@ -110,7 +124,7 @@ struct Items {
 }
 
 struct Item {
-    name: &'static str,
+    name: Cow<'static, str>,
     does: Does,
     /// Its shortcut is shown, if it has one.
     action: Option<ActionId>,
@@ -125,9 +139,15 @@ impl Items {
         self.line = true;
     }
 
-    fn add(&mut self, name: &'static str, does: Does, action: Option<ActionId>, can: bool) {
+    fn add(
+        &mut self,
+        name: impl Into<Cow<'static, str>>,
+        does: Does,
+        action: Option<ActionId>,
+        can: bool,
+    ) {
         self.items.push(Item {
-            name,
+            name: name.into(),
             does,
             action,
             can,
@@ -242,6 +262,23 @@ impl<O: Output> Studio<O> {
             does.extend(what);
         }
         self.context.knob = knob;
+        self.open_menu(subject, items, does, point)
+    }
+
+    /// Opens the menu about something at a point. Returns whether there was anything to show.
+    pub(super) fn show_context(&mut self, subject: Subject, point: [f32; 2]) -> bool {
+        let (items, does) = self.context_items(&subject);
+        self.context.knob = None;
+        self.open_menu(subject, items, does, point)
+    }
+
+    fn open_menu(
+        &mut self,
+        subject: Subject,
+        items: Vec<MenuItem>,
+        does: Vec<Does>,
+        point: [f32; 2],
+    ) -> bool {
         if let Some(shell) = self.tree.get_mut::<Shell>(self.tree.root()) {
             shell.context_at = point;
         }
@@ -251,6 +288,15 @@ impl<O: Output> Studio<O> {
         self.context.to_menu = true;
         self.context.by_key = false;
         true
+    }
+
+    /// Opens the menu of the chord whose name was clicked, or that "More" asked about.
+    pub(super) fn open_chord_menu(&mut self) {
+        let Some((ids, [x, y])) = self.roll().take_asked_chord() else {
+            return;
+        };
+        let roll = self.tree.rect(self.ids.roll);
+        self.show_context(Subject::Chord(ids), [roll.x + x, roll.y + y]);
     }
 
     fn clicked_note(&mut self) -> Option<Subject> {
@@ -428,6 +474,53 @@ impl<O: Output> Studio<O> {
                     }
                 }
             }
+            Subject::Chord(ref ids) => {
+                if let Some(found) = self.roll().chord_of(ids) {
+                    for kind in ChordKind::ALL {
+                        let does = Does::Chord(ChordChange::Kind(kind));
+                        menu.add(kind.name(), does, None, true);
+                        menu.tick(found.chord.kind == kind);
+                    }
+                    menu.line();
+                    let names = [
+                        "Root position",
+                        "First inversion",
+                        "Second inversion",
+                        "Third inversion",
+                        "Fourth inversion",
+                    ];
+                    let size = found.chord.kind.intervals().len();
+                    for (inversion, name) in (0..).zip(names).take(size) {
+                        let does = Does::Chord(ChordChange::Inversion(inversion));
+                        menu.add(name, does, None, true);
+                        menu.tick(found.inversion == inversion);
+                    }
+                    menu.line();
+                    menu.add("Spread out", Does::Chord(ChordChange::Spread), None, true);
+                    menu.tick(found.spread == Spread::Open);
+                }
+            }
+            Subject::Keys(then) => {
+                for (key, outside) in self.likely_keys() {
+                    let s = if outside == 1 { "note" } else { "notes" };
+                    let fits = match outside {
+                        0 => "every note fits".into(),
+                        outside => format!("{outside} {s} outside"),
+                    };
+                    let name = format!("{}, {fits}", key.name());
+                    menu.add(name, Does::SetKey(key, then), None, true);
+                }
+                if then.is_some() {
+                    menu.line();
+                    menu.add("Or choose a key:", Does::Nothing, None, false);
+                    for scale in [Scale::Major, Scale::Minor] {
+                        for root in 0..12 {
+                            let key = SongKey::new(root, scale);
+                            menu.add(key.name(), Does::SetKey(key, then), None, true);
+                        }
+                    }
+                }
+            }
             Subject::Knob {
                 widget,
                 ref target,
@@ -523,7 +616,10 @@ impl<O: Output> Studio<O> {
         };
         if let Subject::Knob { widget, .. } = subject {
             self.focus(widget, text);
-        } else if matches!(subject, Subject::Notes { .. }) {
+        } else if matches!(
+            subject,
+            Subject::Notes { .. } | Subject::Keys(_) | Subject::Chord(_)
+        ) {
             self.focus(self.ids.roll, text);
         } else if matches!(subject, Subject::Sound(_)) && self.context.by_key {
             self.focus(self.instruments.sound_list(), text);
@@ -607,6 +703,20 @@ impl<O: Output> Studio<O> {
                         self.change_effects(AskedOfRow::Paste, None, text);
                     }
                     _ => {}
+                }
+            }
+            Subject::Chord(ids) => {
+                if let Does::Chord(change) = does {
+                    // A step of its own, whatever was done just before.
+                    self.history.end_step();
+                    self.note_step = None;
+                    self.roll().change_chord(&ids, change);
+                    self.edit_notes();
+                }
+            }
+            Subject::Keys(_) => {
+                if let Does::SetKey(key, then) = does {
+                    self.use_key(key, then);
                 }
             }
             Subject::Sound(item) => match does {
