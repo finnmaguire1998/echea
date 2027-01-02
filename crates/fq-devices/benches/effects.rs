@@ -83,6 +83,7 @@ fn main() {
         (compressor::RELEASE, [10.0, 1_000.0]),
         (compressor::AUTO_RELEASE, [0.0, 1.0]),
         (compressor::KEEP_BASS_OUT, [500.0, 20.0]),
+        (compressor::KEEP_HIGHS_OUT, [200.0, 20_000.0]),
         (compressor::BLEND, [0.0, 100.0]),
         (compressor::LEVEL, [-24.0, 24.0]),
         (compressor::LISTEN, [0.0, 1.0]),
@@ -176,10 +177,17 @@ fn measure<const N: usize>(
             let (mut left, mut right) = ([0.0; BLOCK], [0.0; BLOCK]);
             let start = Instant::now();
             device.process(ProcessContext {
-                inputs: &[Stereo {
-                    left: black_box(&input),
-                    right: black_box(&other),
-                }],
+                // The second is what a compressor listens to. The others have no use for it.
+                inputs: &[
+                    Stereo {
+                        left: black_box(&input),
+                        right: black_box(&other),
+                    },
+                    Stereo {
+                        left: black_box(&other),
+                        right: black_box(&input),
+                    },
+                ],
                 output: StereoMut {
                     left: &mut left,
                     right: &mut right,
