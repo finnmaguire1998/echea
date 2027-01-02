@@ -2,6 +2,7 @@
 //! ready to share.
 
 mod doc;
+mod export;
 // The menu bar is only on a Mac.
 #[cfg(any(target_os = "macos", test))]
 mod menus;
