@@ -34,6 +34,7 @@ The first version. It runs on macOS.
 - Spread hits evenly over a drum row, or make another version of a beat.
 - Play and record from a MIDI keyboard or the computer's keys, with a metronome and count-in.
 - Choose how hard a MIDI keyboard has to be played, and move dials with its knobs.
+- Turn dials and sliders by scrolling on them, and copy the value of one to another.
 - Play more softly or harder from the computer's keys.
 - Move and resize the loop without the mouse.
 - Make up a melody in the song's key.

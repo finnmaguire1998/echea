@@ -306,11 +306,46 @@ impl Turn for Dial {
     fn set_linked(&mut self, linked: bool) -> bool {
         std::mem::replace(&mut self.linked, linked) != linked
     }
+
+    fn number(&self) -> f64 {
+        self.value
+    }
+
+    fn words(&self) -> String {
+        (self.show)(self.value)
+    }
+
+    fn ends(&self) -> (f64, f64) {
+        (self.range.min, self.range.max)
+    }
+
+    fn usual(&self) -> Option<f64> {
+        Some(self.range.default)
+    }
+
+    fn put(&mut self, value: f64) -> Option<Action> {
+        self.set_value(value)
+            .then_some(Action::ValueChanged(self.value))
+    }
+
+    fn notch(&mut self, up: bool, fine: bool) -> Option<Action> {
+        let sign = if up { 1.0 } else { -1.0 };
+        let value = if fine && !self.range.whole {
+            self.range.at(self.place() + sign * STEP / FINE)
+        } else {
+            self.steps_away(sign * STEP)
+        };
+        self.put(value)
+    }
 }
 
 impl Widget for Dial {
     fn turn(&mut self) -> Option<&mut dyn Turn> {
         Some(self)
+    }
+
+    fn mentions_scrolling(&self) -> bool {
+        true
     }
 
     fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {

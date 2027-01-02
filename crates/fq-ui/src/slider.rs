@@ -41,6 +41,8 @@ pub struct Slider {
     disabled: bool,
     /// A knob is linked to it.
     linked: bool,
+    /// What it returns to, if it has such a value.
+    usual: Option<f64>,
     /// Its name and value show while the pointer rests on it.
     tells: bool,
     /// Filled from the middle instead of from the left.
@@ -88,6 +90,7 @@ impl Slider {
             bare: false,
             disabled: false,
             linked: false,
+            usual: None,
             tells: false,
             centered: false,
             value_width: None,
@@ -100,6 +103,12 @@ impl Slider {
     /// Puts the label, track and value side by side.
     pub fn one_line(mut self) -> Self {
         self.one_line = true;
+        self
+    }
+
+    /// Says what value it returns to.
+    pub fn usual(mut self, value: f64) -> Self {
+        self.usual = Some(value);
         self
     }
 
@@ -125,6 +134,11 @@ impl Slider {
     pub fn shown_as(mut self, write: fn(f64) -> String) -> Self {
         self.shown_as = Some(write);
         self
+    }
+
+    /// What follows the value.
+    pub fn unit(&self) -> &str {
+        &self.unit
     }
 
     /// Its name.
@@ -289,6 +303,38 @@ impl Turn for Slider {
 
     fn set_linked(&mut self, linked: bool) -> bool {
         std::mem::replace(&mut self.linked, linked) != linked
+    }
+
+    fn number(&self) -> f64 {
+        self.value
+    }
+
+    fn words(&self) -> String {
+        self.value_text()
+    }
+
+    fn ends(&self) -> (f64, f64) {
+        (*self.range.start(), *self.range.end())
+    }
+
+    fn usual(&self) -> Option<f64> {
+        self.usual
+    }
+
+    fn put(&mut self, value: f64) -> Option<Action> {
+        if self.disabled {
+            return None;
+        }
+        self.set_value(value)
+            .then_some(Action::ValueChanged(self.value))
+    }
+
+    fn notch(&mut self, up: bool, _: bool) -> Option<Action> {
+        self.put(self.steps_away(if up { 1.0 } else { -1.0 }))
+    }
+
+    fn can_turn(&self) -> bool {
+        !self.disabled
     }
 }
 

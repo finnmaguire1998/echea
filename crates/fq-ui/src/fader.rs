@@ -128,6 +128,33 @@ impl Turn for Fader {
     fn set_linked(&mut self, linked: bool) -> bool {
         std::mem::replace(&mut self.linked, linked) != linked
     }
+
+    fn number(&self) -> f64 {
+        self.value
+    }
+
+    fn words(&self) -> String {
+        format!("{:.1} dB", self.value).replace('-', "−")
+    }
+
+    fn ends(&self) -> (f64, f64) {
+        (LOWEST, HIGHEST)
+    }
+
+    fn usual(&self) -> Option<f64> {
+        Some(0.0)
+    }
+
+    fn put(&mut self, value: f64) -> Option<Action> {
+        self.set_value(value)
+            .then_some(Action::ValueChanged(self.value))
+    }
+
+    fn notch(&mut self, up: bool, fine: bool) -> Option<Action> {
+        // A tenth of a decibel is as fine as it keeps.
+        let step = if fine { 0.1 } else { STEP };
+        self.put(self.value + if up { step } else { -step })
+    }
 }
 
 impl Widget for Fader {

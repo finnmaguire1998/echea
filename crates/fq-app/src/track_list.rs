@@ -1035,7 +1035,8 @@ struct Volume(Slider);
 impl Volume {
     fn new() -> Self {
         let range = TrackInfo::SILENT_DB.into()..=TrackInfo::LOUDEST_DB.into();
-        Self(Slider::new("Volume", " dB", range, VOLUME_STEP, 0.0).bare())
+        let slider = Slider::new("Volume", " dB", range, VOLUME_STEP, 0.0);
+        Self(slider.bare().usual(0.0))
     }
 }
 

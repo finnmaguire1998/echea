@@ -32,10 +32,17 @@ const WAITING_TURNS: usize = 1024;
 
 const CHOOSE_CONTROL: &str = "Choose a dial or a slider first.";
 
-/// The undo step of the turn that a knob is making.
+/// What is turning a control, little by little.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Turner {
+    Knob(Knob),
+    Scroll(WidgetId),
+}
+
+/// The undo step of the turn that is being made.
 #[derive(Clone, Copy)]
-struct Turning {
-    knob: Knob,
+pub(super) struct Turning {
+    by: Turner,
     step: StepId,
     at: Instant,
 }
@@ -305,21 +312,39 @@ impl<O: Output> Studio<O> {
             self.follow_turned(target, widget, action);
             return;
         }
+        let by = Turner::Knob(knob);
+        let turn = self.begin_turn(by);
+        self.follow_turned(target, widget, action);
+        self.end_turn(by, turn);
+    }
+
+    /// Gets ready for a change that is part of a turn. It joins the step of the one before,
+    /// if that was a moment ago by the same hand. Give the answer to
+    /// [`end_turn`](Self::end_turn) once the change is made.
+    pub(super) fn begin_turn(&mut self, by: Turner) -> (Option<StepId>, Option<Turning>) {
         // A sound that is being tried is kept, as it is by any other change.
         self.keep_tried();
         self.history.end_step();
         let before = self.history.latest_step();
         let now = self.playing_time();
         let turning = self.from_keyboard.turning.filter(|turning| {
-            turning.knob == knob
+            turning.by == by
                 && now.duration_since(turning.at) < TURN_GAP
                 && before == Some(turning.step)
         });
         if let Some(turning) = turning {
             self.history.reopen(turning.step);
         }
-        self.follow_turned(target, widget, action);
+        (before, turning)
+    }
+
+    pub(super) fn end_turn(
+        &mut self,
+        by: Turner,
+        (before, turning): (Option<StepId>, Option<Turning>),
+    ) {
         self.history.end_step();
+        let now = self.playing_time();
         self.from_keyboard.turning = match turning {
             // A turn that came back to where it began leaves no step.
             Some(turning) => self
@@ -330,17 +355,13 @@ impl<O: Output> Studio<O> {
                 .history
                 .latest_step()
                 .filter(|step| Some(*step) != before)
-                .map(|step| Turning {
-                    knob,
-                    step,
-                    at: now,
-                }),
+                .map(|step| Turning { by, step, at: now }),
         };
         // A double click must not join this step.
         self.tracks.end_volume();
     }
 
-    fn follow_turned(&mut self, target: &Target, widget: WidgetId, action: &Action) {
+    pub(super) fn follow_turned(&mut self, target: &Target, widget: WidgetId, action: &Action) {
         match target {
             Target::Instrument { .. }
             | Target::Effect { .. }

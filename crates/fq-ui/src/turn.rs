@@ -17,6 +17,24 @@ pub trait Turn {
     fn turn_to(&mut self, place: f64) -> Option<Action>;
     /// Shows or hides the mark that a knob is linked. Returns whether that is a change.
     fn set_linked(&mut self, linked: bool) -> bool;
+    /// The value itself, which is not rounded as the one on screen may be.
+    fn number(&self) -> f64;
+    /// The value as the control shows it.
+    fn words(&self) -> String;
+    /// The lowest and highest values.
+    fn ends(&self) -> (f64, f64);
+    /// The value that it returns to, if it has one.
+    fn usual(&self) -> Option<f64>;
+    /// Moves to this value, or the nearest that it can have. Reports as
+    /// [`turn_to`](Self::turn_to) does.
+    fn put(&mut self, value: f64) -> Option<Action>;
+    /// One press of an arrow key up or down, or a tenth of one with `fine` where there is
+    /// anything finer. Reports as [`turn_to`](Self::turn_to) does.
+    fn notch(&mut self, up: bool, fine: bool) -> Option<Action>;
+    /// Whether it can be moved.
+    fn can_turn(&self) -> bool {
+        true
+    }
 }
 
 /// A dot in the top right corner of a linked control.

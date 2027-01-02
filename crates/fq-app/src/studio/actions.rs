@@ -459,6 +459,8 @@ impl<O: Output> Studio<O> {
             ActionId::Touch(touch) => touch.name(),
             ActionId::ConnectKnob => "Connect a knob",
             ActionId::DisconnectKnob => "Disconnect knob",
+            ActionId::UsualValue => "Back to the usual value",
+            ActionId::ScrollTurnsDials => "Scrolling turns dials",
             ActionId::Grid(size) => return format!("Grid: {}", size.name()),
             ActionId::AutoGrid(auto) => return format!("Grid: {}", auto.name()),
             ActionId::FinerGrid => "Finer grid",
@@ -636,6 +638,11 @@ impl<O: Output> Studio<O> {
             }
             ActionId::ConnectKnob => return self.knob_refusal(false),
             ActionId::DisconnectKnob => return self.knob_refusal(true),
+            ActionId::UsualValue => return self.usual_refusal(),
+            // The clipboard is only read when Paste is asked for, so nothing is refused here.
+            ActionId::Note(NoteAction::Copy | NoteAction::Paste) if self.acts_on_dial(action) => {
+                return None;
+            }
             ActionId::RestoreShortcuts => {
                 (!self.shortcuts.are_default(), "None have been changed.")
             }
@@ -1040,6 +1047,7 @@ impl<O: Output> Studio<O> {
         let is_typing = self.is_in_text() || self.tree.focused() == Some(self.ids.tempo);
         !is_typing
             && (self.notes_have_keys() || self.zooms_song(action) || self.acts_on_clips(action))
+            || self.acts_on_dial(action)
     }
 
     /// The only way to do any of them, apart from the buttons in a row of tracks or effects.
@@ -1057,6 +1065,16 @@ impl<O: Output> Studio<O> {
         );
         if !explains && self.refusal(action).is_some() {
             return false;
+        }
+        if let ActionId::Note(note @ (NoteAction::Copy | NoteAction::Paste)) = action
+            && let Some(dial) = self.dial_at_focus()
+        {
+            if note == NoteAction::Copy {
+                self.copy_value(&dial);
+            } else {
+                self.paste_value(&dial);
+            }
+            return true;
         }
         if let ActionId::Note(note) = action
             && self.acts_on_clips(action)
@@ -1229,6 +1247,12 @@ impl<O: Output> Studio<O> {
             ActionId::Touch(touch) => self.choose_touch(touch),
             ActionId::ConnectKnob => self.knob_action(false),
             ActionId::DisconnectKnob => self.knob_action(true),
+            ActionId::UsualValue => {
+                if let Some(dial) = self.dial_at_focus() {
+                    self.back_to_usual(&dial);
+                }
+            }
+            ActionId::ScrollTurnsDials => self.toggle_scroll_turns(),
             ActionId::Timing(strength) => {
                 self.cancel_drag(text);
                 self.set_timing(strength);

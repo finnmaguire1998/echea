@@ -9,6 +9,7 @@ mod click_file;
 mod clip_drag;
 mod control;
 mod crowded;
+mod dial_value;
 mod drop;
 mod edge_scroll;
 mod effect_row;
@@ -61,6 +62,7 @@ mod reshape;
 mod reshape_panel;
 mod route_map;
 mod row_height;
+mod scroll_file;
 mod shell;
 mod song_area;
 mod sound;
@@ -241,6 +243,8 @@ impl App {
             // SAFETY: The view was just taken from a live `winit` window.
             self.menu_bar = unsafe { fq_platform::menu::MenuBar::new(view, chosen) };
         }
+        #[cfg(target_os = "macos")]
+        fq_platform::scroll::watch();
         window.set_visible(true);
         self.studio.set_motion(motion());
         window.request_redraw();
@@ -868,6 +872,7 @@ impl ApplicationHandler<Message> for App {
                 let scale = zoom::scale(pane.window.scale_factor(), pane.zoom);
                 let events = pane.input.translate(event, scale, Instant::now());
                 let held = pane.input.held();
+                self.studio.set_scroll_source(pane.input.scroll_source());
                 for event in events {
                     self.take_input(place, event);
                 }

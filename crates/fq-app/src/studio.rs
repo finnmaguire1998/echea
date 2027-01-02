@@ -31,6 +31,7 @@ use fq_ui::{
         Action, Clipboard, Event, Key, Modifiers, Motion, Outcome, PointerShape, Services, Size,
         Tree, WidgetId,
     },
+    wheel::ScrollSource,
 };
 
 use crate::{
@@ -53,7 +54,7 @@ use crate::{
     panel_file, part_length,
     piano_roll::{NoteAction, PianoRoll},
     rail::Rail,
-    reshape_panel,
+    reshape_panel, scroll_file,
     shell::{
         self, BAR_HEIGHT, BarItem, Divider, GAP, KEYS_WIDTH, NotesPanel, Panel, Parts,
         START_EMPTY_WIDTH, Shell, SongMenu,
@@ -74,6 +75,9 @@ mod browser;
 #[cfg(test)]
 mod browser_tests;
 mod context;
+#[cfg(test)]
+mod dial_tests;
+mod dials;
 mod dropping;
 mod effects;
 mod feedback;
@@ -101,6 +105,7 @@ mod try_tests;
 mod typed_length;
 
 use actions::{Finding, key_items, note_items, song_items, timing_items, touch_items};
+use knobs::Turner;
 pub use live::KeyChange;
 use live::{FOLLOW_PLAYING, Live};
 use reshaping::Reshaping;
@@ -302,6 +307,8 @@ pub struct Studio<O> {
     /// Why the last edit to the notes did not do all that was asked, until the next key or
     /// click.
     note_message: Option<String>,
+    /// Scrolling over a dial turns it.
+    scroll_turns: bool,
     /// Whether choosing another key moves the notes too. It is not saved, and is off each
     /// time the app opens.
     moves_with_key: bool,
@@ -440,6 +447,7 @@ impl<O: Output> Studio<O> {
         let mut tree = Tree::new(Shell::new());
         let theme = theme_file::load(folder);
         tree.set_theme(theme);
+        tree.set_scroll_turns(scroll_file::load(folder));
         // Only a key brings it.
         tree.hide_ring();
         let root = tree.root();
@@ -554,6 +562,7 @@ impl<O: Output> Studio<O> {
             clipboard: Box::new(clipboard),
             clipboard_error: None,
             note_message: None,
+            scroll_turns: scroll_file::load(folder),
             moves_with_key: false,
             crowding_stale: true,
             pointer_at: None,
@@ -664,6 +673,18 @@ impl<O: Output> Studio<O> {
     fn choose_theme(&mut self, theme: Theme) {
         self.tree.set_theme(theme);
         theme_file::save(self.folder.as_deref(), theme);
+    }
+
+    /// Whether scrolling turns dials, and remembers that.
+    fn toggle_scroll_turns(&mut self) {
+        self.scroll_turns = !self.scroll_turns;
+        self.tree.set_scroll_turns(self.scroll_turns);
+        scroll_file::save(self.folder.as_deref(), self.scroll_turns);
+    }
+
+    /// Where the scrolling that comes next is from.
+    pub fn set_scroll_source(&mut self, source: ScrollSource) {
+        self.tree.set_scroll_source(source);
     }
 
     /// How much to enlarge everything in a window of this many of the system's points.
@@ -784,6 +805,8 @@ impl<O: Output> Studio<O> {
             Event::PointerLeave => self.pointer_at = None,
             _ => {}
         }
+        let now = self.playing_time();
+        self.tree.set_clock(now);
         if self.waits_for_answer() && windows::is_new_input(event) {
             // Whoever clicks or types here may not have seen the question.
             self.bring_main();
@@ -914,6 +937,11 @@ impl<O: Output> Studio<O> {
         self.follow_renaming(event);
         self.follow_typing_length(event);
         self.follow_naming_search(event);
+        // What scrolling turns is one step to undo until it rests.
+        let turned = outcome.turned.map(|widget| {
+            let by = Turner::Scroll(widget);
+            (by, self.begin_turn(by))
+        });
         let mut tempo_changed = false;
         let mut sound_edits = Vec::new();
         for (id, action) in outcome.actions {
@@ -1073,6 +1101,9 @@ impl<O: Output> Studio<O> {
         redraw |= self.open_context_by_key(event, text);
         self.edit_notes();
         self.change_sound(sound_edits);
+        if let Some((by, turn)) = turned {
+            self.end_turn(by, turn);
+        }
         if matches!(event, Event::PointerUp { .. } | Event::PointerCancel) {
             if !self.tracks.keeps_step() {
                 self.history.end_step();
