@@ -1,53 +1,33 @@
 //! The on-screen keys, and which letter plays which note. The widget only says which
 //! notes the pointer plays. The studio plays them, and says which keys to light.
 //!
-//! On a drum track there are six pads instead of a piano.
+//! On a drum track there are six pads instead of the piano of `fq_ui::piano`.
 
 use fq_devices::drum_kit::PLACES;
-use fq_gfx::{Color, Primitive, Rect, Scene, TextLayout};
+use fq_gfx::{Primitive, Rect, Scene, TextLayout};
 use fq_model::MIDI_MAX;
 use fq_ui::{
     accesskit,
     look::{self, Theme},
+    piano::{LETTER_GAP, Mark, Piano},
     tree::{Event, EventCtx, Handled, LayoutCtx, PaintCtx, PointerShape, Pointing, Size, Widget},
 };
 use winit::keyboard::KeyCode;
 
-use crate::{pads::LETTERS as LETTER_NAMES, piano_roll, rack::BANK, track_list::shorten};
+#[cfg(test)]
+use fq_ui::piano::HEIGHT;
+pub use fq_ui::piano::Press;
 
-/// C3, the first key at first.
-const FIRST: u8 = 48;
-/// The first key in the highest octaves, which end at the highest pitch.
-const LAST_FIRST: u8 = 108;
-/// How many keys there is room for. The highest octaves have a few less.
-const KEYS: u8 = 24;
+use crate::{pads::LETTERS as LETTER_NAMES, rack::BANK, track_list::shorten};
+
 /// How hard letters and the pointer play until that is changed.
 const VELOCITY: u8 = 100;
 /// What 5 takes off it and 6 adds.
 const TOUCH_STEP: u8 = 20;
 /// The room beside the keys for "Touch 127".
 const TOUCH_WIDTH: f32 = 68.0;
-/// The height of the keys, in points.
-pub const HEIGHT: f32 = 96.0;
 
-const WHITE_KEYS: f32 = 14.0;
-/// The size of a black key, compared with a white one.
-const BLACK_WIDTH: f32 = 0.6;
-const BLACK_HEIGHT: f32 = 0.6;
-/// Between two white keys.
-const GAP: f32 = 2.0;
-/// The width of the arrow at either end, which moves the keys by an octave.
-pub const ARROW: f32 = 24.0;
-const ARROW_GAP: f32 = 4.0;
-/// Half the height of the arrow itself.
-const ARROW_SIZE: f32 = 5.0;
-/// Between a letter and the bottom of its key.
-const LETTER_GAP: f32 = 6.0;
-
-/// Each letter that plays a note, by its place on a US keyboard, from C upwards.
-const LETTERS: &str = "AWSEDFTGYHUJKOLP;";
-
-/// Which of [`LETTERS`] plays each drum, in the order of [`PLACES`]. They are side by side.
+/// Which of [`fq_ui::piano::LETTERS`] plays each drum, in the order of [`PLACES`]. They are side by side.
 const PADS: [u8; PLACES.len()] = [0, 2, 4, 5, 7, 9];
 const PAD_GAP: f32 = 8.0;
 
@@ -134,35 +114,13 @@ pub struct RackKeys {
     pub names: [Option<String>; BANK as usize],
 }
 
-/// Something the pointer did to a key.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Press {
-    /// It went down on the key with this pitch. This also ends the last one.
-    Down(u8),
-    Up,
-}
-
 pub struct Keys {
-    /// The pitch of the first key, which `A` plays.
-    first: u8,
-    /// The keys that are down, one bit for each pitch.
-    lit: u128,
-    /// The key under the pointer while its button is down. This is `Some(None)` when
-    /// the pointer was dragged off the keys.
-    pointed: Option<Option<u8>>,
-    /// The arrow under the pointer. `true` is the one that goes up, here and below.
-    over: Option<bool>,
-    /// The arrow that the pointer pressed, until its button comes up.
-    pressed: Option<bool>,
-    /// The arrow whose letter is down.
-    lettered: Option<bool>,
-    presses: Vec<Press>,
+    /// Also follows the pointer, and holds what is lit, for the pads.
+    piano: Piano,
     /// How hard to play, once that has been changed. It shows beside the keys from then
     /// on. It is not saved.
     touch: Option<u8>,
     touch_words: Option<TextLayout>,
-    /// One for each letter.
-    letters: Vec<TextLayout>,
     /// There are pads instead of keys.
     drums: bool,
     /// The pads of a rack, instead of either.
@@ -171,53 +129,31 @@ pub struct Keys {
     rack_words: Vec<TextLayout>,
     /// One for each pad.
     names: Vec<TextLayout>,
-    /// The name of each C, from the lowest.
-    octaves: Vec<TextLayout>,
-    /// While one key plays a chord: for each pitch, the chord's name if the key is white,
-    /// and whether it often comes next.
-    chords: Option<Vec<(Option<String>, bool)>>,
-    /// Those names, shaped, for the keys that show now.
-    chord_words: Vec<(u8, TextLayout)>,
 }
 
 impl Keys {
     pub fn new() -> Self {
         Self {
-            first: FIRST,
-            lit: 0,
-            pointed: None,
-            over: None,
-            pressed: None,
-            lettered: None,
-            presses: Vec::new(),
+            piano: Piano::new(),
             touch: None,
             touch_words: None,
-            letters: Vec::new(),
             drums: false,
             rack: None,
             rack_words: Vec::new(),
             names: Vec::new(),
-            octaves: Vec::new(),
-            chords: None,
-            chord_words: Vec::new(),
         }
     }
 
     /// Names the chord on each white key, and marks those that often come next. `None`
     /// takes the names off. Returns whether that changed.
-    pub fn show_chords(&mut self, chords: Option<Vec<(Option<String>, bool)>>) -> bool {
-        if self.chords == chords {
-            return false;
-        }
-        self.chords = chords;
-        self.chord_words.clear();
-        true
+    pub fn show_chords(&mut self, chords: Option<Vec<Mark>>) -> bool {
+        self.piano.set_marks(chords)
     }
 
     /// What the key with this pitch is marked with, if anything.
     #[cfg(test)]
     pub fn chord_shown(&self, pitch: u8) -> Option<(&str, bool)> {
-        let (name, next) = self.chords.as_ref()?.get(usize::from(pitch))?;
+        let (name, next) = self.piano.mark(pitch)?;
         Some((name.as_deref()?, *next))
     }
 
@@ -237,6 +173,7 @@ impl Keys {
             return false;
         }
         self.touch_words = None;
+        self.piano.leave_beside(TOUCH_WIDTH);
         // A rack's names have less room beside the touch.
         self.rack_words.clear();
         true
@@ -244,15 +181,14 @@ impl Keys {
 
     /// The part of `whole` that the keys or pads fill.
     fn body(&self, whole: Rect) -> Rect {
-        let beside = self.touch.map_or(0.0, |_| TOUCH_WIDTH);
-        Rect::new(whole.x, whole.y, (whole.w - beside).max(0.0), whole.h)
+        self.piano.body(whole)
     }
 
     /// Shows the pads of a drum kit, or a piano.
     pub fn show_drums(&mut self, drums: bool) {
         if self.drums != drums {
-            self.let_go();
-            (self.over, self.lettered) = (None, None);
+            self.piano.let_go();
+            self.piano.forget_arrows();
             self.drums = drums;
         }
     }
@@ -263,8 +199,8 @@ impl Keys {
             return false;
         }
         if self.rack.is_some() != rack.is_some() {
-            self.let_go();
-            (self.over, self.lettered) = (None, None);
+            self.piano.let_go();
+            self.piano.forget_arrows();
         }
         self.rack = rack;
         self.rack_words.clear();
@@ -283,68 +219,36 @@ impl Keys {
             let pad = PADS.iter().position(|letter| *letter == semitones)?;
             return Some(PLACES[pad].pitch);
         }
-        Some(self.first + semitones).filter(|pitch| *pitch <= MIDI_MAX)
+        self.piano.pitch(semitones)
     }
 
     /// Goes back to the octave that they start in.
     pub fn go_home(&mut self) {
-        self.first = FIRST;
+        self.piano.go_home();
     }
 
-    /// Moves the keys by an octave, as far as there are pitches. Returns whether they
-    /// moved.
+    /// Moves the piano by an octave, as far as there are pitches. Returns whether it
+    /// moved. The pads have no octaves.
     pub fn move_octave(&mut self, up: bool) -> bool {
-        if self.drums || self.rack.is_some() {
-            return false;
-        }
-        let first = if up {
-            (self.first + 12).min(LAST_FIRST)
-        } else {
-            self.first.saturating_sub(12)
-        };
-        std::mem::replace(&mut self.first, first) != first
+        self.shows_piano() && self.piano.move_octave(up)
     }
 
     /// Lights an arrow while its letter is down. `None` when it comes up. Returns
     /// whether it changed.
     pub fn press_arrow(&mut self, up: Option<bool>) -> bool {
-        std::mem::replace(&mut self.lettered, up) != up
+        self.piano.press_arrow(up)
     }
 
-    /// The first and last pitch shown.
+    /// The first and last pitch of the piano.
     pub fn range(&self) -> (u8, u8) {
-        (self.first, MIDI_MAX.min(self.first + KEYS - 1))
+        self.piano.range()
     }
 
-    fn can_move(&self, up: bool) -> bool {
-        self.first != if up { LAST_FIRST } else { 0 }
+    fn shows_piano(&self) -> bool {
+        !self.drums && self.rack.is_none()
     }
 
-    /// Every key that is shown. White keys come first, because black ones lie on top.
-    fn in_drawing_order(&self) -> impl DoubleEndedIterator<Item = u8> + use<> {
-        let (first, last) = self.range();
-        let all = first..=last;
-        let whites = all.clone().filter(|pitch| !piano_roll::is_black(*pitch));
-        whites.chain(all.filter(|pitch| piano_roll::is_black(*pitch)))
-    }
-
-    /// The area of one key, where the whole widget covers `whole`.
-    fn key_rect(&self, whole: Rect, pitch: u8) -> Rect {
-        let side = ARROW + ARROW_GAP;
-        let whites_before = (self.first..pitch)
-            .filter(|p| !piano_roll::is_black(*p))
-            .count() as f32;
-        let w = (whole.w - 2.0 * side).max(0.0) / WHITE_KEYS;
-        let left = whole.x + side + whites_before * w;
-        if piano_roll::is_black(pitch) {
-            let narrow = w * BLACK_WIDTH;
-            Rect::new(left - narrow / 2.0, whole.y, narrow, whole.h * BLACK_HEIGHT)
-        } else {
-            Rect::new(left, whole.y, w, whole.h)
-        }
-    }
-
-    /// The key at a point measured from the top left corner of the widget.
+    /// The key or pad at a point measured from the top left corner of the widget.
     fn pitch_at(&self, size: Size, point: [f32; 2]) -> Option<u8> {
         let body = self.body(size.area());
         if let Some(rack) = &self.rack {
@@ -357,55 +261,13 @@ impl Keys {
             let under = pads.find(|(_, i)| pad_rect(body, *i).contains(point));
             return under.map(|(place, _)| place.pitch);
         }
-        let mut keys = self.in_drawing_order().rev();
-        keys.find(|pitch| self.key_rect(body, *pitch).contains(point))
-    }
-
-    /// The arrow at a point measured from the top left corner of the widget.
-    fn arrow_at(&self, size: Size, point: [f32; 2]) -> Option<bool> {
-        let pads = self.drums || self.rack.is_some();
-        let mut arrows = [false, true].into_iter().filter(|_| !pads);
-        arrows.find(|up| arrow_rect(self.body(size.area()), *up).contains(point))
-    }
-
-    /// Follows which arrow the pointer is over. Returns whether that changed.
-    fn point_at_arrow(&mut self, size: Size, point: [f32; 2]) -> bool {
-        let over = self.arrow_at(size, point);
-        std::mem::replace(&mut self.over, over) != over
-    }
-
-    fn paint_arrow(&self, whole: Rect, up: bool, hovered: bool, theme: Theme, scene: &mut Scene) {
-        let area = arrow_rect(whole, up);
-        let over = self.over == Some(up);
-        // Lit even if this press reached the last octave, because it did something.
-        let lit = self.lettered == Some(up) || self.pressed == Some(up) && over;
-        let (fill, color) = if lit {
-            (theme.accent(), theme.on_accent())
-        } else if !self.can_move(up) {
-            (theme.control(), theme.field_edge())
-        } else if hovered && over && self.pressed.is_none() {
-            (theme.control_hovered(), theme.text())
-        } else {
-            (theme.control(), theme.text())
-        };
-        scene.fill(area, look::NOTE_RADIUS, fill);
-        let [x, y] = [area.x + area.w / 2.0, area.y + area.h / 2.0];
-        let tip = if up { ARROW_SIZE } else { -ARROW_SIZE } * 0.6;
-        scene.push(Primitive::Triangle {
-            corners: [
-                [x - tip, y - ARROW_SIZE],
-                [x - tip, y + ARROW_SIZE],
-                [x + tip, y],
-            ],
-            rounding: 1.0,
-            color,
-        });
+        self.piano.pitch_at(size, point)
     }
 
     fn paint_pads(&self, whole: Rect, theme: Theme, scene: &mut Scene) {
         for (i, place) in PLACES.iter().enumerate() {
             let pad = pad_rect(whole, i);
-            let lit = self.lit & (1 << place.pitch) != 0;
+            let lit = self.piano.lit() & (1 << place.pitch) != 0;
             let (fill, name_ink, letter_ink) = if lit {
                 (theme.accent(), theme.on_accent(), theme.on_accent())
             } else {
@@ -413,7 +275,7 @@ impl Keys {
             };
             scene.fill(pad, look::RADIUS, fill);
             let (Some(name), Some(letter)) =
-                (self.names.get(i), self.letters.get(usize::from(PADS[i])))
+                (self.names.get(i), self.piano.letter(usize::from(PADS[i])))
             else {
                 continue;
             };
@@ -436,7 +298,7 @@ impl Keys {
         for (i, (name, words)) in rack.names.iter().zip(&self.rack_words).enumerate() {
             let pad = rack_rect(whole, i);
             let pitch = rack.first + i as u8;
-            let (fill, ink) = if self.lit & (1 << pitch) != 0 {
+            let (fill, ink) = if self.piano.lit() & (1 << pitch) != 0 {
                 (theme.accent(), theme.on_accent())
             } else if name.is_some() {
                 (theme.control(), theme.text())
@@ -454,36 +316,18 @@ impl Keys {
 
     /// Whether the pointer's button went down here and is still down.
     pub fn is_pressed(&self) -> bool {
-        self.pointed.is_some()
+        self.piano.is_pressed()
     }
 
     /// Lights the keys that are down, one bit for each pitch. Returns whether it
     /// changed.
     pub fn light(&mut self, pitches: u128) -> bool {
-        std::mem::replace(&mut self.lit, pitches) != pitches
+        self.piano.light(pitches)
     }
 
     /// Takes what the pointer did since the last call, in order.
     pub fn take_presses(&mut self) -> Vec<Press> {
-        std::mem::take(&mut self.presses)
-    }
-
-    fn point_at(&mut self, pitch: Option<u8>) {
-        let before = self.pointed.replace(pitch).flatten();
-        if before == pitch {
-            return;
-        }
-        self.presses.push(match pitch {
-            Some(pitch) => Press::Down(pitch),
-            None => Press::Up,
-        });
-    }
-
-    fn let_go(&mut self) {
-        self.pressed = None;
-        if self.pointed.take().flatten().is_some() {
-            self.presses.push(Press::Up);
-        }
+        self.piano.take_presses()
     }
 }
 
@@ -508,29 +352,13 @@ fn rack_rect(whole: Rect, index: usize) -> Rect {
     )
 }
 
-/// The area of the arrow at the left or right end.
-fn arrow_rect(whole: Rect, up: bool) -> Rect {
-    let x = if up { whole.w - ARROW } else { 0.0 };
-    Rect::new(whole.x + x, whole.y, ARROW, whole.h)
-}
-
 impl Widget for Keys {
     fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
-        if self.letters.is_empty() {
-            self.letters = LETTERS
-                .chars()
-                .map(|letter| ctx.text.layout(&letter.to_string(), look::TINY_TEXT, None))
-                .collect();
+        let size = self.piano.layout(ctx, max);
+        if self.names.is_empty() {
             let names = PLACES.iter().map(|place| place.name);
             self.names = names
                 .map(|name| ctx.text.layout(name, look::SMALL_TEXT, None))
-                .collect();
-            self.octaves = (0..=MIDI_MAX)
-                .step_by(12)
-                .map(|pitch| {
-                    let name = piano_roll::name(pitch);
-                    ctx.text.layout(&name, look::TINY_TEXT, None)
-                })
                 .collect();
         }
         if let Some(velocity) = self.touch.filter(|_| self.touch_words.is_none()) {
@@ -538,21 +366,6 @@ impl Widget for Keys {
             self.touch_words = Some(ctx.text.layout(&words, look::SMALL_TEXT, None));
         }
         let width = self.body(Rect::new(0.0, 0.0, max.w, 0.0)).w;
-        let first = self.chord_words.first().map(|(pitch, _)| *pitch);
-        // The keys may have moved by an octave since these were shaped.
-        if first != self.chords.as_ref().map(|_| self.first) {
-            let (first, last) = self.range();
-            let room = ((width - 2.0 * (ARROW + ARROW_GAP)) / WHITE_KEYS - GAP).max(0.0);
-            let chords = self.chords.as_ref();
-            self.chord_words = chords.map_or_else(Vec::new, |chords| {
-                let named = (first..=last).filter_map(|pitch| {
-                    let (name, _) = chords.get(usize::from(pitch))?;
-                    let name = name.as_deref()?;
-                    Some((pitch, shorten(name, look::TINY_TEXT, room, ctx.text).1))
-                });
-                named.collect()
-            });
-        }
         if let Some(rack) = self.rack.as_ref().filter(|_| self.rack_words.is_empty()) {
             let width = (width / 4.0 - 12.0).max(0.0);
             self.rack_words = rack
@@ -565,37 +378,24 @@ impl Widget for Keys {
                 })
                 .collect();
         }
-        Size::new(max.w, HEIGHT.min(max.h))
+        size
     }
 
     fn event(&mut self, ctx: &mut EventCtx, event: &Event) -> Handled {
+        if self.shows_piano() {
+            return self.piano.event(ctx, event);
+        }
         match *event {
             Event::PointerDown { point, .. } => {
-                self.point_at_arrow(ctx.size(), point);
-                if let Some(up) = self.over {
-                    if self.move_octave(up) {
-                        self.pressed = Some(up);
-                        ctx.redraw();
-                    }
-                } else {
-                    self.point_at(self.pitch_at(ctx.size(), point));
-                }
+                self.piano.point_at(self.pitch_at(ctx.size(), point));
             }
             Event::PointerMove { point } => {
-                if self.point_at_arrow(ctx.size(), point) {
-                    ctx.redraw();
-                }
-                if self.pointed.is_none() {
+                if !self.piano.is_pressed() {
                     return Handled::No;
                 }
-                self.point_at(self.pitch_at(ctx.size(), point));
+                self.piano.point_at(self.pitch_at(ctx.size(), point));
             }
-            Event::PointerUp { .. } | Event::PointerCancel => {
-                if self.pressed.is_some() {
-                    ctx.redraw();
-                }
-                self.let_go();
-            }
+            Event::PointerUp { .. } | Event::PointerCancel => self.piano.let_go(),
             _ => return Handled::No,
         }
         Handled::Yes
@@ -621,87 +421,14 @@ impl Widget for Keys {
         if self.drums {
             return self.paint_pads(whole, theme, scene);
         }
-        scene.push_clip(whole);
-        self.paint_arrow(whole, false, ctx.hovered(), theme, scene);
-        self.paint_arrow(whole, true, ctx.hovered(), theme, scene);
-        for pitch in self.in_drawing_order() {
-            let black = piano_roll::is_black(pitch);
-            let mut key = self.key_rect(whole, pitch);
-            if !black {
-                key.x += GAP / 2.0;
-                key.w = (key.w - GAP).max(0.0);
-            }
-            let lit = self.lit & (1 << pitch) != 0;
-            let next = self.chords.as_ref();
-            let next =
-                next.is_some_and(|chords| chords.get(usize::from(pitch)).is_some_and(|c| c.1));
-            let (fill, ink) = match (lit, black) {
-                (true, _) => (theme.accent(), theme.on_accent()),
-                (false, true) => (theme.black_key(), theme.white_key()),
-                (false, false) => (theme.white_key(), theme.black_key()),
-            };
-            // A key that is lit already stands out.
-            let edge = theme.white_key_edge().filter(|_| !lit && !black);
-            scene.push(Primitive::Quad {
-                rect: key,
-                radius: look::NOTE_RADIUS,
-                fill,
-                border: if edge.is_some() { 1.0 } else { 0.0 },
-                border_color: edge.unwrap_or(Color::TRANSPARENT),
-            });
-            // The chords that often come next have a bar at the top.
-            if next {
-                let bar = Rect::new(
-                    key.x + 3.0,
-                    key.y + key.h * BLACK_HEIGHT + 3.0,
-                    key.w - 6.0,
-                    4.0,
-                );
-                scene.fill(bar, 2.0, theme.accent());
-            }
-            let chord = self.chord_words.iter().find(|(named, _)| *named == pitch);
-            if let Some((_, name)) = chord {
-                let y = key.y + key.h * BLACK_HEIGHT + 10.0;
-                scene.push(Primitive::Text {
-                    layout: name.clone(),
-                    origin: [key.x + (key.w - name.width()) / 2.0, y],
-                    color: ink,
-                });
-            }
-            let letter = pitch.checked_sub(self.first);
-            if let Some(letter) = letter.and_then(|i| self.letters.get(usize::from(i))) {
-                let x = key.x + (key.w - letter.width()) / 2.0;
-                let y = key.y + key.h - letter.height() - LETTER_GAP;
-                scene.push(Primitive::Text {
-                    layout: letter.clone(),
-                    origin: [x, y],
-                    color: ink,
-                });
-                // Every C that is shown has a letter.
-                if pitch % 12 == 0
-                    && chord.is_none()
-                    && let Some(name) = self.octaves.get(usize::from(pitch / 12))
-                {
-                    scene.push(Primitive::Text {
-                        layout: name.clone(),
-                        origin: [key.x + (key.w - name.width()) / 2.0, y - name.height()],
-                        color: ink,
-                    });
-                }
-            }
-        }
-        scene.pop_clip();
+        self.piano.paint(ctx, scene);
     }
 
     fn pointer_shape(&self, at: Pointing) -> PointerShape {
-        if self.pressed.is_some() || self.pointed.is_some() {
-            return PointerShape::Hand;
+        if self.shows_piano() {
+            return self.piano.pointer_shape(at);
         }
-        let usable = match self.arrow_at(at.size, at.point) {
-            Some(up) => self.can_move(up),
-            None => self.pitch_at(at.size, at.point).is_some(),
-        };
-        if usable {
+        if self.piano.is_pressed() || self.pitch_at(at.size, at.point).is_some() {
             PointerShape::Hand
         } else {
             PointerShape::Usual
@@ -709,15 +436,17 @@ impl Widget for Keys {
     }
 
     fn access(&self, node: &mut accesskit::Node) {
-        node.set_role(accesskit::Role::Group);
-        node.set_label("Keys");
+        self.piano.access(node);
     }
 }
 
 #[cfg(test)]
 pub mod tests {
     use fq_gfx::{Color, TextSystem};
-    use fq_ui::tree::{Clipboard, Modifiers, Services, Tree};
+    use fq_ui::{
+        piano::{ARROW, BLACK_HEIGHT, LAST_FIRST, LETTERS, arrow_rect, is_black, name},
+        tree::{Clipboard, Modifiers, Services, Tree},
+    };
 
     use super::*;
 
@@ -904,7 +633,7 @@ pub mod tests {
         for up in [false, true] {
             let mut s = Shown::new(616.0);
             let point = s.arrow(up);
-            while s.keys().first != if up { LAST_FIRST } else { 0 } {
+            while s.keys().range().0 != if up { LAST_FIRST } else { 0 } {
                 s.down(point);
                 assert_eq!(s.colors(up), lit(), "also for the last octave");
                 s.send(Event::PointerUp { point });
@@ -945,10 +674,10 @@ pub mod tests {
                 // The letters, and then a name on each C.
                 assert_eq!(texts.len(), LETTERS.len() + 2, "{first}");
                 for pitch in [first, first + 12] {
-                    let name = crate::piano_roll::name(pitch);
+                    let name = name(pitch);
                     let expected = s.text.layout(&name, look::TINY_TEXT, None);
                     let size = s.size;
-                    let key = s.keys().key_rect(size.area(), pitch);
+                    let key = s.keys().piano.key_rect(size.area(), pitch);
                     let same = |(text, area): &&(TextLayout, Rect)| {
                         key.contains([area.x, area.y]) && glyphs(text) == glyphs(&expected)
                     };
@@ -985,11 +714,7 @@ pub mod tests {
         let white = "ASDFGHJKL;";
         let black = "WETYUOP";
         for (letter, semitones) in LETTERS.chars().zip(0..) {
-            let row = if piano_roll::is_black(semitones) {
-                black
-            } else {
-                white
-            };
+            let row = if is_black(semitones) { black } else { white };
             assert!(row.contains(letter), "{letter}");
         }
         assert_eq!(LETTERS.len(), white.len() + black.len());
@@ -1017,10 +742,10 @@ pub mod tests {
                 );
                 fills.count()
             };
-            let all = Keys::new().in_drawing_order().count();
-            let black = Keys::new()
+            let all = Piano::new().in_drawing_order().count();
+            let black = Piano::new()
                 .in_drawing_order()
-                .filter(|p| piano_roll::is_black(*p))
+                .filter(|p| is_black(*p))
                 .count();
             assert_eq!(count(theme.white_key()), all - black, "{theme:?}");
             assert_eq!(count(theme.black_key()), black, "{theme:?}");
@@ -1030,8 +755,8 @@ pub mod tests {
     #[test]
     fn only_light_draws_a_line_around_its_white_keys() {
         let mut keys = Keys::new();
-        let mut pitches = keys.in_drawing_order().collect::<Vec<_>>();
-        let lit = *pitches.iter().find(|p| !piano_roll::is_black(**p)).unwrap();
+        let mut pitches = keys.piano.in_drawing_order().collect::<Vec<_>>();
+        let lit = *pitches.iter().find(|p| !is_black(**p)).unwrap();
         keys.light(1 << lit);
         let mut tree = fq_ui::tree::Tree::new(keys);
         tree.layout(SIZE, &mut TextSystem::default());
@@ -1054,7 +779,7 @@ pub mod tests {
             let quads = quads.collect::<Vec<_>>();
             assert_eq!(quads.len(), pitches.len());
             for ((_, border, color), pitch) in quads.iter().zip(&pitches) {
-                let lined = theme == Theme::Light && *pitch != lit && !piano_roll::is_black(*pitch);
+                let lined = theme == Theme::Light && *pitch != lit && !is_black(*pitch);
                 assert_eq!(*border, f32::from(u8::from(lined)), "{theme:?} {pitch}");
                 if lined {
                     assert_eq!(*color, theme.field_edge());
@@ -1102,13 +827,13 @@ pub mod tests {
                 moves += 1;
             }
             assert_eq!(moves, if up { 9 } else { 4 });
-            assert!(!keys.can_move(up) && keys.can_move(!up));
+            assert!(!keys.piano.can_move(up) && keys.piano.can_move(!up));
             let first = if up { 108 } else { 0 };
             let ends = (keys.pitch(0), keys.pitch(16));
             assert_eq!(ends, (Some(first), Some(first + 16)));
             let highest = if up { 127 } else { 23 };
-            assert_eq!(keys.in_drawing_order().min(), Some(first));
-            assert_eq!(keys.in_drawing_order().max(), Some(highest));
+            assert_eq!(keys.piano.in_drawing_order().min(), Some(first));
+            assert_eq!(keys.piano.in_drawing_order().max(), Some(highest));
         }
     }
 
@@ -1117,8 +842,8 @@ pub mod tests {
         let mut keys = Keys::new();
         while keys.move_octave(false) {}
         loop {
-            for pitch in keys.in_drawing_order() {
-                let key = keys.key_rect(SIZE.area(), pitch);
+            for pitch in keys.piano.in_drawing_order() {
+                let key = keys.piano.key_rect(SIZE.area(), pitch);
                 // Near the bottom, where nothing covers a white key.
                 let point = [key.x + key.w / 2.0, key.y + key.h - 1.0];
                 assert_eq!(keys.pitch_at(SIZE, point), Some(pitch));
@@ -1131,7 +856,7 @@ pub mod tests {
         assert_eq!(keys.pitch_at(SIZE, [SIZE.w - ARROW - 10.0, 90.0]), None);
         let keys = Keys::new();
         // C3 is cut away at the top right by its black neighbour.
-        let c = keys.key_rect(SIZE.area(), 48);
+        let c = keys.piano.key_rect(SIZE.area(), 48);
         let right = c.x + c.w - 5.0;
         assert_eq!(keys.pitch_at(SIZE, [right, 10.0]), Some(49));
         assert_eq!(keys.pitch_at(SIZE, [right, 90.0]), Some(48));
@@ -1151,10 +876,10 @@ pub mod tests {
     fn sliding_plays_one_key_at_a_time() {
         let mut keys = Keys::new();
         for pitch in [Some(48), Some(48), Some(50), None, None, Some(52)] {
-            keys.point_at(pitch);
+            keys.piano.point_at(pitch);
         }
-        keys.let_go();
-        keys.let_go();
+        keys.piano.let_go();
+        keys.piano.let_go();
         let expected = [
             Press::Down(48),
             Press::Down(50),

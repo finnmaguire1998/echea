@@ -26,6 +26,7 @@ use fq_model::{
     Song, Track, TrackId, quantised, quantised_among,
 };
 use fq_time::{TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH, bar_at, bar_start, grid::GridSize};
+pub use fq_ui::piano::{is_black, name};
 use fq_ui::{
     accesskit,
     look::{self, Theme},
@@ -1622,18 +1623,4 @@ impl PianoRoll {
             PointerShape::Usual
         }
     }
-}
-
-/// Whether a pitch is a black key of a piano.
-pub fn is_black(pitch: u8) -> bool {
-    matches!(pitch % 12, 1 | 3 | 6 | 8 | 10)
-}
-
-/// A pitch's name, where C4 is middle C.
-pub fn name(pitch: u8) -> String {
-    const NAMES: [&str; 12] = [
-        "C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B",
-    ];
-    let octave = i32::from(pitch / 12) - 1;
-    format!("{}{octave}", NAMES[usize::from(pitch % 12)])
 }
