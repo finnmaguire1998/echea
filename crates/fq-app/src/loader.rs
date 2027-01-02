@@ -667,7 +667,7 @@ fn bring(
         if !is_open() {
             return None;
         }
-        let copied = read_file(path).and_then(|bytes| {
+        let copied = read_recording(path).and_then(|bytes| {
             let ending = ending(path, &bytes);
             media
                 .add_recording(&bytes, &ending)
@@ -679,6 +679,17 @@ fn bring(
         }
     }
     Some(Ok(names))
+}
+
+/// Reads a recording of an added pack. Never follows a link, because nobody chose this file:
+/// the pack named it.
+fn read_recording(path: &Path) -> Result<Vec<u8>, String> {
+    fq_format::pack::read_recording(path, fq_media::MOST_BYTES).map_err(|error| {
+        match error.kind() {
+            io::ErrorKind::NotFound => "This file is not there any more.".to_owned(),
+            _ => format!("This file could not be opened: {error}."),
+        }
+    })
 }
 
 /// `None` if another song was opened meanwhile, so that nothing is left in its folder.
@@ -875,6 +886,32 @@ mod tests {
                 assert_eq!(data.frames(), 1_000);
             }
         }
+        project.close().unwrap();
+        fs::remove_dir_all(place).unwrap();
+    }
+
+    /// A pack's recordings are named by a file in a folder that anyone can change.
+    #[cfg(unix)]
+    #[test]
+    fn a_recording_of_a_pack_is_never_copied_through_a_link() {
+        let place = std::env::temp_dir().join(format!("fq-pack-link-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&place);
+        let flute = place.join("Packs").join("orchestra").join("flute");
+        fs::create_dir_all(&flute).unwrap();
+        fs::write(place.join("private"), b"secret").unwrap();
+        fs::write(flute.join("060.ogg"), b"sound").unwrap();
+        std::os::unix::fs::symlink(place.join("private"), flute.join("061.ogg")).unwrap();
+        let identity = Identity::new(SystemTime::now());
+        let song = place.join("Song.echea");
+        let project = Project::create(&song, &Song::default(), &identity, None).unwrap();
+        let media = project.media();
+
+        let real = bring(&[flute.join("060.ogg")], &media, || true).unwrap();
+        assert_eq!(real.map(|names| names.len()), Ok(1));
+        let linked = bring(&[flute.join("061.ogg")], &media, || true).unwrap();
+        assert!(linked.is_err(), "{linked:?}");
+        let kept = fs::read_dir(song.join("media")).unwrap().count();
+        assert_eq!(kept, 1, "only the real recording is in the song");
         project.close().unwrap();
         fs::remove_dir_all(place).unwrap();
     }
