@@ -18,7 +18,7 @@ use fq_devices::{
     drum_kit::{self, PLACES},
     echo, filter,
     presets::{self, Preset},
-    reverb, sampler, tone, utility,
+    reverb, sampler, soften_s, tone, utility,
 };
 use fq_engine::{
     device::{DeviceDescriptor, ParameterDescriptor, ParameterId},
@@ -68,7 +68,7 @@ const SHAPE_EACH_NOTE: &str = "Shape each note";
 const EFFECTS_TITLE: &str = "Effects";
 const ALREADY_ADDED: &str = "Already added";
 /// The effects in that list, in its order.
-const PANEL_EFFECTS: [&str; 8] = [
+const PANEL_EFFECTS: [&str; 9] = [
     echo::ID,
     tone::ID,
     filter::ID,
@@ -77,6 +77,7 @@ const PANEL_EFFECTS: [&str; 8] = [
     crush::ID,
     drive::ID,
     compressor::ID,
+    soften_s::ID,
 ];
 const TURN: &str = "Turn into pads";
 
@@ -949,35 +950,35 @@ impl SoundPanel {
             let card = &mut self.effects[*place];
             let Some(effect) = card.effect else { continue };
             changed |= meter_of(tree, card.meter).hear(take(Some(effect)), now);
-            let Some(parts) = &mut card.compressor else {
+            let Some(picture) = card.heard_picture() else {
                 continue;
             };
             // Asked for even while the picture stands still, so that nothing old is left.
             let reading = read(effect);
             let is_heard = card.on && (playing || meter_of(tree, card.meter).is_up());
-            let picture = tree.get_mut::<HistoryPicture>(parts.picture);
+            let picture = tree.get_mut::<HistoryPicture>(picture);
             let picture = picture.expect("this widget is the picture");
             match reading.filter(|_| is_heard) {
                 Some(reading) => changed |= picture.hear(reading, now),
                 None => picture.history.pause(),
             }
-            changed |= parts.follow_picture(tree);
+            changed |= card.follow_picture(tree);
         }
         changed
     }
 
-    /// Makes Listen blue on the card of this effect, and on no other. Returns whether that is
+    /// Makes Listen, or "Hear what goes", blue on the card of this effect, and on no other. Returns whether that is
     /// a change.
     pub fn set_listening(&mut self, tree: &mut Tree, listening: Option<DeviceId>) -> bool {
         self.effects.iter_mut().fold(false, |changed, card| {
             let on = card.effect.is_some() && card.effect == listening;
-            let parts = card.compressor.as_mut();
-            changed | parts.is_some_and(|parts| parts.set_listening(tree, on))
+            changed | card.set_listening(tree, on)
         })
     }
 
-    /// What a press on a button of a compressor's card asks for, and of which effect.
-    pub fn compressor_press(
+    /// What a press on a button of a compressor's card, or of Soften S's, asks for, and of
+    /// which effect.
+    pub fn effect_press(
         &self,
         tree: &Tree,
         id: WidgetId,
@@ -985,8 +986,8 @@ impl SoundPanel {
     ) -> Option<(DeviceId, Press)> {
         let mut cards = self.row.iter().map(|place| &self.effects[*place]);
         cards.find_map(|card| {
-            let (parts, effect) = (card.compressor.as_ref()?, card.effect?);
-            let press = parts.press(tree, id, action, &card.shown, effect)?;
+            let effect = card.effect?;
+            let press = card.press(tree, id, action, effect)?;
             Some((effect, press))
         })
     }
@@ -1858,6 +1859,12 @@ impl SoundPanel {
         self.effects[self.row[place]].compressor.clone().unwrap()
     }
 
+    /// The widgets of the Soften S at this place.
+    #[cfg(test)]
+    pub fn soften(&self, place: usize) -> crate::soften_panel::Parts {
+        self.effects[self.row[place]].soften.clone().unwrap()
+    }
+
     /// Each picture of the effect at this place, and what the keyboard moves in it.
     #[cfg(test)]
     pub fn point_keys(&self, place: usize) -> Vec<(WidgetId, Vec<WidgetId>)> {
@@ -2124,8 +2131,8 @@ mod tests {
             self
         }
 
-        fn with_compressor(mut self) -> Self {
-            let effect = Box::new(Effect::new(compressor::ID));
+        fn with_effect(mut self, kind: &str) -> Self {
+            let effect = Box::new(Effect::new(kind));
             let add =
                 Command::AddEffect(Chain::Track(TrackId::new(0)), DeviceId::new(99), 0, effect);
             self.song.apply(add).unwrap();
@@ -2172,6 +2179,10 @@ mod tests {
                     ids.extend([parts.words, parts.picture, parts.listen, parts.matching]);
                     let cells = parts.cells.iter();
                     ids.extend(cells.flat_map(|(name, id)| name.iter().chain([id]).copied()));
+                }
+                Body::Soften(parts) => {
+                    ids.extend([parts.words, parts.picture, parts.hear]);
+                    ids.extend(&parts.dials);
                 }
                 Body::Core(core) => {
                     let is_low = self.tree.rect(core.waves[0].list).h > 0.0;
@@ -2485,13 +2496,14 @@ mod tests {
                     (2, Some(1)),
                     (8, Some(2)),
                     (1, None),
+                    (3, None),
                 ] {
-                    // The last is a compressor, and not an echo.
+                    // The last two are a compressor and Soften S, and not echoes.
                     let mut test = Test::with(size, kind);
-                    test = if count == 1 {
-                        test.with_compressor()
-                    } else {
-                        test.with_echoes(count)
+                    test = match count {
+                        1 => test.with_effect(compressor::ID),
+                        3 => test.with_effect(soften_s::ID),
+                        _ => test.with_echoes(count),
                     };
                     let what = format!("{count} on {kind} in {size:?}, {page:?}");
                     if kind == drum_kit::ID {
@@ -2556,13 +2568,16 @@ mod tests {
     fn no_word_is_cut() {
         for size in [SMALL, LARGE] {
             let kinds = [Track::SYNTH, drum_kit::ID, "org.example.other"];
-            for (kind, effects) in kinds.iter().flat_map(|k| [0, 2, 8, 1, 3].map(|e| (*k, e))) {
+            for (kind, effects) in kinds
+                .iter()
+                .flat_map(|k| [0, 2, 8, 1, 3, 4].map(|e| (*k, e)))
+            {
                 let mut test = Test::with(Size::new(16_000.0, size.h), kind);
-                // 3 is a compressor, and not three echoes.
-                test = if effects == 3 {
-                    test.with_compressor()
-                } else {
-                    test.with_echoes(effects)
+                // 3 is a compressor and 4 is Soften S, and not so many echoes.
+                test = match effects {
+                    3 => test.with_effect(compressor::ID),
+                    4 => test.with_effect(soften_s::ID),
+                    _ => test.with_echoes(effects),
                 };
                 if kind == Track::SYNTH {
                     test.act(test.control(SOFTNESS), Action::ValueChanged(30.0));
@@ -2589,8 +2604,13 @@ mod tests {
                         count += 1;
                     }
                 }
-                // A compressor is one effect.
-                assert!(count > 2 + 10 * if effects == 3 { 1 } else { effects });
+                // A compressor is one effect, and so is Soften S, which has fewer words.
+                let fewest = match effects {
+                    3 => 10,
+                    4 => 7,
+                    _ => 10 * effects,
+                };
+                assert!(count > 2 + fewest);
             }
         }
     }

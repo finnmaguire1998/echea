@@ -62,6 +62,7 @@ mod reshape_panel;
 mod route_map;
 mod row_height;
 mod shell;
+mod soften_panel;
 mod song_area;
 mod sound;
 mod sound_history;

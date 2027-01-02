@@ -5,7 +5,9 @@
 use fq_devices::{
     compressor, crush, drive, echo,
     effect_presets::{EffectPreset, effect_presets},
-    filter, reverb, tone, utility,
+    filter, reverb,
+    soften_s::{self, HEAR_WHAT_GOES},
+    tone, utility,
 };
 use fq_engine::device::{Device, DeviceDescriptor, DeviceKind, ParameterDescriptor};
 use fq_model::{Command, ControlId, DeviceId, Effect, PresetId, Sound, Track};
@@ -17,12 +19,13 @@ use fq_ui::{
 
 use crate::{
     card::{Body, Card, Header, Name, Switch},
-    compressor_panel,
+    compressor_panel::{self, Press},
     control::{Cell, Control},
     filter_panel::{self, Parts},
     label::Label,
     level::Level,
     pictures::Picture,
+    soften_panel,
     sound_history::HistoryPicture,
     sound_panel::Shown,
     synth_panels::Panel,
@@ -36,7 +39,7 @@ pub const SONG_FULL: &str = "A song can have 128 Echoes and Reverbs.";
 const UNKNOWN_SETTING: &str = "Unknown setting";
 
 /// What "+ Effect" has, in its order: the name and type of each effect.
-pub const EFFECTS: [(&str, &str); 8] = [
+pub const EFFECTS: [(&str, &str); 9] = [
     ("Echo", echo::ID),
     ("Filter", filter::ID),
     ("Utility", utility::ID),
@@ -45,6 +48,7 @@ pub const EFFECTS: [(&str, &str); 8] = [
     ("Crush", crush::ID),
     ("Drive", drive::ID),
     ("Compressor", compressor::ID),
+    ("Soften S", soften_s::ID),
 ];
 
 /// What can be done with an effect. An effect's menu has these, in this order.
@@ -182,6 +186,8 @@ pub struct EffectCard {
     pub panel: Option<Parts>,
     /// A compressor's picture and buttons.
     pub compressor: Option<compressor_panel::Parts>,
+    /// The picture and button of Soften S.
+    pub soften: Option<soften_panel::Parts>,
     /// The effect is on.
     pub on: bool,
 }
@@ -206,7 +212,7 @@ impl EffectCard {
         let menu = tree.add(card, menu.icon_only(Icon::More));
         let mut shown = Shown::default();
         let mut panel = None;
-        let mut compressor = None;
+        let (mut compressor, mut soften) = (None, None);
         let body = match (device, description) {
             (Some(device), Some(description)) => {
                 let parts = Parts::new(tree, card, device, description, &mut shown);
@@ -217,6 +223,11 @@ impl EffectCard {
                 let parts = compressor_panel::Parts::new(tree, card, device, &mut shown);
                 compressor = Some(parts.clone());
                 Body::Compressor(Box::new(parts))
+            }
+            (Some(device), None) if &*device.id == soften_s::ID => {
+                let parts = soften_panel::Parts::new(tree, card, device, &mut shown);
+                soften = Some(parts.clone());
+                Body::Soften(Box::new(parts))
             }
             (Some(device), None) => {
                 let picture = match &*device.id {
@@ -274,6 +285,7 @@ impl EffectCard {
             shown,
             panel,
             compressor,
+            soften,
             on: true,
         }
     }
@@ -369,17 +381,57 @@ impl EffectCard {
         if let Some(parts) = &self.compressor {
             changed |= parts.show(tree, &self.shown, effect.sound(), color);
         }
+        if let Some(parts) = &self.soften {
+            changed |= parts.show(tree, &self.shown, effect.sound(), color);
+        }
         changed
+    }
+
+    /// The picture of what was heard, if it has one.
+    pub fn heard_picture(&self) -> Option<WidgetId> {
+        let compressor = self.compressor.as_ref().map(|parts| parts.picture);
+        compressor.or_else(|| self.soften.as_ref().map(|parts| parts.picture))
     }
 
     /// Empties the picture of what was heard, if it has one. Returns whether that is a change.
     pub fn forget_picture(&mut self, tree: &mut Tree) -> bool {
-        let Some(parts) = &mut self.compressor else {
+        let Some(picture) = self.heard_picture() else {
             return false;
         };
-        let picture = tree.get_mut::<HistoryPicture>(parts.picture);
+        let picture = tree.get_mut::<HistoryPicture>(picture);
         let had = picture.expect("this widget is the picture").clear();
-        parts.follow_picture(tree) || had
+        self.follow_picture(tree) || had
+    }
+
+    /// Makes what depends on the picture agree with it. Returns whether that is a change.
+    pub fn follow_picture(&mut self, tree: &mut Tree) -> bool {
+        let parts = self.compressor.as_mut();
+        parts.is_some_and(|parts| parts.follow_picture(tree))
+    }
+
+    /// Makes the button blue that lets people hear only a part of the sound, while that is on.
+    /// Returns whether that is a change.
+    pub fn set_listening(&mut self, tree: &mut Tree, on: bool) -> bool {
+        if let Some(parts) = &mut self.compressor {
+            return parts.set_listening(tree, on);
+        }
+        let parts = self.soften.as_mut();
+        parts.is_some_and(|parts| parts.set_listening(tree, on))
+    }
+
+    /// What a press on a button of a compressor or of Soften S asks for.
+    pub fn press(
+        &self,
+        tree: &Tree,
+        id: WidgetId,
+        action: &Action,
+        effect: DeviceId,
+    ) -> Option<Press> {
+        if let Some(parts) = &self.compressor {
+            return parts.press(tree, id, action, &self.shown, effect);
+        }
+        let hear = self.soften.as_ref()?.hear;
+        (id == hear && *action == Action::Pressed).then_some(Press::Listen(HEAR_WHAT_GOES))
     }
 
     /// How many items of the menu come before [`Choice::ALL`].
@@ -391,6 +443,9 @@ impl EffectCard {
     pub fn first(&self) -> Option<WidgetId> {
         if let Some(parts) = &self.compressor {
             return Some(parts.picture);
+        }
+        if let Some(parts) = &self.soften {
+            return Some(parts.hear);
         }
         match &self.panel {
             Some(panel) => panel.first(),

@@ -9,7 +9,7 @@ use crate::auto_grid::Auto;
 use fq_devices::{
     compressor, crush, drive, drum_kit, echo, filter,
     presets::{Category, KITS, PRESETS, PresetId},
-    reverb, tone, utility,
+    reverb, soften_s, tone, utility,
 };
 use fq_model::Scale;
 use fq_model::{DeviceId, Track as SongTrack, TrackId};
@@ -367,6 +367,7 @@ pub fn all() -> Vec<ActionId> {
         AddEffect(crush::ID),
         AddEffect(drive::ID),
         AddEffect(compressor::ID),
+        AddEffect(soften_s::ID),
         ShowInstrument,
         MoreInstruments,
     ]);
@@ -511,6 +512,7 @@ impl ActionId {
             Self::AddEffect(kind) if kind == crush::ID => "effects.add_crush",
             Self::AddEffect(kind) if kind == drive::ID => "effects.add_drive",
             Self::AddEffect(kind) if kind == compressor::ID => "effects.add_compressor",
+            Self::AddEffect(kind) if kind == soften_s::ID => "effects.add_soften_s",
             // It needs a permanent id of its own here.
             Self::AddEffect(_) => return None,
             Self::AddPanel(Panel::Movement) => "sound.add_movement",
@@ -789,6 +791,9 @@ impl ActionId {
             }
             Self::AddEffect(kind) if kind == compressor::ID => {
                 "squash punch glue even loud dynamics fx"
+            }
+            Self::AddEffect(kind) if kind == soften_s::ID => {
+                "de-esser deesser sibilance harsh sharp voice vocal fx"
             }
             Self::AddEffect(_) => "new delay fx",
             Self::AddPanel(Panel::Movement) => "vibrato waver lfo synth",
@@ -1497,6 +1502,7 @@ mod tests {
             "effects.add_crush",
             "effects.add_drive",
             "effects.add_compressor",
+            "effects.add_soften_s",
             "effects.show_instrument",
             "sound.more_instruments",
             "sound.add_movement",
