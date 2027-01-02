@@ -32,10 +32,12 @@ impl PianoRoll {
         let kept: BTreeSet<_> = new.iter().map(|(id, _)| *id).collect();
         for (id, note) in &self.notes {
             if !kept.contains(id) {
+                // It fades where it was drawn, which may still be on its way.
+                let offset = self.glides.drawn(*id).offset;
                 self.glides.stop(*id);
                 if in_view(note) {
-                    self.removed
-                        .push((*note, Glide::new(movement::REMOVE), 1.0));
+                    let fade = Glide::new(movement::REMOVE);
+                    self.removed.push((*note, offset, fade, 1.0));
                 }
             }
         }
@@ -110,7 +112,10 @@ impl PianoRoll {
         let removed: BTreeSet<_> = removed.map(|(id, _)| *id).collect();
         if self.glides.motion() != Motion::Off {
             let gone = self.notes.iter().filter(|(id, _)| removed.contains(id));
-            let faded = gone.map(|(_, note)| (*note, Glide::new(movement::REMOVE), 1.0));
+            let faded = gone.map(|(id, note)| {
+                let offset = self.glides.drawn(*id).offset;
+                (*note, offset, Glide::new(movement::REMOVE), 1.0)
+            });
             self.removed.extend(faded);
         }
     }
@@ -118,7 +123,7 @@ impl PianoRoll {
     /// Takes what moves on to here. Returns whether anything moved.
     pub(super) fn follow_glides(&mut self, now: Instant) -> bool {
         let fading = !self.removed.is_empty();
-        self.removed.retain_mut(|(_, glide, shows)| {
+        self.removed.retain_mut(|(_, _, glide, shows)| {
             *shows = 1.0 - glide.progress(now);
             *shows > 0.0
         });

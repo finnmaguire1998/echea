@@ -143,9 +143,15 @@ impl PianoRoll {
                 paint_mark(area, theme, drawn.outline, scene);
             }
         }
-        for &(note, _, shows) in &self.removed {
+        for &(note, offset, _, shows) in &self.removed {
             let color = theme.track_note(self.color, note.velocity);
-            self.paint_note(grid, note, color.with_opacity(shows), scene);
+            let drawn = Drawn {
+                offset,
+                ..Drawn::STILL
+            };
+            if let Some(area) = self.drawn_area(grid, note, drawn) {
+                paint_box_of_note(area, color.with_opacity(shows), scene);
+            }
         }
         for line in self.crowded_lines(grid) {
             scene.fill(line, 0.0, theme.faint_text());

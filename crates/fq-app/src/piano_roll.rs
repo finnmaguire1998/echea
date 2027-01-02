@@ -306,7 +306,7 @@ pub struct PianoRoll {
     /// What the notes do after an edit. It also says what may move.
     glides: Glides<NoteId>,
     /// Notes that were removed, fading where they were, and how much of each shows.
-    removed: Vec<(Note, Glide, f32)>,
+    removed: Vec<(Note, Offset, Glide, f32)>,
     /// What made the change that the next [`show`](Self::show) brings.
     cause: Option<Cause>,
     /// The id for the next note to be added.

@@ -429,7 +429,6 @@ impl Timeline {
         self.left_at = None;
         self.view_glide = None;
         self.clips.clear();
-        self.clips.clear();
         // This fits it in the next layout, when its length is known.
         self.width = 0.0;
     }

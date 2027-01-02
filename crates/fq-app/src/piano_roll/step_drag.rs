@@ -294,11 +294,14 @@ impl PianoRoll {
                 steps::paint_off(step(row, start), chosen, self.color, theme, scene);
             }
         }
-        for &(note, _, shows) in &self.removed {
+        for &(note, offset, _, shows) in &self.removed {
             let start = self.grid.before(note.start);
             if let Some(row) = self.rows.row(note.pitch) {
                 let color = theme.track_note(self.color, note.velocity);
-                steps::paint_faded(step(row, start), color.with_opacity(shows), scene);
+                let mut place = step(row, start);
+                place.x += (offset.start * self.across.scale()) as f32;
+                place.y += (offset.row * self.down.scale()) as f32;
+                steps::paint_faded(place, color.with_opacity(shows), scene);
             }
         }
         let pointed = outline.and_then(|note| Some((self.rows.row(note.pitch)?, note.start)));

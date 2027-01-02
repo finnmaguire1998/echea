@@ -706,3 +706,31 @@ fn a_clip_on_its_way_stays_inside_the_sides_of_the_timeline() {
     }
     assert!(over > 0, "nothing reaches past the side");
 }
+
+#[test]
+fn a_note_deleted_on_its_way_fades_where_it_was_drawn() {
+    let mut m = Moving::new(Test::new());
+    let id = add_note(&mut m, TICKS_PER_SIXTEENTH * 2 / 5, 101);
+    m.t.studio.roll().set_chosen(&BTreeSet::from([id]));
+    run(&mut m, ActionId::Note(NoteAction::Quantise));
+    let scene = m.frame(60);
+    let between = notes(&m, &scene, 101)[0].0;
+    let scene = run(&mut m, ActionId::Note(NoteAction::Delete));
+    let ghost = notes(&m, &scene, 101)[0].0;
+    assert!((ghost.x - between.x).abs() < 0.5, "{ghost:?} {between:?}");
+}
+
+#[test]
+fn a_paste_on_another_track_comes_from_its_row_only_if_that_is_on_screen() {
+    for (size, shown) in [(None, true), (Some(Size::new(640.0, 420.0)), false)] {
+        let mut t = Test::new();
+        t.studio.add_track(Track::SYNTH, &mut t.text);
+        if let Some(size) = size {
+            t.size = size;
+        }
+        let mut m = Moving::new(t);
+        m.settle();
+        assert_eq!(m.t.studio.tracks.list.is_shown(&m.t.studio.tree), shown);
+        assert_eq!(m.t.studio.tracks.list.shows_row(&m.t.studio.tree, 0), shown);
+    }
+}

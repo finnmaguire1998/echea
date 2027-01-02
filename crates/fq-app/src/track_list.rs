@@ -483,6 +483,16 @@ impl TrackList {
         tree.rect(self.song).h > STRIP
     }
 
+    /// Whether any of a track's row is on screen. A strip shows only the chosen track.
+    pub fn shows_row(&self, tree: &Tree, place: usize) -> bool {
+        if !self.is_shown(tree) {
+            return place == self.chosen;
+        }
+        let row = tree.rect(self.controls(place)[4]);
+        let list = tree.rect(self.scroll);
+        row.y < list.y + list.h && row.y + row.h > list.y
+    }
+
     /// Scrolls just far enough to show the chosen track, and "Add track" if that is next
     /// and there is room. Lay out before and after.
     pub fn reveal(&self, tree: &mut Tree, services: &mut Services) {

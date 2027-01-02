@@ -226,6 +226,12 @@ impl<O: Output> Studio<O> {
             self.note_message = Some(NO_ROOM_BELOW.into());
             return;
         }
+        // A copy comes from another row only if that is on screen. Otherwise it fades in.
+        let list = &self.tracks.list;
+        let from = copies.iter().zip(from).map(|((to, ..), from)| {
+            from.filter(|(place, _)| place == to || list.shows_row(&self.tree, *place))
+        });
+        let from: Vec<Origin> = from.collect();
         let items: Vec<_> = copies
             .into_iter()
             .map(|(place, times, clip)| Placed {
