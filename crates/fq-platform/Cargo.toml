@@ -36,6 +36,7 @@ objc2-app-kit = { version = "0.2.2", features = [
     "NSPanel",
     "NSParagraphStyle",
     "NSPasteboard",
+    "NSPasteboardItem",
     "NSResponder",
     "NSSavePanel",
     "NSSharingService",

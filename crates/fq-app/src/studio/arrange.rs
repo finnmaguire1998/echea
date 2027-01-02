@@ -65,7 +65,10 @@ impl<O: Output> Studio<O> {
     pub(super) fn can_arrange(&mut self, action: NoteAction) -> (bool, &'static str) {
         match action {
             NoteAction::ChooseAll => (true, ""),
-            NoteAction::Paste => (!self.copied.is_empty(), "Copy a clip first."),
+            NoteAction::Paste => {
+                let can = !self.copied.is_empty() || self.files_to_paste().is_some();
+                (can, "Copy a clip first.")
+            }
             _ => {
                 let chosen = self.tracks.list.timeline().selection();
                 (!chosen.is_empty(), "Choose a clip first.")
@@ -282,6 +285,7 @@ impl<O: Output> Studio<O> {
             return;
         };
         let media = self.files.media();
+        self.mark_copied();
         let copied = content.into_iter();
         self.copied = copied
             .map(|(place, times, content)| {
@@ -330,6 +334,10 @@ impl<O: Output> Studio<O> {
 
     /// The same, at this tick and on the track at this place.
     pub(super) fn paste_clips_at(&mut self, cursor: i64, top: usize) {
+        if self.files_to_paste().is_some() {
+            let track = self.track_at(top);
+            return self.paste_files(crate::drop::Over::Time(track, cursor));
+        }
         self.keep_copied_files();
         let starts = self.copied.iter().map(|copied| copied.times.start);
         let Some(first) = starts.min() else {

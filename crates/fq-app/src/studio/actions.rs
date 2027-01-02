@@ -853,6 +853,7 @@ impl<O: Output> Studio<O> {
                     (self.shell().can_expand(), "The window is too small.")
                 }
             }
+            ActionId::Note(_) if self.pad_to_paste_on(action).is_some() => (true, ""),
             ActionId::Note(note) if self.effect_with_keys(action).is_some() => {
                 // Copy is only the effect's where it can be done.
                 let reason = (note == NoteAction::Paste)
@@ -1321,6 +1322,7 @@ impl<O: Output> Studio<O> {
             && (self.notes_have_keys()
                 || self.zooms_song(action)
                 || self.acts_on_clips(action)
+                || self.pad_to_paste_on(action).is_some()
                 || self.effect_with_keys(action).is_some())
     }
 
@@ -1329,6 +1331,10 @@ impl<O: Output> Studio<O> {
     pub(super) fn run(&mut self, action: ActionId, repeat: bool, text: &mut TextSystem) -> bool {
         if repeat && !action.repeats() {
             return false;
+        }
+        if let Some(pad) = self.pad_to_paste_on(action) {
+            self.paste_files(pad);
+            return true;
         }
         // Copy and Paste mean the effect while its card has the keyboard.
         if let Some((place, note)) = self.effect_with_keys(action) {
@@ -1348,6 +1354,9 @@ impl<O: Output> Studio<O> {
         );
         if !explains && self.refusal(action).is_some() {
             return false;
+        }
+        if matches!(action, ActionId::Note(NoteAction::Copy | NoteAction::Cut)) {
+            self.mark_copied();
         }
         if let ActionId::Note(note) = action
             && self.acts_on_clips(action)

@@ -120,6 +120,7 @@ mod pack_tests;
 mod packs;
 mod pads;
 mod panel;
+mod pasting;
 mod popping;
 mod reshaping;
 mod rubbing;
@@ -377,6 +378,7 @@ pub struct Studio<O> {
     zoom: Zoom,
     windows: Windows,
     clipboard: Box<dyn Clipboard>,
+    pasting: pasting::Pasting,
     /// Why copying or pasting last failed, until the next key or click.
     clipboard_error: Option<String>,
     /// Why the last edit to the notes did not do all that was asked, until the next key or
@@ -700,6 +702,7 @@ impl<O: Output> Studio<O> {
             mac_is_dark: true,
             folder: folder.map(Path::to_path_buf),
             clipboard: Box::new(clipboard),
+            pasting: Default::default(),
             clipboard_error: None,
             note_message: None,
             reading_clips: Vec::new(),
@@ -1004,6 +1007,7 @@ impl<O: Output> Studio<O> {
         }
         // First, so that Undo and Save know about the notes played until now.
         let added = self.follow_playing();
+        self.close_pad_menu_for_paste(event, text);
         let said = self.finder().question().is_some();
         if self.answers_question(event) {
             self.live.note_use(event, true);
@@ -3281,6 +3285,8 @@ mod pad_tests;
 mod pad_track_tests;
 #[cfg(test)]
 mod panel_tests;
+#[cfg(test)]
+mod paste_tests;
 #[cfg(test)]
 mod phrase_tests;
 #[cfg(test)]

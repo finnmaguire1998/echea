@@ -306,6 +306,7 @@ impl<O: Output> Studio<O> {
                     let row = self.row();
                     let all = row.iter().map(|(_, effect)| (*effect).clone());
                     self.copied_effects = all.collect();
+                    self.mark_copied();
                     self.show_copied();
                     return;
                 }
@@ -317,6 +318,7 @@ impl<O: Output> Studio<O> {
                     Choice::CopyAll => {}
                     Choice::Copy => {
                         self.copied_effects = self.song().effect(id).cloned().into_iter().collect();
+                        self.mark_copied();
                         self.show_copied();
                     }
                     Choice::Switch => {

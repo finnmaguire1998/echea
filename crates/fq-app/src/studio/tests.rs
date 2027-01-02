@@ -156,9 +156,30 @@ impl FakeMidi {
     }
 }
 
-struct FakeClipboard;
+/// What is on the clipboard that all apps share: how often something was copied, and the
+/// files, if that is what was last copied.
+#[derive(Clone, Default)]
+pub struct Pasteboard(Rc<RefCell<(u64, Vec<PathBuf>)>>);
+
+impl Pasteboard {
+    /// As when files are copied in the Finder, or text anywhere, with no files.
+    pub fn copy(&self, files: &[PathBuf]) {
+        let mut board = self.0.borrow_mut();
+        *board = (board.0 + 1, files.to_vec());
+    }
+}
+
+struct FakeClipboard(Pasteboard);
 
 impl Clipboard for FakeClipboard {
+    fn files(&mut self) -> Vec<PathBuf> {
+        (self.0).0.borrow().1.clone()
+    }
+
+    fn changes(&mut self) -> u64 {
+        (self.0).0.borrow().0
+    }
+
     fn read(&mut self) -> Result<Option<String>, String> {
         Ok(None)
     }
@@ -172,6 +193,7 @@ pub struct Test {
     pub studio: Studio<ByHand<FakeOutput>>,
     pub device: FakeOutput,
     pub text: TextSystem,
+    pub pasteboard: Pasteboard,
     /// The window's size, as of the next layout.
     pub size: Size,
 }
@@ -194,7 +216,9 @@ impl Test {
     pub fn as_opened(folder: Option<&Path>) -> Self {
         let device = FakeOutput::default();
         let mut text = TextSystem::default();
-        let mut studio = Studio::new(ByHand::new(device.clone()), FakeClipboard, folder);
+        let pasteboard = Pasteboard::default();
+        let clipboard = FakeClipboard(pasteboard.clone());
+        let mut studio = Studio::new(ByHand::new(device.clone()), clipboard, folder);
         // So that Record begins at once. The tests of the count-in turn it on.
         let clicks = Clicks {
             count_in: 0,
@@ -206,6 +230,7 @@ impl Test {
             studio,
             device,
             text,
+            pasteboard,
             size: WINDOW,
         }
     }

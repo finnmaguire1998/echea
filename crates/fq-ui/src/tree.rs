@@ -230,6 +230,17 @@ pub trait Clipboard {
     /// The text on the clipboard, or `None` if it holds something else.
     fn read(&mut self) -> Result<Option<String>, String>;
     fn write(&mut self, text: &str) -> Result<(), String>;
+
+    /// The files that were copied, as in the Finder. None if something else was copied
+    /// since.
+    fn files(&mut self) -> Vec<std::path::PathBuf> {
+        Vec::new()
+    }
+
+    /// A number that changes whenever anything is copied, in this app or another.
+    fn changes(&mut self) -> u64 {
+        0
+    }
 }
 
 /// What widgets may use while handling an event.

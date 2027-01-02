@@ -106,6 +106,11 @@ impl<O: Output> Studio<O> {
             return;
         }
         let over = self.over(point);
+        self.put_files(paths, over);
+    }
+
+    /// What [`drop_files`](Self::drop_files) does once it is known what the files are for.
+    pub(super) fn put_files(&mut self, paths: Vec<PathBuf>, over: Option<Over>) {
         // A pack is added to the instruments, wherever it is dropped.
         let (packs, paths): (Vec<_>, Vec<_>) = paths.into_iter().partition(|path| is_pack(path));
         let (midi, paths): (Vec<_>, Vec<_>) =

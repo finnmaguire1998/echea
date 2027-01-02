@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use fq_platform::clipboard::SystemClipboard;
 use fq_ui::tree::Clipboard;
 
@@ -12,5 +14,13 @@ impl Clipboard for WindowClipboard {
 
     fn write(&mut self, text: &str) -> Result<(), String> {
         self.0.write(text)
+    }
+
+    fn files(&mut self) -> Vec<PathBuf> {
+        self.0.files()
+    }
+
+    fn changes(&mut self) -> u64 {
+        self.0.changes()
     }
 }
