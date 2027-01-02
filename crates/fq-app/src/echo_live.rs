@@ -14,24 +14,28 @@ use crate::playing::{AFTER_JUMP, JUMP, Playing, Reach};
 /// The part of its strength that a bar keeps while the song plays and it is not heard.
 const RESTING: f32 = 0.7;
 
-/// The notes that have gone into the echoes, on a count of ticks that only goes on, so that
-/// their repeats still come after the song jumps back to the start of the loop.
+/// The notes that have gone into the echoes, on a clock that only goes on, so that their
+/// repeats still come after the song jumps back to the start of the loop. The clock counts
+/// nanoseconds of playing, as an echo waits for a time and not for a place in the song: a
+/// new tempo changes the wait of what is already in it.
 #[derive(Debug, Default)]
 pub struct Sent {
-    /// Where the song was at the last frame.
+    /// Where the song was at the last frame, in ticks.
     last: Option<i64>,
-    count: i64,
-    /// Where each note starts and ends on that count.
+    clock: i64,
+    /// When each note starts and ends on that clock.
     notes: Vec<[i64; 2]>,
 }
 
 impl Sent {
-    /// Moves on to `at`, where `None` means that the song is stopped. `loop_range` is the
-    /// loop, if it is on. `starting_in` gives where each note that starts in a stretch of the
-    /// song starts and ends. `longest` is the most ticks from a note to its last repeat.
+    /// Moves on to the tick `at`, where `None` means that the song is stopped. `per_tick` is
+    /// how many nanoseconds a tick lasts now. `loop_range` is the loop, if it is on.
+    /// `starting_in` gives where each note that starts in a stretch of the song starts and
+    /// ends. `longest` is the longest time from a note to its last repeat, in nanoseconds.
     pub fn advance(
         &mut self,
         at: Option<i64>,
+        per_tick: i64,
         loop_range: Option<Range<i64>>,
         longest: i64,
         mut starting_in: impl FnMut(Range<i64>) -> Vec<[i64; 2]>,
@@ -41,45 +45,43 @@ impl Sent {
             self.notes.clear();
             return None;
         };
-        let since = self.count;
-        // How far the song is from the count, for what starts in each stretch.
-        let mut take = |window: Range<i64>, shift: i64, notes: &mut Vec<[i64; 2]>| {
+        // `tick` is where the song is when the clock shows `clock`.
+        let mut take = |window: Range<i64>, tick: i64, clock: i64, notes: &mut Vec<[i64; 2]>| {
+            let time = |place: i64| clock + (place - tick) * per_tick;
             let found = starting_in(window).into_iter();
-            notes.extend(found.map(|[start, end]| [start + shift, end + shift]));
+            notes.extend(found.map(|note| note.map(time)));
         };
         let on = |last: i64| (0..=JUMP).contains(&(at - last));
         let wrapped = |last: i64| {
             let range = loop_range.clone()?;
             let (left, new) = (range.end - last, at - range.start);
-            ((0..=JUMP).contains(&left) && (0..=JUMP).contains(&new)).then_some((range, left, new))
+            let both = (0..=JUMP).contains(&left) && (0..=JUMP).contains(&new);
+            both.then_some((last, range, left + new))
         };
-        let since = match last {
+        let mut since = self.clock;
+        match last {
             Some(last) if on(last) => {
-                self.count += at - last;
-                take(last + 1..at + 1, self.count - at, &mut self.notes);
-                since
+                self.clock += (at - last) * per_tick;
+                take(last + 1..at + 1, at, self.clock, &mut self.notes);
             }
             _ => {
-                if let Some((range, left, new)) = last.and_then(wrapped) {
-                    let shift = since - last.unwrap_or_default();
-                    take(last? + 1..range.end, shift, &mut self.notes);
-                    self.count += left + new;
-                    take(range.start..at + 1, self.count - at, &mut self.notes);
-                    since
+                if let Some((last, range, ticks)) = last.and_then(wrapped) {
+                    take(last + 1..range.end, last, since, &mut self.notes);
+                    self.clock += ticks * per_tick;
+                    take(range.start..at + 1, at, self.clock, &mut self.notes);
                 } else {
                     // Nothing in between was heard.
                     self.notes.clear();
-                    let from = at - AFTER_JUMP;
-                    take(from..at + 1, self.count - at, &mut self.notes);
-                    self.count - AFTER_JUMP - 1
+                    take(at - AFTER_JUMP..at + 1, at, self.clock, &mut self.notes);
+                    since = self.clock - (AFTER_JUMP + 1) * per_tick;
                 }
             }
-        };
+        }
         self.notes.retain(|[_, end]| end + longest >= since);
-        Some(Reach::new(since, self.count))
+        Some(Reach::new(since, self.clock))
     }
 
-    /// Which of these repeats, each so many ticks after its note, are heard now.
+    /// Which of these repeats, each so many nanoseconds after its note, are heard now.
     pub fn heard(&self, reach: Reach, delays: &[i64]) -> BTreeSet<usize> {
         let delays = delays.iter().enumerate();
         delays
@@ -164,6 +166,11 @@ impl EchoLive {
         self.cards.clear();
     }
 
+    /// Forgets the echoes that are no longer among these, so that none is left half faded.
+    pub fn keep_only(&mut self, devices: &BTreeSet<DeviceId>) {
+        self.cards.retain(|device, _| devices.contains(device));
+    }
+
     /// Fades the bars of one echo. `heard` is `None` while its picture stays still. Returns
     /// the strength of each of its `bars`.
     pub fn strengths(
@@ -225,7 +232,7 @@ mod tests {
             let loop_range = self.looped.then_some(LOOP);
             let reach = self
                 .sent
-                .advance(Some(at), loop_range, 5 * QUARTER, |window| {
+                .advance(Some(at), 1, loop_range, 5 * QUARTER, |window| {
                     let notes = notes.iter().filter(|[start, _]| window.contains(start));
                     notes.copied().collect()
                 });
@@ -292,7 +299,11 @@ mod tests {
     fn stopping_forgets_everything() {
         let mut song = Song::new(&[[0, 120]]);
         song.play(0, 400);
-        assert!(song.sent.advance(None, None, 0, |_| Vec::new()).is_none());
+        assert!(
+            song.sent
+                .advance(None, 1, None, 0, |_| Vec::new())
+                .is_none()
+        );
         assert!(song.sent.notes.is_empty());
     }
 }

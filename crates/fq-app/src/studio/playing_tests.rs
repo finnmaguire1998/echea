@@ -456,3 +456,91 @@ fn the_repeats_keep_time_after_the_tempo_changes() {
     p.settle();
     assert_eq!(p.bars_heard(), [1]);
 }
+
+#[test]
+fn a_tempo_change_while_playing_moves_the_repeat_that_is_on_its_way() {
+    let (mut p, _) = echoing();
+    p.press_space();
+    // 375 ms into the note. The echo waits 500 ms of sound, and from now 1 s.
+    p.play_to(3.0);
+    p.t.studio
+        .apply(Command::SetTempo(Tempo::new(60.0).unwrap()));
+    // At 125 ms of the slower song, which is 500 ms after the note.
+    p.play_to(3.6);
+    p.settle();
+    assert_eq!(p.bars_heard(), [0_usize; 0], "not yet");
+    // 1 s after the note.
+    p.play_to(5.6);
+    p.settle();
+    assert_eq!(p.bars_heard(), [1]);
+}
+
+#[test]
+fn a_new_time_while_playing_moves_the_repeats() {
+    let (mut p, echo) = echoing();
+    p.press_space();
+    p.play_to(2.0);
+    p.set(echo, echo::TIME.0, 5.0);
+    p.play_to(4.5);
+    p.settle();
+    assert_eq!(p.bars_heard(), [0_usize; 0], "the old time");
+    p.play_to(8.5);
+    p.settle();
+    assert_eq!(p.bars_heard(), [1]);
+}
+
+#[test]
+fn an_echo_on_a_muted_pad_stays_still() {
+    let mut rack = Test::new();
+    rack.add_with(DRUMS);
+    let mut p = Playing::new(rack);
+    p.add(36, 0, STEP, 101);
+    let track = p.t.studio.tracks.chosen;
+    let (pad, mut info) = {
+        let mut pads = p.t.studio.song().track(track).unwrap().pads();
+        let found = pads.find(|(_, pad)| pad.info().note == 36);
+        found.map(|(id, pad)| (id, pad.info().clone())).unwrap()
+    };
+    let id = p.t.studio.song().new_device_id();
+    let echo = Box::new(Effect::new(echo::ID));
+    p.t.studio
+        .apply(Command::AddEffect(Chain::Pad(pad), id, 0, echo));
+    info.muted = true;
+    p.t.studio.apply(Command::ChangePad(pad, info));
+    p.t.studio.show_panel(SOUND, true);
+    p.t.studio.sound_panel.choose_pad(Some(pad));
+    p.frame(0);
+    p.press_space();
+    p.play_to(0.5);
+    p.settle();
+    assert!(p.all_bars_are_as_ever());
+}
+
+#[test]
+fn an_echo_removed_while_it_fades_leaves_nothing_moving() {
+    let (mut p, echo) = echoing();
+    p.press_space();
+    p.play_to(0.5);
+    // Half way through stepping back.
+    p.frame(50);
+    assert!(p.t.studio.sound_panel.echoes_move());
+    p.t.studio.apply(Command::RemoveEffect(echo));
+    p.frame(0);
+    assert!(!p.t.studio.sound_panel.echoes_move());
+}
+
+#[test]
+fn a_bar_that_has_stepped_back_is_drawn_so() {
+    let (mut p, _) = echoing();
+    // Wide enough to show the Echo's card beside the synth.
+    p.t.size = Size::new(3_000.0, 900.0);
+    p.frame(0);
+    let theme = p.t.studio.theme();
+    let line = theme.wave(p.track(), 0);
+    let stepped_back = theme.card().mix(line, 0.7);
+    assert!(p.filled(stepped_back).is_empty());
+    p.press_space();
+    p.play_to(2.0);
+    p.settle();
+    assert!(!p.filled(stepped_back).is_empty());
+}
