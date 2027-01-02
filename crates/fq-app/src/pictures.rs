@@ -854,9 +854,8 @@ fn steps(value: Values) -> Drawing {
     Drawing::Notes(notes.collect())
 }
 
-/// A bar for each echo of both sides. The points are on the first two that Time sets.
 /// The beat and the height of each bar in the picture of an echo, from the note itself at
-/// beat 0. With [`Echo`](Picture::Echo)'s two points.
+/// beat 0. Also where its two points are, on the first two echoes that Time sets.
 fn echo_parts(value: Values) -> ([[f32; 2]; 2], Vec<[f32; 2]>) {
     let beats = |choice: usize| ECHO_BEATS[choice.min(ECHO_BEATS.len() - 1)];
     let left = beats(value(echo::TIME).max(0.0) as usize);
@@ -898,6 +897,7 @@ pub fn echo_beats(value: Values) -> Vec<f32> {
     bars.into_iter().map(|[beat, _]| beat).collect()
 }
 
+/// A bar for each echo of both sides.
 fn repeats(value: Values, words: impl Fn(ParameterId) -> String) -> (Drawing, Vec<Point>) {
     let amount = value(echo::AMOUNT) / 100.0;
     let at = |beat: f32| FIRST_AT + (LAST_AT - FIRST_AT) * beat / LAST_BEAT;
