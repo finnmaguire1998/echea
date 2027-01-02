@@ -437,6 +437,7 @@ impl<O: Output> Studio<O> {
                     start: cursor,
                     from: clip.times.after(passed, clip.sound.frames),
                     length: clip.times.length - passed as u64,
+                    level: 0,
                 };
                 // Putting the second half on top of the clip trims it to the first.
                 Some(PlacedSound {

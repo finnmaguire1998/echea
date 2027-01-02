@@ -88,6 +88,10 @@ fn is_zero(number: &u64) -> bool {
     *number == 0
 }
 
+fn is_flat(level: &i16) -> bool {
+    *level == 0
+}
+
 /// A line of the words. No name in it is that of something else in the file, so that a
 /// damaged file can still be read.
 #[derive(Debug, Serialize, Deserialize)]
@@ -301,6 +305,9 @@ pub struct SoundClipData {
     /// The first sample that it plays, and how many. Samples of the file itself.
     first_sample: u64,
     samples: u64,
+    /// Its level in tenths of a decibel. Left out at 0.
+    #[serde(default, skip_serializing_if = "is_flat")]
+    sound_level: i16,
 }
 
 impl SoundClipData {
@@ -314,6 +321,7 @@ impl SoundClipData {
             frames: clip.sound.frames,
             first_sample: clip.times.from,
             samples: clip.times.length,
+            sound_level: clip.times.level,
         }
     }
 
@@ -330,6 +338,7 @@ impl SoundClipData {
                 start: self.start,
                 from: self.first_sample,
                 length: self.samples,
+                level: self.sound_level,
             },
         };
         (self.id < LARGEST_ID).then_some((ClipId::new(self.id), clip))

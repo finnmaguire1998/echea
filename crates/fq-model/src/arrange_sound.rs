@@ -171,6 +171,7 @@ impl Song {
                 start: ticks.start,
                 from: clip.times.after(start as i64, clip.sound.frames),
                 length,
+                level: clip.times.level,
             })
         };
         Some(left.into_iter().filter_map(piece).collect())
@@ -247,6 +248,7 @@ mod tests {
                     start,
                     from,
                     length,
+                    ..
                 } = clip.times;
                 let start = start as f64 / BEAT as f64;
                 (start, beats(from), beats(from + length))
@@ -394,6 +396,7 @@ mod tests {
                         start: *start,
                         from,
                         length: end - from,
+                        level: 0,
                     };
                     let sound = whole.sound.clone();
                     add(&mut song, track, SoundClip { sound, times }).unwrap()

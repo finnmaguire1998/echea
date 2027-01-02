@@ -126,7 +126,7 @@ impl Voice {
         self.run.from as f64 + since as f64 * self.reading.step
     }
 
-    /// How loud the run is on this sample, because it fades at its ends.
+    /// How loud the run is on this sample: its own level, less where it fades at its ends.
     fn edges(&self, sample: i64, fade: f32) -> f32 {
         let part = |samples: i64| (samples.max(0) as f32 / fade).min(1.0);
         let start = if self.run.fades_in {
@@ -139,7 +139,7 @@ impl Voice {
         } else {
             1.0
         };
-        start.min(end)
+        self.run.gain * start.min(end)
     }
 
     /// Whether going on with `other` from this sample would sound the same.

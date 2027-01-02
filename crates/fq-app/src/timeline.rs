@@ -1849,6 +1849,7 @@ impl DrawnSound<'_> {
                     start: 0,
                     from: self.sound.from,
                     length: 0,
+                    level: 0,
                 }
                 .after(self.shift, frames);
                 let sample =

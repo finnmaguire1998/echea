@@ -23,6 +23,7 @@ struct Open<'a> {
     /// The first sample of the file that it does not reach. Past the end of the file, it
     /// goes on from the start.
     to: u64,
+    level: i16,
 }
 
 /// What a track of sound plays at this tempo and sample rate, in order. Clips that carry
@@ -56,7 +57,8 @@ pub(crate) fn runs(track: &Track, tempo: Tempo, sounds: &Sounds, sample_rate: u3
             let turned = turns as u64 * frames;
             let apart = here - (times.from + turned) as f64;
             let reaches = open.to as f64 + NEAR >= here;
-            (open.file == file && apart.abs() <= NEAR && reaches).then_some(turned)
+            (open.file == file && open.level == times.level && apart.abs() <= NEAR && reaches)
+                .then_some(turned)
         };
         let before = open.take();
         let carried = before.as_ref().and_then(carries_on);
@@ -78,12 +80,14 @@ pub(crate) fn runs(track: &Track, tempo: Tempo, sounds: &Sounds, sample_rate: u3
                         from: times.from,
                         fades_in: times.from > 0,
                         fades_out: false,
+                        gain: times.gain(),
                     },
                     file,
                     tick: times.start,
                     passed: 0,
                     base: sample(times.start),
                     to: times.from.saturating_add(times.length),
+                    level: times.level,
                 }
             }
         };

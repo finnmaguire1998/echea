@@ -2167,6 +2167,7 @@ pub(crate) mod tests {
             start: below(16) as i64 * STEP,
             from: below(3) * 20_000,
             length: 10_000 + below(3) * 20_000,
+            level: 0,
         };
         match below(59) {
             50 | 51 => {

@@ -280,6 +280,7 @@ impl Random {
             start: self.below(32 * 16 * STEP as u64) as i64,
             from,
             length: 64 + self.below(frames - from - 63),
+            level: 0,
         }
     }
 

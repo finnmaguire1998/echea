@@ -21,9 +21,20 @@ pub struct SoundTimes {
     /// How many samples it plays, if nothing comes in its way. More than are left in the file
     /// after `from` repeats the file.
     pub length: u64,
+    /// How much louder or quieter than its file it plays, in tenths of a decibel.
+    pub level: i16,
 }
 
 impl SoundTimes {
+    /// The quietest and the loudest that a clip may be, in tenths of a decibel.
+    pub const QUIETEST: i16 = -600;
+    pub const LOUDEST: i16 = 240;
+
+    /// What each of the file's samples is multiplied by.
+    pub fn gain(&self) -> f32 {
+        10.0_f32.powf(f32::from(self.level) / 200.0)
+    }
+
     /// No clip plays fewer samples than this, unless its whole file is shorter.
     pub const SHORTEST: u64 = 64;
 
@@ -36,6 +47,7 @@ impl SoundTimes {
             start,
             from: 0,
             length: sound.frames,
+            level: 0,
         }
     }
 
@@ -59,6 +71,7 @@ impl SoundTimes {
             start: to.start,
             from,
             length: (length.max(0) as u64).clamp(shortest, longest),
+            ..self
         }
     }
 
@@ -76,6 +89,7 @@ impl SoundTimes {
             && self.from < sound.frames.max(1)
             && self.length >= Self::SHORTEST.min(sound.frames)
             && self.length <= sound.frames.saturating_mul(Self::MOST_REPEATS)
+            && (Self::QUIETEST..=Self::LOUDEST).contains(&self.level)
     }
 }
 
@@ -366,6 +380,7 @@ pub mod tests {
             start: BEAT,
             from: 100,
             length: 1_000,
+            level: 0,
         };
         let add = Command::AddSoundClip(first, id, Box::new(one.clone()));
         let empty = song.clone();
@@ -512,12 +527,14 @@ pub mod tests {
             start: 100,
             from: 10_000,
             length: 20_000,
+            level: 0,
         };
         let to = |start, end| times.with_edges(100..300, start..end, 100.0, 40_000);
         let of = |start, from, length| SoundTimes {
             start,
             from,
             length,
+            level: 0,
         };
         assert_eq!(to(150, 300), of(150, 15_000, 15_000));
         assert_eq!(to(50, 300), of(50, 5_000, 25_000));
@@ -534,6 +551,29 @@ pub mod tests {
     }
 
     #[test]
+    fn a_level_has_limits_and_a_cut_keeps_it() {
+        let mut song = Song::default();
+        let track = sound_track(&mut song);
+        let id = add(&mut song, track, clip(1, 0, 44_100)).unwrap();
+        let times = |level| SoundTimes {
+            level,
+            ..clip(1, 0, 44_100).times
+        };
+        assert_eq!(times(0).gain(), 1.0);
+        assert!((times(200).gain() - 10.0).abs() < 1e-5);
+        for level in [SoundTimes::QUIETEST - 1, SoundTimes::LOUDEST + 1] {
+            let change = Command::ChangeSoundClip(id, track, times(level));
+            assert_eq!(song.apply(change), Err(EditError::BadSoundClip));
+        }
+        for level in [SoundTimes::QUIETEST, SoundTimes::LOUDEST, -35] {
+            let change = Command::ChangeSoundClip(id, track, times(level));
+            song.apply(change).unwrap();
+        }
+        let trimmed = times(-35).with_edges(0..BEAT, BEAT / 2..BEAT, 1.0, 44_100);
+        assert_eq!(trimmed.level, -35);
+    }
+
+    #[test]
     fn a_bad_clip_changes_nothing() {
         let mut song = Song::default();
         let track = sound_track(&mut song);
@@ -544,6 +584,7 @@ pub mod tests {
             start,
             from,
             length,
+            level: 0,
         };
         for times in [
             with(-1, 0, 44_100),

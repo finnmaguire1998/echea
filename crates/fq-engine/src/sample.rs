@@ -419,11 +419,13 @@ pub struct Run {
     pub fades_in: bool,
     /// The same for its end.
     pub fades_out: bool,
+    /// What each sample is multiplied by.
+    pub gain: f32,
 }
 
 impl PartialEq for Run {
     fn eq(&self, other: &Self) -> bool {
-        let rest = |r: &Self| (r.start, r.end, r.from, r.fades_in, r.fades_out);
+        let rest = |r: &Self| (r.start, r.end, r.from, r.fades_in, r.fades_out, r.gain);
         self.sound.is_same(&other.sound) && rest(self) == rest(other)
     }
 }
@@ -714,6 +716,7 @@ mod tests {
             from: 0,
             fades_in: false,
             fades_out: false,
+            gain: 1.0,
         }
     }
 

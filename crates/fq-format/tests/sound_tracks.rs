@@ -28,6 +28,7 @@ fn clip(file: &str, bar: i64) -> SoundClip {
             start: bar_start(bar),
             from: 100,
             length: 44_100,
+            level: 0,
         },
     }
 }
@@ -104,6 +105,7 @@ fn edits_come_back_from_the_journal() {
         start: 5,
         from: 64,
         length: 128,
+        level: 0,
     };
     let edits = [
         Command::AddSoundClip(track, id, Box::new(clip(FILE, 2))),

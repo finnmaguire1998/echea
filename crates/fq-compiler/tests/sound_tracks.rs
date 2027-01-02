@@ -244,6 +244,7 @@ fn cutting_a_file_into_pieces_changes_nothing() {
                         start: start + cut,
                         from: from(*cut),
                         length: to - from(*cut),
+                        level: 0,
                     },
                 );
             }
@@ -401,6 +402,7 @@ fn playing_from_any_place_sounds_like_playing_through_to_it() {
             start: bar_start(2) + 55,
             from: 1_234,
             length: 2 * u64::from(rate),
+            level: 0,
         };
         studio.add(&sound, cut);
         let through = studio.render(0, 8 * RATE as usize);
@@ -428,6 +430,7 @@ fn blocks_of_any_size_sound_the_same() {
         start: TICKS_PER_QUARTER,
         from: 5,
         length: 20_000,
+        level: 0,
     };
     studio.add(&sound, cut);
     let looped = LoopRange {
@@ -454,6 +457,7 @@ fn past_its_end_a_file_plays_again_with_no_gap() {
             start: 0,
             from: 4_000,
             length: 50_000,
+            level: 0,
         };
         studio.add(&sound, times);
         let (left, _) = studio.render_at(rate, 256, 0, 60_000);
@@ -483,6 +487,7 @@ fn cutting_a_repeating_clip_changes_nothing() {
             start: 0,
             from: 7_000,
             length: 200_000,
+            level: 0,
         };
         let id = studio.add(&sound, whole);
         let one = studio.export();
@@ -496,6 +501,7 @@ fn cutting_a_repeating_clip_changes_nothing() {
                 start: *cut,
                 from: whole.after(at(*cut) as i64, sound.frames),
                 length: to - at(*cut),
+                level: 0,
             };
             studio.add(&sound, piece);
         }
@@ -505,6 +511,42 @@ fn cutting_a_repeating_clip_changes_nothing() {
         assert!(two.0[..both] == one.0[..both], "{rate} at {bpm}");
         let mut after = one.0[both..].iter().chain(&two.0[both..]);
         assert!(after.all(|sample| *sample == 0.0), "{rate} at {bpm}");
+    }
+}
+
+#[test]
+fn a_level_makes_every_sample_that_much_louder_or_quieter() {
+    let mut studio = Studio::new(120.0);
+    let file = noise(48_000, 11);
+    let sound = studio.file(RATE, decimal(file.clone()), None);
+    let quiet = SoundTimes {
+        level: -200,
+        ..SoundTimes::whole(0, &sound)
+    };
+    studio.add(&sound, quiet);
+    let (left, _) = studio.export();
+    let expected = |i: usize| file[i] * quiet.gain();
+    let wrong = (0..48_000).find(|i| (left[*i] - expected(*i)).abs() > 1e-7);
+    assert_eq!(wrong, None);
+}
+
+#[test]
+fn pieces_with_other_levels_fade_into_each_other() {
+    let mut studio = Studio::new(120.0);
+    let sound = studio.file(RATE, decimal(vec![0.5; 48_000]), None);
+    let half = |level, start, from| SoundTimes {
+        start,
+        from,
+        length: 24_000,
+        level,
+    };
+    studio.add(&sound, half(0, 0, 0));
+    studio.add(&sound, half(-200, TICKS_PER_QUARTER, 24_000));
+    let (left, _) = studio.export();
+    assert_eq!(left[23_000], 0.5);
+    assert!((left[25_000] - 0.05).abs() < 1e-6, "{}", left[25_000]);
+    for pair in left[23_700..24_300].windows(2) {
+        assert!((pair[1] - pair[0]).abs() < 0.5 / 140.0, "{pair:?}");
     }
 }
 
@@ -519,6 +561,7 @@ fn a_cut_fades_and_an_end_does_not() {
         start: TICKS_PER_QUARTER,
         from: 20_000,
         length: 28_000,
+        level: 0,
     };
     studio.add(&sound, second);
     let (left, _) = studio.render(0, 60_000);
@@ -659,6 +702,7 @@ fn no_edit_ever_clicks_or_uses_the_heap_while_it_plays() {
             start: place,
             from,
             length: 64 + random.below(file.frames - from - 64),
+            level: 0,
         };
         // Some are refused, such as two that start together.
         let command = match random.below(8) {
@@ -675,6 +719,7 @@ fn no_edit_ever_clicks_or_uses_the_heap_while_it_plays() {
                 let (id, old) = ids[random.below(ids.len() as u64) as usize];
                 let times = SoundTimes {
                     start: (old.start + random.below(400) as i64 - 200).max(0),
+                    level: -(random.below(400) as i16),
                     ..old
                 };
                 Command::ChangeSoundClip(id, track, times)

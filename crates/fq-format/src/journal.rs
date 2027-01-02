@@ -116,6 +116,8 @@ enum Line {
         start: i64,
         first_sample: u64,
         samples: u64,
+        #[serde(default)]
+        sound_level: i16,
     },
     ChangeClip {
         /// The one it goes to, or stays in.
@@ -234,11 +236,13 @@ impl Line {
                 start,
                 first_sample,
                 samples,
+                sound_level,
             } => {
                 let times = SoundTimes {
                     start,
                     from: first_sample,
                     length: samples,
+                    level: sound_level,
                 };
                 Command::ChangeSoundClip(ClipId::new(id), TrackId::new(track), times)
             }
@@ -417,6 +421,7 @@ fn line(edit: &Command) -> Line {
             start: times.start,
             first_sample: times.from,
             samples: times.length,
+            sound_level: times.level,
         },
         Command::ChangeClip(id, track, times) => Line::ChangeClip {
             track: track.number(),
