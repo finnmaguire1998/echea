@@ -202,7 +202,8 @@ if ($kind eq 'pr') {
     my %sections = sections($text);
     require_sections(\%sections, @PR_SECTIONS);
     my $checklist = $sections{checklist} // '';
-    if (!$draft && $checklist =~ /^\s*[-*] \[ \]/m) {
+    # GitHub's `App` check says whether the checks pass, so that box may stay empty.
+    if (!$draft && $checklist =~ /^\s*[-*] \[ \](?! Checks pass\s*$)/m) {
         push @problems, 'every line of the checklist must be ticked, or the pull request marked as a draft';
     }
     # Small fixes to spelling or documents may go without a ticket.
