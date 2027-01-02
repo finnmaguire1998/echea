@@ -127,10 +127,8 @@ fn wav(file: &[u8], info: &mut Info) {
                 }
             }
             // Its flags, then the tempo at 20. A single hit has no tempo.
-            b"acid" => {
-                if le32(bytes, 0).is_some_and(|flags| flags & 1 == 0) {
-                    acid_tempo = le32(bytes, 20).map(f32::from_bits);
-                }
+            b"acid" if le32(bytes, 0).is_some_and(|flags| flags & 1 == 0) => {
+                acid_tempo = le32(bytes, 20).map(f32::from_bits);
             }
             _ => {}
         }
