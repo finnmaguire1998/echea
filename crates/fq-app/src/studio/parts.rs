@@ -609,7 +609,7 @@ impl<O: Output> Studio<O> {
         }
         // Only while its button can be seen.
         let shows =
-            self.shell().instruments_open() && self.instruments.tab(&self.tree) == INSTRUMENTS_TAB;
+            self.shell().instruments_shown() && self.instruments.tab(&self.tree) == INSTRUMENTS_TAB;
         if self.parts.heard.is_some() && !shows {
             self.stop_part();
         }
