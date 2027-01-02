@@ -670,8 +670,8 @@ fn the_tools_sit_beside_expand() {
         assert_eq!(tools.map(|id| t.is_visible(id)), shown, "{width}");
         let menu = t.studio.tree.get::<MenuButton>(note_menu).unwrap();
         let items = NoteAction::ALL.len() + usize::from(!shown[4]) + usize::from(!shown[5]);
-        // And the four for Timing.
-        assert_eq!(menu.items().len(), items + 4, "{width}");
+        // And the four for Timing and the four for a MIDI keyboard's touch.
+        assert_eq!(menu.items().len(), items + 8, "{width}");
     }
 }
 
