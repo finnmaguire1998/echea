@@ -640,6 +640,9 @@ impl SoundPanel {
             let can_copy = has_room && !is_notes && !(full && effect.is_echo_or_reverb());
             let room = (can_copy, self.pad.is_some());
             changed |= card.show(tree, effect, name, at, (color, lit), room);
+            if let Some(parts) = &mut card.compressor {
+                changed |= parts.show_source(tree, song, *id);
+            }
         }
         self.put_in_order(tree);
         let cards = self.cards_shown();

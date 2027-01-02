@@ -372,6 +372,18 @@ const COMPRESSOR: &[EffectPreset] = &[
             (compressor::LEVEL, 3.0),
         ],
     ),
+    preset(
+        7,
+        "Duck to the kick",
+        &[
+            (compressor::STARTS_AT, -30.0),
+            (compressor::STRENGTH, 8.0),
+            (compressor::ATTACK, 1.0),
+            (compressor::AUTO_RELEASE, 0.0),
+            (compressor::RELEASE, 150.0),
+            (compressor::KEEP_HIGHS_OUT, 200.0),
+        ],
+    ),
 ];
 
 /// The settings of this type of effect, in the order to show them. The first is how a new one

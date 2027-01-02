@@ -37,7 +37,7 @@ use fq_ui::{
 use crate::{
     actions::{ActionId, Shortcuts},
     click_file::{self, Clicks},
-    compressor_panel::Press,
+    compressor_panel::{self, Press},
     crowded::{self, Crowding},
     export::{Ended, Export, Level},
     files::{Files, NAME_TAKEN, Reply, Request, edits_between},
@@ -1175,7 +1175,8 @@ impl<O: Output> Studio<O> {
                 _ if id == self.ids.share_menu => self.use_share(&action, text),
                 _ => {
                     let place = (self.history.song(), self.tracks.chosen);
-                    let edits = self.sound_panel.respond(id, &action, place);
+                    let mut edits = self.sound_panel.respond(id, &action, place);
+                    compressor_panel::listen_to_the_kick(self.history.song(), &mut edits);
                     self.pad_turned |= !edits.is_empty()
                         && self.sound_panel.pad().is_some()
                         && !matches!(action, Action::Pressed | Action::Chosen(_));

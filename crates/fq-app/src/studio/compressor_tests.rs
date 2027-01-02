@@ -3,12 +3,12 @@
 use std::time::Duration;
 
 use fq_devices::{
-    compressor::{ATTACK, KEEP_BASS_OUT, LEVEL, LISTEN, RELEASE, STARTS_AT},
+    compressor::{ATTACK, KEEP_BASS_OUT, KEEP_HIGHS_OUT, LEVEL, LISTEN, RELEASE, STARTS_AT},
     drum_kit,
     effect_presets::effect_presets,
 };
-use fq_model::{Chain, ControlId, DeviceId, Effect};
-use fq_ui::tree::Key;
+use fq_model::{Chain, ControlId, DeviceId, Effect, Track, TrackId};
+use fq_ui::{menu::MenuButton, tree::Key};
 
 use super::{file_tests::Folder, tests::Test, *};
 use crate::{actions::ActionId, compressor_panel::Parts, sound_history::HistoryPicture};
@@ -449,7 +449,7 @@ fn the_buttons_say_what_they_do_and_match_loudness_is_faint_until_there_is_sound
     let parts = c.parts();
     assert_eq!(
         help_over(&mut c, parts.listen).as_deref(),
-        Some("Hear only the sound that sets it off")
+        Some("Hear what sets it off Hear only the sound that sets it off")
     );
     assert_eq!(
         help_over(&mut c, parts.matching).as_deref(),
@@ -568,4 +568,104 @@ fn space_still_plays_after_a_press_of_listen() {
     c.t.key(Key::Space);
     assert!(c.t.studio.sound.is_playing());
     assert_eq!(listened(&c), Some(c.id));
+}
+
+/// A second track with this name.
+fn add_track(c: &mut With, name: &str) -> TrackId {
+    let song = c.t.studio.song();
+    let mut info = song.new_track_info();
+    info.name = name.into();
+    let track = Track::new(info, song.new_device_id());
+    let id = song.new_track_id();
+    c.t.studio.apply(Command::AddTrack(id, 1, Box::new(track)));
+    c.t.studio.history.end_step();
+    c.t.studio.show_sound();
+    c.look();
+    id
+}
+
+fn source_list(c: &With) -> &MenuButton {
+    c.t.studio.tree.get(c.parts().source).unwrap()
+}
+
+fn choose_source(c: &mut With, place: usize) {
+    let list = c.parts().source;
+    c.t.click_on(list);
+    c.t.key(Key::Home);
+    (0..place).for_each(|_| c.t.key(Key::Down));
+    c.t.key(Key::Enter);
+    c.look();
+}
+
+#[test]
+fn it_can_be_told_to_listen_to_another_track_by_keyboard() {
+    let mut c = With::new();
+    assert_eq!(source_list(&c).face(), Some("Listens to this track"));
+    let own = c.t.studio.tracks.chosen;
+    let kick = add_track(&mut c, "Kick");
+    let labels: Vec<_> = source_list(&c).items().iter().map(|i| i.label()).collect();
+    assert_eq!(labels, ["This track", "Kick"]);
+    choose_source(&mut c, 1);
+    assert_eq!(source_list(&c).face(), Some("Listens to Kick"));
+    assert_eq!(
+        c.t.studio.song().links().get(&c.id),
+        Some(&Chain::Track(kick))
+    );
+    // Deleting the track puts it back, and undo restores both.
+    c.t.studio.history.end_step();
+    c.t.studio.apply(Command::RemoveTrack(kick));
+    c.t.studio.history.end_step();
+    c.t.studio.show_sound();
+    assert_eq!(source_list(&c).face(), Some("Listens to this track"));
+    assert!(c.t.undo());
+    // Undo goes to the track that came back.
+    c.t.studio.tracks.chosen = own;
+    c.t.studio.show_sound();
+    c.look();
+    assert_eq!(source_list(&c).face(), Some("Listens to Kick"));
+    choose_source(&mut c, 0);
+    assert!(c.t.studio.song().links().is_empty());
+}
+
+#[test]
+fn duck_to_the_kick_listens_to_the_kick_in_one_step() {
+    let mut c = With::new();
+    let kick = add_track(&mut c, "Big kick");
+    let place = effect_presets(fq_devices::compressor::ID)
+        .iter()
+        .position(|preset| preset.name == "Duck to the kick")
+        .unwrap();
+    c.choose_setting(place);
+    assert_eq!(
+        c.t.studio.song().links().get(&c.id),
+        Some(&Chain::Track(kick))
+    );
+    assert_eq!(c.value(KEEP_HIGHS_OUT), Some(200.0));
+    assert!(c.t.undo());
+    assert!(c.t.studio.song().links().is_empty());
+    assert_eq!(c.value(KEEP_HIGHS_OUT), None);
+}
+
+#[test]
+fn the_card_fits_a_small_window() {
+    let mut c = With::new();
+    c.t.size = Size::new(640.0, 420.0);
+    c.look();
+    let parts = c.parts();
+    let mut widgets = vec![
+        parts.words,
+        parts.picture,
+        parts.listen,
+        parts.source,
+        parts.matching,
+    ];
+    widgets.extend(parts.cells.iter().map(|(_, id)| *id));
+    for id in widgets {
+        c.t.reach(id);
+        let area = c.t.studio.tree.rect(id);
+        assert!(area.w > 0.0 && area.h > 0.0, "{area:?}");
+        assert!(area.x >= 0.0 && area.x + area.w <= 640.0, "{area:?}");
+        assert!(area.y >= 0.0 && area.y + area.h <= 420.0, "{area:?}");
+    }
+    println!("picture {:?}", c.t.studio.tree.rect(parts.picture));
 }

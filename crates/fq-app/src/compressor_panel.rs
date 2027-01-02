@@ -1,14 +1,17 @@
 //! The compressor's card: a sentence that says what it does, the picture of the last four
-//! seconds, Listen and Match loudness, and two lines of dials.
+//! seconds, Hear what sets it off, what it listens to, Match loudness, and two lines of dials.
 
 use fq_devices::compressor::{
-    ATTACK, AUTO_RELEASE, ID, KEEP_BASS_OUT, LEVEL, LISTEN, RELEASE, STARTS_AT, STRENGTH,
+    ATTACK, AUTO_RELEASE, ID, KEEP_BASS_OUT, KEEP_HIGHS_OUT, LEVEL, LISTEN, RELEASE, STARTS_AT,
+    STRENGTH,
 };
+use fq_devices::effect_presets::effect_presets;
 use fq_engine::device::{DeviceDescriptor, ParameterDescriptor, ParameterId};
-use fq_model::{Command, DeviceId, Sound};
+use fq_model::{Chain, Command, DeviceId, Song, Sound};
 use fq_ui::{
     button::Button,
     dial::{ARROW, Dial},
+    menu::{MenuButton, MenuItem},
     tree::{Action, LayoutCtx, Size, Tree, WidgetId},
 };
 
@@ -21,17 +24,17 @@ use crate::{
 };
 
 /// The width of the card, and of the card of a low panel.
-const WIDTH: f32 = 360.0;
-const LOW_WIDTH: f32 = 600.0;
+const WIDTH: f32 = 416.0;
+const LOW_WIDTH: f32 = 624.0;
 /// Of the words, the picture and the buttons in a low panel.
-const LOW_COLUMN: f32 = 228.0;
+const LOW_COLUMN: f32 = 216.0;
 const SIDE: f32 = 16.0;
 const WORDS: f32 = 20.0;
 const BUTTONS: f32 = 28.0;
 const GAP: f32 = 8.0;
 /// The lowest picture that is still worth having above everything else.
 const LEAST_PICTURE: f32 = 76.0;
-const DIALS_ACROSS: usize = 4;
+const DIALS_ACROSS: usize = 5;
 /// Both lines of dials.
 const DIALS: f32 = 2.0 * CELL + GAP;
 /// The most that Match loudness turns Level, up or down, in dB.
@@ -40,6 +43,9 @@ const MOST_MATCHED_DB: f64 = 12.0;
 const LISTEN_HELP: &str = "Hear only the sound that sets it off";
 const MATCH_HELP: &str = "Set Level so that it is as loud as without the compressor";
 const NOT_YET: &str = "Play the song first";
+const LISTENS_HELP: &str = "Which sound makes it turn this one down, such as a kick drum";
+const OWN: &str = "This track";
+const DUCK: &str = "Duck to the kick";
 
 /// What a press on one of the buttons asks for.
 #[derive(Debug)]
@@ -55,6 +61,10 @@ pub struct Parts {
     pub words: WidgetId,
     pub picture: WidgetId,
     pub listen: WidgetId,
+    /// The list of what it can listen to.
+    pub source: WidgetId,
+    /// What each item of that list stands for.
+    sources: Vec<Option<Chain>>,
     pub matching: WidgetId,
     /// Each dial or list, with its name if that is a widget of its own.
     pub cells: Vec<(Option<WidgetId>, WidgetId)>,
@@ -65,7 +75,7 @@ pub struct Parts {
 }
 
 fn listen_button(on: bool) -> Button {
-    let button = Button::new("Listen")
+    let button = Button::new("Hear what sets it off")
         .width(f32::INFINITY)
         .about(LISTEN_HELP);
     if on { button.primary() } else { button }
@@ -105,6 +115,76 @@ fn attack(value: f64) -> String {
     }
 }
 
+fn highs(value: f64) -> String {
+    if value >= 20_000.0 {
+        "Off".into()
+    } else {
+        shown(value, "Hz", false)
+    }
+}
+
+/// The name of a track or a pad, as its own and as it reads in the list.
+fn names(song: &Song, chain: Chain) -> Option<(String, String)> {
+    match chain {
+        Chain::Track(id) => {
+            let name = song.track(id)?.info().name.clone();
+            Some((name.clone(), name))
+        }
+        Chain::Pad(id) => {
+            let (_, track) = (song.tracks()).find(|(_, t)| t.pads().any(|(pad, _)| pad == id))?;
+            let name = song.pad(id)?.info().name.clone();
+            let listed = format!("{name} on {}", track.info().name);
+            Some((name, listed))
+        }
+    }
+}
+
+/// What the effect can listen to, in the order of the list: its own track, the others, and
+/// the drum pads.
+fn sources(song: &Song, effect: DeviceId) -> Vec<Option<Chain>> {
+    let tracks = song.tracks().map(|(id, _)| Chain::Track(id));
+    let pads = song.tracks().flat_map(|(_, track)| track.pads());
+    let all = tracks.chain(pads.map(|(id, _)| Chain::Pad(id)));
+    let others = all.filter(|chain| song.can_listen(effect, *chain));
+    [None].into_iter().chain(others.map(Some)).collect()
+}
+
+/// Such as "Listens to Kick".
+fn listens_to(song: &Song, effect: DeviceId) -> String {
+    let link = song.links().get(&effect).copied();
+    let name = link.and_then(|chain| names(song, chain));
+    let name = name.map_or_else(|| "this track".into(), |(name, _)| name);
+    format!("Listens to {name}")
+}
+
+/// Choosing "Duck to the kick" also has the compressor listen to the kick, if it listens to
+/// its own track and the song has a drum pad or a track with "kick" in its name.
+pub fn listen_to_the_kick(song: &Song, edits: &mut Vec<Command>) {
+    let duck = effect_presets(ID).iter().find(|p| p.name == DUCK);
+    let chosen = edits.iter().find_map(|edit| match *edit {
+        Command::SetPreset(effect, Some(preset)) => {
+            let is_duck = duck.is_some_and(|duck| duck.id.0 == preset.0);
+            let effect_is = song.effect(effect).is_some_and(|e| e.kind() == ID);
+            (is_duck && effect_is).then_some(effect)
+        }
+        _ => None,
+    });
+    let Some(effect) = chosen else { return };
+    if song.links().contains_key(&effect) {
+        return;
+    }
+    let pads = song.tracks().flat_map(|(_, track)| track.pads());
+    let pads = pads.map(|(id, _)| Chain::Pad(id));
+    let all = pads.chain(song.tracks().map(|(id, _)| Chain::Track(id)));
+    let mut kicks = all.filter(|chain| {
+        let name = names(song, *chain);
+        name.is_some_and(|(name, _)| name.to_lowercase().contains("kick"))
+    });
+    if let Some(kick) = kicks.find(|kick| song.can_listen(effect, *kick)) {
+        edits.push(Command::SetListens(effect, Some(kick)));
+    }
+}
+
 fn bass(value: f64) -> String {
     if value <= 20.0 {
         "Off".into()
@@ -120,6 +200,7 @@ fn own_words(id: ParameterId) -> Option<fn(f64) -> String> {
         STRENGTH => Some(ratio),
         ATTACK => Some(attack),
         KEEP_BASS_OUT => Some(bass),
+        KEEP_HIGHS_OUT => Some(highs),
         _ => None,
     }
 }
@@ -154,6 +235,8 @@ impl Parts {
         let words = tree.add(card, Label::heading(""));
         let picture = tree.add(card, HistoryPicture::default());
         let listen = tree.add(card, listen_button(false));
+        let source = MenuButton::new("Listen to", Vec::new()).about(LISTENS_HELP);
+        let source = tree.add(card, source.width(f32::INFINITY));
         let matching = tree.add(card, match_button(false));
         // Listen is a button, and songs never store it.
         let parameters = device.parameters.iter().filter(|p| p.id != LISTEN);
@@ -167,6 +250,8 @@ impl Parts {
             words,
             picture,
             listen,
+            source,
+            sources: Vec::new(),
             matching,
             cells: cells.collect(),
             listening: false,
@@ -186,6 +271,46 @@ impl Parts {
         let release = shown.controls.iter().find(|c| c.parameter.id == RELEASE);
         changed |= release.is_some_and(|release| release.set_faint(tree, is_auto));
         changed
+    }
+
+    /// Makes the list agree with the song. Returns whether anything changed.
+    pub fn show_source(&mut self, tree: &mut Tree, song: &Song, effect: DeviceId) -> bool {
+        self.sources = sources(song, effect);
+        let link = song.links().get(&effect).copied();
+        let items = self.sources.iter().map(|source| {
+            let name = source.and_then(|chain| names(song, chain));
+            let name = name.map_or_else(|| OWN.into(), |(_, listed)| listed);
+            MenuItem::new(name).ticked(*source == link)
+        });
+        let items: Vec<_> = items.collect();
+        let face = listens_to(song, effect);
+        let list = tree.get_mut::<MenuButton>(self.source);
+        let list = list.expect("this widget is a list");
+        let mut changed = false;
+        if list.items() != items {
+            list.set_items(items);
+            changed = true;
+        }
+        if list.face() != Some(&face) {
+            list.set_face(face);
+            changed = true;
+        }
+        changed
+    }
+
+    /// The edit that a choice in the list asks for.
+    pub fn choose_source(
+        &self,
+        id: WidgetId,
+        action: &Action,
+        device: DeviceId,
+    ) -> Option<Command> {
+        let Action::Chosen(item) = *action else {
+            return None;
+        };
+        (id == self.source).then_some(())?;
+        let source = self.sources.get(item)?;
+        Some(Command::SetListens(device, *source))
     }
 
     /// Makes Listen blue while it is on. Returns whether that is a change.
@@ -257,10 +382,11 @@ impl Parts {
     /// Puts everything in place, in a card with this much room below its top line. Returns
     /// the width of the card.
     pub fn lay_out(&self, ctx: &mut LayoutCtx, top: f32, inside: f32) -> f32 {
-        let stacked = inside - (WORDS + GAP + GAP + BUTTONS + GAP + DIALS);
+        const ROWS: f32 = 2.0 * BUTTONS + GAP;
+        let stacked = inside - (WORDS + GAP + GAP + ROWS + GAP + DIALS);
         let is_low = stacked < LEAST_PICTURE;
         let (width, column, picture) = if is_low {
-            let picture = inside - (WORDS + GAP + GAP + BUTTONS);
+            let picture = inside - (WORDS + GAP + GAP + ROWS);
             (LOW_WIDTH, LOW_COLUMN, picture.max(0.0))
         } else {
             (WIDTH, WIDTH - 2.0 * SIDE, stacked)
@@ -270,9 +396,11 @@ impl Parts {
         y += WORDS + GAP;
         drop_in(ctx, self.picture, Size::new(column, picture), SIDE, y);
         y += picture + GAP;
+        drop_in(ctx, self.listen, Size::new(column, BUTTONS), SIDE, y);
+        y += BUTTONS + GAP;
         let button = (column - GAP) / 2.0;
         let size = Size::new(button, BUTTONS);
-        drop_in(ctx, self.listen, size, SIDE, y);
+        drop_in(ctx, self.source, size, SIDE, y);
         drop_in(ctx, self.matching, size, SIDE + button + GAP, y);
         let (left, room, mut y) = if is_low {
             let left = SIDE + LOW_COLUMN + SIDE;

@@ -498,6 +498,9 @@ impl EffectCard {
             value.map_or(parameter.default_value(), |(_, value)| *value)
         };
         if let Some(parts) = &self.compressor {
+            if let Some(edit) = parts.choose_source(id, action, effect) {
+                return vec![edit];
+            }
             let shown = (&self.shown, sound);
             let edit = parts.respond(id, action, shown, effect, |id| {
                 self.shown.parameter(id).map(usual)
