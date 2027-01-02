@@ -127,6 +127,14 @@ impl Widget for PianoRoll {
                 let tick = self.place(ctx.size(), point).1.floor() as i64;
                 self.point_out(under, tick, true);
             }
+            Event::SecondaryDown { point, .. }
+                if !self.is_dragging()
+                    && self.chord_name_at(ctx.size().area(), point).is_some() =>
+            {
+                if let Some(ids) = self.chord_name_at(ctx.size().area(), point) {
+                    self.ask_about(ids, point);
+                }
+            }
             Event::SecondaryDown { point, modifiers } => {
                 let (row, tick) = self.place(ctx.size(), point);
                 let pitch = usize::try_from(row).ok();

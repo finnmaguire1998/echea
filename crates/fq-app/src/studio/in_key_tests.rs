@@ -1,5 +1,6 @@
 //! Playing in key, chords with one key, and finding the key, in the window.
 
+use fq_devices::drum_kit;
 use fq_model::{Key as SongKey, Scale};
 use fq_platform::midi::{MidiEvent, MidiMessage, MidiSourceId};
 
@@ -193,4 +194,57 @@ fn a_popup_of_keys_fits_the_smallest_window() {
         menu.x + menu.w <= 640.0 && menu.y + menu.h <= 420.0,
         "{menu:?}"
     );
+}
+
+#[test]
+fn two_keyboards_can_hold_the_same_note() {
+    let shared = std::sync::Arc::new(Shared::default());
+    let mut translator = Translator::new(shared);
+    let mut sent = Vec::new();
+    let on = MidiMessage::NoteOn {
+        channel: 0,
+        note: 60,
+        velocity: 90,
+    };
+    let off = MidiMessage::NoteOff {
+        channel: 0,
+        note: 60,
+    };
+    for (source, message) in [(1, on), (2, on), (1, off), (2, off)] {
+        let event = MidiEvent {
+            source: MidiSourceId(source),
+            time_nanos: 0,
+            message,
+        };
+        translator.translate(event, |note| sent.push(note));
+    }
+    let mut held = std::collections::HashSet::new();
+    for note in sent {
+        match note.action {
+            fq_engine::player::LiveAction::Start { .. } => assert!(held.insert(note.key)),
+            _ => {
+                held.remove(&note.key);
+            }
+        }
+    }
+    assert!(held.is_empty(), "{held:?}");
+}
+
+#[test]
+fn drum_tracks_do_not_count_towards_the_key() {
+    let mut t = Test::new();
+    for (step, pitch) in (0..).zip([60, 62, 64, 65, 67]) {
+        t.click(pitch, step * 2);
+    }
+    assert!(!t.studio.likely_keys().is_empty());
+    t.studio
+        .run(ActionId::AddTrack(drum_kit::ID), false, &mut t.text);
+    t.studio.layout(t.size, &mut t.text);
+    let before = t.studio.likely_keys();
+    // Hits on pitches that are not in C major.
+    for (step, pitch) in (0..).zip([42, 46, 49]) {
+        t.click(pitch, step);
+    }
+    assert!(!t.notes().is_empty());
+    assert_eq!(t.studio.likely_keys(), before);
 }

@@ -57,27 +57,133 @@ pub struct Found {
     pub spread: Spread,
 }
 
-/// Reads the chord that these notes make, if it is clear which.
+/// Whether the lowest note is a bass under the chord: one that the chord also has higher up.
+fn has_bass(pitches: &[u8]) -> bool {
+    let Some((lowest, above)) = pitches.split_first() else {
+        return false;
+    };
+    above
+        .iter()
+        .any(|pitch| pitch > lowest && pitch % 12 == lowest % 12)
+}
+
+/// Reads the chord that these notes make, if it is clear which. Its shape is that of the
+/// notes above the bass, if there is one.
 pub fn read(notes: &[Note]) -> Option<Found> {
-    let pitches = notes.iter().map(|note| note.pitch);
-    let chord = Chord::of(pitches.clone())?;
-    let lowest = pitches.clone().min()?;
-    let highest = pitches.max()?;
+    let mut pitches: Vec<_> = notes.iter().map(|note| note.pitch).collect();
+    pitches.sort_unstable();
+    let chord = Chord::of(pitches.iter().copied())?;
+    let upper = &pitches[usize::from(has_bass(&pitches))..];
+    let lowest = *upper.first()?;
     let above = (lowest % 12 + 12 - chord.root) % 12;
     let intervals = chord.kind.intervals();
     let inversion = intervals.iter().position(|step| step % 12 == above);
-    let widest = intervals.last().copied().unwrap_or(0);
-    // Packed together, a chord spans less than the octave above its own width.
-    let spread = if highest - lowest > widest.max(12) {
+    let inversion = inversion.unwrap_or(0);
+    // Each of the chord's notes where it first comes.
+    let mut classes = 0u16;
+    let mut highest = lowest;
+    for &pitch in upper {
+        if classes & (1 << (pitch % 12)) == 0 {
+            classes |= 1 << (pitch % 12);
+            highest = pitch;
+        }
+    }
+    let close = chord.voicing(0, inversion, Spread::Close)?;
+    let width = close.pitches().last()? - close.pitches().first()?;
+    let spread = if highest - lowest > width {
         Spread::Open
     } else {
         Spread::Close
     };
     Some(Found {
         chord,
-        inversion: inversion.unwrap_or(0) as u8,
+        inversion: inversion as u8,
         spread,
     })
+}
+
+/// Which note of a chord one is: its root, third, fifth, seventh or ninth. A second or a
+/// fourth stands where the third would be.
+fn part(interval: u8) -> u8 {
+    match interval {
+        0 => 1,
+        1..=5 => 3,
+        6..=8 => 5,
+        9..=11 => 7,
+        _ => 9,
+    }
+}
+
+/// The notes of a chord as another kind on the same root. Each keeps its octave, length and
+/// loudness. A note that the new kind has no use for goes, and one that it adds goes on top.
+fn as_kind(old: &[(NoteId, Note)], found: Found, kind: ChordKind) -> Vec<(Option<NoteId>, Note)> {
+    let root = found.chord.root;
+    let was = found.chord.kind.intervals();
+    let mut notes = Vec::new();
+    for &(id, note) in old {
+        let above = (note.pitch % 12 + 12 - root) % 12;
+        let Some(&from) = was.iter().find(|step| *step % 12 == above) else {
+            continue;
+        };
+        let to = kind.intervals().iter().find(|to| part(**to) == part(from));
+        let Some(&to) = to else {
+            continue;
+        };
+        let pitch = i16::from(note.pitch) + i16::from(to % 12) - i16::from(from % 12);
+        if let Ok(pitch) = u8::try_from(pitch) {
+            notes.push((Some(id), Note { pitch, ..note }));
+        }
+    }
+    let Some(&(_, highest)) = old.last() else {
+        return notes;
+    };
+    let mut top = highest.pitch;
+    for &to in kind.intervals() {
+        if was.iter().any(|from| part(*from) == part(to)) {
+            continue;
+        }
+        let class = (root + to % 12) % 12;
+        let pitch = top + 1 + (class + 12 - (top + 1) % 12) % 12;
+        notes.push((None, Note { pitch, ..highest }));
+        top = pitch;
+    }
+    notes
+}
+
+/// The notes of a chord in another shape. Each note of the chord keeps its length and
+/// loudness, and a bass stays where it is. `None` if a note would be past the highest pitch.
+fn reshaped(old: &[(NoteId, Note)], found: Found) -> Option<Vec<(Option<NoteId>, Note)>> {
+    let pitches: Vec<_> = old.iter().map(|(_, note)| note.pitch).collect();
+    let (bass, upper) = old.split_at(usize::from(has_bass(&pitches)));
+    let lowest = upper.first()?.1.pitch;
+    // The root at or below the lowest of them, and above the bass.
+    let below = (lowest % 12 + 12 - found.chord.root) % 12;
+    let mut root = lowest.checked_sub(below).unwrap_or(lowest);
+    if bass.first().is_some_and(|(_, bass)| root <= bass.pitch) {
+        root += 12;
+    }
+    let inversion = usize::from(found.inversion);
+    let voicing = found.chord.voicing(root, inversion, found.spread)?;
+    let mut left = upper.to_vec();
+    let mut notes: Vec<_> = bass.iter().map(|&(id, note)| (Some(id), note)).collect();
+    for &pitch in voicing.pitches() {
+        let same = left.iter().position(|(_, n)| n.pitch % 12 == pitch % 12);
+        let (id, note) = match same {
+            Some(at) => {
+                let (id, note) = left.remove(at);
+                (Some(id), note)
+            }
+            None => (None, upper.first()?.1),
+        };
+        notes.push((id, Note { pitch, ..note }));
+    }
+    // Notes that double others stay, unless the chord now has a note there.
+    for (id, note) in left {
+        if notes.iter().all(|(_, new)| new.pitch != note.pitch) {
+            notes.push((Some(id), note));
+        }
+    }
+    Some(notes)
 }
 
 impl PianoRoll {
@@ -141,8 +247,11 @@ impl PianoRoll {
 
     /// The same for the chord after the one that is being tried, by keyboard.
     pub(super) fn try_next_chord(&mut self) {
-        let next = self.shape.tried.map_or(0, |degree| (degree + 1) % 7);
-        self.try_chord(next);
+        match self.shape.tried {
+            // After the last, back to the chord of the row that is clicked.
+            Some(6) => self.shape.tried = None,
+            tried => self.try_chord(tried.map_or(0, |degree| degree + 1)),
+        }
     }
 
     /// The notes that placing a chord here would add. None if it cannot go here.
@@ -193,61 +302,60 @@ impl PianoRoll {
         there.copied().collect()
     }
 
-    /// The chord that these notes make now.
+    /// The chord that these notes make now. They must all start together.
     pub fn chord_of(&self, ids: &[NoteId]) -> Option<Found> {
         let notes: Vec<_> = self
             .still_there(ids)
             .iter()
             .map(|(_, note)| *note)
             .collect();
+        let start = notes.first()?.start;
+        if notes.iter().any(|note| note.start != start) {
+            return None;
+        }
         read(&notes)
     }
 
     /// Changes the chord that these notes make, as one step. The notes keep their times.
     pub fn change_chord(&mut self, ids: &[NoteId], change: ChordChange) {
-        let old = self.still_there(ids);
+        let mut old = self.still_there(ids);
+        old.sort_by_key(|(_, note)| note.pitch);
         let Some(mut found) = self.chord_of(ids) else {
             return;
         };
-        match change {
-            ChordChange::Kind(kind) => found.chord.kind = kind,
-            ChordChange::Inversion(inversion) => found.inversion = inversion,
+        let new = match change {
+            ChordChange::Kind(kind) => Some(as_kind(&old, found, kind)),
+            ChordChange::Inversion(inversion) => {
+                found.inversion = inversion;
+                reshaped(&old, found)
+            }
             ChordChange::Spread => {
                 found.spread = match found.spread {
                     Spread::Close => Spread::Open,
                     Spread::Open => Spread::Close,
                 };
+                reshaped(&old, found)
             }
+        };
+        let (Some(new), Some(clip)) = (new, self.clip) else {
+            return;
+        };
+        if new.iter().any(|(_, note)| note.pitch > fq_model::MIDI_MAX) {
+            return;
         }
-        let Some(lowest) = old.iter().map(|(_, note)| note.pitch).min() else {
-            return;
-        };
-        // The root at or below the lowest note that there was.
-        let below = (lowest % 12 + 12 - found.chord.root) % 12;
-        let root = lowest.checked_sub(below).unwrap_or(lowest);
-        let inversion = usize::from(found.inversion);
-        let Some(voicing) = found.chord.voicing(root, inversion, found.spread) else {
-            return;
-        };
-        let mut old = old;
-        old.sort_by_key(|(_, note)| note.pitch);
-        let Some((_, model)) = old.first().copied() else {
-            return;
-        };
-        let new_ids = (self.new_id.number()..).map(NoteId::new);
-        let ids = old.iter().map(|(id, _)| *id).chain(new_ids);
-        let notes = voicing
-            .pitches()
+        let mut new_ids = (self.new_id.number()..).map(NoteId::new);
+        let placed: Vec<_> = new
+            .into_iter()
+            .filter_map(|(id, note)| Some((id.or_else(|| new_ids.next())?, note)))
+            .collect();
+        let gone: BTreeSet<_> = old
             .iter()
-            .map(|&pitch| Note { pitch, ..model });
-        let placed: Vec<_> = ids.zip(notes).collect();
-        let gone: BTreeSet<_> = old.iter().skip(placed.len()).map(|(id, _)| *id).collect();
+            .map(|(id, _)| *id)
+            .filter(|id| placed.iter().all(|(kept, _)| kept != id))
+            .collect();
         let rest = self.notes.iter().filter(|(id, _)| !gone.contains(id));
         let rest: Vec<_> = rest.copied().collect();
         let mut commands: Vec<_> = gone.iter().map(|id| Command::RemoveNote(*id)).collect();
-        let Some(clip) = self.clip else {
-            return;
-        };
         commands.extend(note_edits::place(clip, &rest, self.length, &placed));
         if !self.has_room(&commands) {
             return;

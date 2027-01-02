@@ -174,8 +174,17 @@ mod tests {
 
     #[test]
     fn longer_notes_count_for_more() {
-        // F♯ held for long outweighs a short F.
-        let history = tune(&[(67, 2), (65, 1), (66, 8), (62, 2), (71, 2), (67, 2)]);
+        // F♯ held for long outweighs a short F that is played more often.
+        let history = tune(&[
+            (67, 2),
+            (65, 1),
+            (65, 1),
+            (65, 1),
+            (66, 8),
+            (62, 2),
+            (71, 2),
+            (67, 2),
+        ]);
         assert_eq!(names(&history)[0], "G major");
     }
 

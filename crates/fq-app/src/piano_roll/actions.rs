@@ -145,7 +145,10 @@ impl PianoRoll {
             NoteAction::Quantise => self.quantise(),
             NoteAction::OpenUp => self.open_up(),
             NoteAction::MarkCrowded => self.marks_crowded = !self.marks_crowded,
-            NoteAction::Chords => self.chord_mode = !self.chord_mode,
+            NoteAction::Chords => {
+                self.chord_mode = !self.chord_mode;
+                self.shape.tried = None;
+            }
             NoteAction::ChordSize => {
                 self.shape.size = if self.shape.size >= 5 {
                     3

@@ -1,12 +1,12 @@
 //! Placing, naming and changing whole chords in the note view.
 
 use fq_model::ChordKind;
-use fq_ui::tree::{Event, Key};
+use fq_ui::tree::{Event, Key, Modifiers};
 
 use super::tests::Test;
 use crate::{
     actions::{ActionId, KeyChoice},
-    piano_roll::{NoteAction, PianoRoll},
+    piano_roll::{ChordChange, NoteAction, PianoRoll},
 };
 
 fn act(t: &mut Test, action: ActionId) {
@@ -154,4 +154,71 @@ fn a_chord_tried_from_the_row_is_heard_and_is_what_the_next_click_places() {
     t.click(60, 0);
     assert_eq!(pitches(&t), [62, 65, 69]);
     assert_eq!(named(&t), ["Dm"]);
+}
+
+fn change(t: &mut Test, kind: ChordKind) {
+    t.studio.history.end_step();
+    t.studio.note_step = None;
+    let ids: Vec<_> = t.studio.song().notes().map(|(id, _)| id).collect();
+    let roll = t.studio.tree.get_mut::<PianoRoll>(t.studio.ids.roll);
+    roll.expect("the roll")
+        .change_chord(&ids, ChordChange::Kind(kind));
+    t.studio.edit_notes();
+    t.studio.refresh();
+    t.studio.layout(t.size, &mut t.text);
+}
+
+#[test]
+fn a_bass_note_under_a_chord_stays_when_the_chord_changes() {
+    let mut t = Test::new();
+    for pitch in [48, 60, 64, 67] {
+        t.click(pitch, 0);
+    }
+    change(&mut t, ChordKind::Minor);
+    assert_eq!(pitches(&t), [48, 60, 63, 67]);
+    change(&mut t, ChordKind::Minor7);
+    assert_eq!(pitches(&t), [48, 60, 63, 67, 70]);
+    change(&mut t, ChordKind::Major);
+    assert_eq!(pitches(&t), [48, 60, 64, 67]);
+}
+
+#[test]
+fn notes_at_different_times_are_not_changed_as_one_chord() {
+    let mut t = Test::new();
+    for (step, pitch) in [(0, 60), (2, 64), (4, 67)] {
+        t.click(pitch, step);
+    }
+    note(&mut t, NoteAction::ChooseAll);
+    let before = t.notes();
+    assert!(!t.usable().contains(&NoteAction::ChangeChord));
+    change(&mut t, ChordKind::Minor);
+    assert_eq!(t.notes(), before);
+}
+
+#[test]
+fn trying_past_the_last_chord_goes_back_to_the_clicked_row() {
+    let mut t = placing();
+    for _ in 0..8 {
+        note(&mut t, NoteAction::ChordTry);
+    }
+    t.click(64, 0);
+    assert_eq!(pitches(&t), [64, 67, 71]);
+}
+
+#[test]
+fn a_name_takes_no_click_while_chords_are_not_being_placed() {
+    let mut t = placing();
+    t.click(60, 0);
+    note(&mut t, NoteAction::Chords);
+    let (_, point) = names(&t)[0].clone();
+    t.down(point);
+    t.send(Event::PointerUp { point });
+    t.studio.layout(t.size, &mut t.text);
+    assert!(t.studio.tree.popup().is_none());
+    // A right click still opens its menu.
+    t.send(Event::SecondaryDown {
+        point,
+        modifiers: Modifiers::default(),
+    });
+    assert!(t.studio.tree.popup().is_some());
 }

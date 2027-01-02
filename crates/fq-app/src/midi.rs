@@ -106,14 +106,18 @@ pub struct Shared {
     pub chord: AtomicU32,
 }
 
+/// The most notes that can be held at once and still be remembered.
+const MOST_HELD: usize = 256;
+
 /// Turns what a keyboard plays into live notes, as the song's key and the choices for
 /// playing in it say. It remembers what each held key started, so that letting go ends
 /// that, even after the choices have changed. It does not allocate once made.
 pub struct Translator {
     shared: Arc<Shared>,
     player: Player,
-    /// How many voices each held note has, by channel and note. 0 while it is up.
-    voices: Box<[u8; 16 * 128]>,
+    /// The first key and the number of voices of each note that is held, on any keyboard.
+    /// A place with no voices is free.
+    held: Box<[(u64, u8); MOST_HELD]>,
 }
 
 impl Translator {
@@ -121,7 +125,7 @@ impl Translator {
         Self {
             shared,
             player: Player::default(),
-            voices: Box::new([0; 16 * 128]),
+            held: Box::new([(0, 0); MOST_HELD]),
         }
     }
 
@@ -136,15 +140,24 @@ impl Translator {
             }
             _ => return send(note),
         };
-        let held = &mut self.voices[usize::from(channel) * 128 + usize::from(pressed)];
         let key = |voice| voice_key(event.source, channel, pressed, voice);
+        let first = key(0).0;
+        let held = self.held.iter_mut();
+        let mut place = held.filter(|(of, voices)| *of == first && *voices > 0);
+        let place = place.next();
+        let start = matches!(note.action, LiveAction::Start { .. });
         // A key that is pressed again without coming up lets go first.
-        for voice in 0..std::mem::take(held) {
-            send(LiveNote {
-                key: key(voice),
-                action: LiveAction::End,
-                ..note
-            });
+        if let Some((_, voices)) = place {
+            for voice in 0..std::mem::take(voices) {
+                send(LiveNote {
+                    key: key(voice),
+                    action: LiveAction::End,
+                    ..note
+                });
+            }
+        } else if !start {
+            // It may be a note that there was no room to remember.
+            return send(note);
         }
         let LiveAction::Start { velocity, .. } = note.action else {
             return;
@@ -155,13 +168,17 @@ impl Translator {
             let last = degree as u32 + 1;
             self.shared.chord.store(last, Ordering::Relaxed);
         }
+        let Some(free) = self.held.iter_mut().find(|(_, voices)| *voices == 0) else {
+            return send(note);
+        };
+        free.0 = first;
         for (voice, &pitch) in (0..).zip(voicing.pitches()) {
             send(LiveNote {
                 key: key(voice),
                 action: LiveAction::Start { pitch, velocity },
                 ..note
             });
-            *held = voice + 1;
+            free.1 = voice + 1;
         }
     }
 }

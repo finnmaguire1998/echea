@@ -235,20 +235,25 @@ impl Chord {
         }
     }
 
-    /// The notes of the chord with its root at or above `low`. Each inversion moves the
-    /// lowest note up an octave. `None` if a note would be past the highest pitch.
+    /// The notes of the chord with its root at or above `low`. Each inversion puts the next
+    /// note of the chord at the bottom, and the others close above it. `None` if a note
+    /// would be past the highest pitch.
     pub fn voicing(self, low: u8, inversion: usize, spread: Spread) -> Option<Voicing> {
         let root = u16::from(low) + u16::from((self.root + 12 - low % 12) % 12);
         let intervals = self.kind.intervals();
         let mut pitches = [0u16; MOST];
         let pitches = &mut pitches[..intervals.len()];
+        let inversion = inversion % intervals.len();
+        let lowest = u16::from(intervals[inversion] % 12);
         for (pitch, interval) in pitches.iter_mut().zip(intervals) {
-            *pitch = root + u16::from(*interval);
+            let interval = u16::from(*interval);
+            *pitch = root
+                + match inversion {
+                    0 => interval,
+                    _ => lowest + (interval + 24 - lowest) % 12,
+                };
         }
-        for _ in 0..inversion % intervals.len() {
-            pitches[0] += 12;
-            pitches.sort_unstable();
-        }
+        pitches.sort_unstable();
         if spread == Spread::Open {
             for pitch in pitches.iter_mut().skip(1).step_by(2) {
                 *pitch += 12;
@@ -341,5 +346,17 @@ mod tests {
         let g = Chord::new(7, ChordKind::Major).voicing(60, 0, Spread::Close);
         assert_eq!(g.map(|g| g.pitches()[0]), Some(67));
         assert_eq!(c.voicing(124, 0, Spread::Close), None);
+    }
+
+    #[test]
+    fn every_inversion_has_its_own_note_at_the_bottom() {
+        for kind in ChordKind::ALL {
+            let chord = Chord::new(0, kind);
+            for (inversion, interval) in kind.intervals().iter().enumerate() {
+                let voicing = chord.voicing(60, inversion, Spread::Close).unwrap();
+                let bottom = voicing.pitches()[0] % 12;
+                assert_eq!(bottom, interval % 12, "{kind:?} {inversion}");
+            }
+        }
     }
 }

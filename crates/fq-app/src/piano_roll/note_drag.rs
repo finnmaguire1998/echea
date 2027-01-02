@@ -218,6 +218,7 @@ impl PianoRoll {
             return self.try_chord(degree);
         }
         if !held.shift
+            && self.places_chords()
             && let Some(ids) = self.chord_name_at(size.area(), point)
         {
             return self.ask_about(ids, point);
