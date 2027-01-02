@@ -1,0 +1,249 @@
+//! Locked tracks and clips, and a copy of a track without its clips.
+
+use fq_devices::drum_kit;
+use fq_model::{Clip, ClipId, Command, Song, TrackId};
+use fq_time::bar_start;
+
+use super::{context_tests::names, tests::Test, *};
+use crate::{actions::ActionId, track_list::Choice};
+
+const LOCK: ActionId = ActionId::Track(Choice::Lock);
+const EMPTY: ActionId = ActionId::Track(Choice::DuplicateEmpty);
+const LOCKED: &str = "“Track 1” is locked. Right-click it to unlock it.";
+
+fn run(t: &mut Test, action: ActionId) {
+    t.studio.run(action, false, &mut t.text);
+    t.studio.refresh();
+    t.studio.layout(t.size, &mut t.text);
+}
+
+fn first(t: &Test) -> TrackId {
+    t.studio.track_at(0).unwrap()
+}
+
+fn clip(t: &Test) -> ClipId {
+    let track = t.studio.song().track(first(t)).unwrap();
+    track.clips().next().unwrap().0
+}
+
+/// What a lock protects: the locked track's name, colour and clips, or else the locked clip.
+fn protected(song: &Song, whole_track: bool) -> (String, u8, Vec<(ClipId, Clip)>) {
+    let (_, track) = song
+        .tracks()
+        .find(|(id, _)| *id == TrackId::new(0))
+        .expect("the locked track is still there");
+    let info = track.info();
+    let clips = track
+        .clips()
+        .filter(|(id, _)| whole_track || *id == ClipId::new(0))
+        .map(|(id, clip)| (id, clip.clone().with_lock(false)));
+    let clips = clips.collect();
+    match whole_track {
+        true => (info.name.clone(), info.color, clips),
+        false => (String::new(), 0, clips),
+    }
+}
+
+/// Two notes on a track, and another track below.
+fn two_tracks() -> Test {
+    let mut t = Test::new();
+    t.click(60, 0);
+    t.click(64, 4);
+    run(&mut t, ActionId::AddTrack(drum_kit::ID));
+    t.studio.choose_place(0, &mut t.text);
+    t.studio.refresh();
+    t.studio.layout(t.size, &mut t.text);
+    t
+}
+
+#[test]
+fn no_action_changes_a_locked_track_or_clip() {
+    for whole_track in [true, false] {
+        for on_timeline in [true, false] {
+            for action in crate::actions::all() {
+                // These replace the song, take the lock off or take back what was done before it.
+                // Sounds can still change, and there are a great many of them.
+                if matches!(
+                    action,
+                    ActionId::Preset(_)
+                        | ActionId::Undo
+                        | ActionId::Redo
+                        | ActionId::New
+                        | ActionId::Open
+                        | ActionId::StartBlank
+                        | ActionId::LockClips
+                        | LOCK
+                ) {
+                    continue;
+                }
+                let mut t = two_tracks();
+                let (track, clip) = (first(&t), clip(&t));
+                assert_eq!(clip, ClipId::new(0));
+                run(&mut t, ActionId::Note(NoteAction::ChooseAll));
+                run(&mut t, ActionId::Note(NoteAction::Copy));
+                let lock = match whole_track {
+                    true => Command::LockTrack(track, true),
+                    false => Command::LockClip(clip, true),
+                };
+                t.studio.apply(lock);
+                t.studio.history.end_step();
+                let before = protected(t.studio.song(), whole_track);
+                if on_timeline {
+                    t.studio.select_clips(Some(clip), vec![clip], &mut t.text);
+                    let timeline = t.studio.tracks.list.chosen_clips(&t.studio.tree);
+                    t.studio.focus(timeline, &mut t.text);
+                } else {
+                    t.studio.focus(t.studio.ids.roll, &mut t.text);
+                }
+                run(&mut t, action);
+                let now = protected(t.studio.song(), whole_track);
+                assert_eq!(now, before, "{action:?} {whole_track} {on_timeline}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_status_line_says_what_is_locked_and_the_mix_still_works() {
+    let mut t = two_tracks();
+    run(&mut t, LOCK);
+    assert!(t.studio.song().track(first(&t)).unwrap().is_locked());
+    run(&mut t, ActionId::Track(Choice::Delete));
+    assert_eq!(t.status(), LOCKED);
+    assert_eq!(t.studio.song().tracks().count(), 2);
+    run(&mut t, ActionId::MuteTrack);
+    assert!(t.studio.song().track(first(&t)).unwrap().info().muted);
+    run(&mut t, LOCK);
+    assert!(!t.studio.song().track(first(&t)).unwrap().is_locked());
+    run(&mut t, ActionId::Track(Choice::Delete));
+    assert_eq!(t.studio.song().tracks().count(), 1);
+}
+
+#[test]
+fn clips_are_locked_from_their_menu_and_by_name() {
+    let mut t = two_tracks();
+    let clip = clip(&t);
+    let point = t.row_point(0, bar_start(1));
+    t.secondary(point);
+    t.choose_context("Lock");
+    assert!(t.studio.song().clip(clip).unwrap().is_locked());
+    t.secondary(point);
+    t.choose_context("Delete");
+    assert_eq!(t.status(), LOCKED);
+    assert!(t.studio.song().clip(clip).is_some());
+    t.secondary(point);
+    t.choose_context("Unlock");
+    assert!(!t.studio.song().clip(clip).unwrap().is_locked());
+    run(&mut t, ActionId::LockClips);
+    assert!(t.studio.song().clip(clip).unwrap().is_locked());
+    run(&mut t, ActionId::Undo);
+    assert!(!t.studio.song().clip(clip).unwrap().is_locked());
+}
+
+#[test]
+fn several_clips_of_which_some_are_locked_stay_where_they_are() {
+    let mut t = two_tracks();
+    let one = clip(&t);
+    let drums = t.studio.track_at(1).unwrap();
+    let other = t
+        .studio
+        .song()
+        .track(drums)
+        .unwrap()
+        .clips()
+        .next()
+        .unwrap()
+        .0;
+    t.studio.apply(Command::LockClip(one, true));
+    let before = t.studio.song().clone();
+    t.studio
+        .select_clips(Some(other), vec![one, other], &mut t.text);
+    t.studio.clip_action(NoteAction::Delete, &mut t.text);
+    t.studio.refresh();
+    t.studio.layout(t.size, &mut t.text);
+    assert_eq!(*t.studio.song(), before);
+    assert_eq!(
+        t.status(),
+        "1 of the chosen clips is locked, so nothing changed."
+    );
+}
+
+#[test]
+fn recording_does_not_start_on_a_locked_track() {
+    let mut t = two_tracks();
+    run(&mut t, LOCK);
+    run(&mut t, ActionId::Record);
+    assert!(!t.studio.live.is_recording());
+    assert_eq!(t.status(), LOCKED);
+}
+
+#[test]
+fn both_ways_to_duplicate_are_offered_and_the_menu_says_lock_or_unlock() {
+    let mut t = two_tracks();
+    let [x, y] = t.row_point(0, 0);
+    let _ = x;
+    let name = t.studio.tree.rect(t.studio.tracks.list.controls(0)[0]);
+    let point = [name.x + name.w / 2.0, y];
+    t.secondary(point);
+    assert_eq!(
+        names(&t),
+        [
+            "Rename",
+            "Duplicate track",
+            "Duplicate without clips",
+            "-",
+            "Mute",
+            "Lock",
+            "-",
+            "(Move up)",
+            "Move down",
+            "-",
+            "Delete"
+        ]
+    );
+    t.choose_context("Lock");
+    t.secondary(point);
+    assert!(names(&t).contains(&"Unlock".to_owned()));
+}
+
+#[test]
+fn a_copy_without_parts_is_ready_to_play_over() {
+    let mut t = two_tracks();
+    run(&mut t, ActionId::MuteTrack);
+    run(&mut t, LOCK);
+    let before = t.studio.song().clone();
+    run(&mut t, EMPTY);
+    let song = t.studio.song();
+    assert_eq!(song.tracks().count(), 3);
+    assert_eq!(t.studio.chosen_place(), 1);
+    let (_, copy) = song.tracks().nth(1).unwrap();
+    assert_eq!(copy.info().name, "Track 2");
+    assert!(!copy.info().muted && !copy.is_locked());
+    let clips: Vec<_> = copy.clips().collect();
+    assert_eq!(clips.len(), 1);
+    assert_eq!(clips[0].1.times().length, bar_start(2));
+    assert_eq!(clips[0].1.notes().count(), 0);
+    assert_eq!(t.studio.tracks.clip, Some(clips[0].0));
+    run(&mut t, ActionId::Undo);
+    assert_eq!(*t.studio.song(), before);
+}
+
+#[test]
+fn the_mouse_cannot_move_a_locked_clip_or_change_its_notes() {
+    let mut t = two_tracks();
+    let clip = clip(&t);
+    t.studio.apply(Command::LockClip(clip, true));
+    t.studio.history.end_step();
+    let before = t.studio.song().clone();
+    let (from, to) = (t.row_point(0, bar_start(1)), t.row_point(0, bar_start(3)));
+    t.drag(from, to);
+    assert_eq!(*t.studio.song(), before);
+    assert_eq!(t.status(), LOCKED);
+    // A new note, and an old one dragged along.
+    t.click(67, 8);
+    assert_eq!(*t.studio.song(), before);
+    assert_eq!(t.status(), LOCKED);
+    let (from, to) = (t.point(60, 0, 2.0), t.point(62, 4, 2.0));
+    t.drag(from, to);
+    assert_eq!(*t.studio.song(), before);
+}

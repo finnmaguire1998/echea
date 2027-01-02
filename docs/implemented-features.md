@@ -57,6 +57,8 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Have up to 16 synth and drum tracks, each with its own colour. A new track comes with an empty two-bar clip.
 - Fold a track's row, or make it tall enough to follow the tune in its clips, with the small arrow in the row. Hold Option to do it to every track. The heights are remembered with each song on this Mac, and are not an edit.
 - Rename, duplicate, move up, move down or delete a track. A duplicate has the same instrument, settings, effects, volume, pan and clips.
+- Duplicate a track without clips: the same sound, effects and mix, with one empty clip, and not muted.
+- Lock a track or a clip, from its right-click menu or from Find. It still plays, but cannot be moved, edited, deleted or recorded over until it is unlocked.
 - Mute a track.
 - Set each track's volume. Double-click the slider to go back to 0 dB.
 - See every sound in the Instruments panel. Click one to put it on the chosen track, or drag it below the tracks to make a new track.

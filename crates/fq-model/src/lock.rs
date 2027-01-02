@@ -116,8 +116,16 @@ mod tests {
         let edits = edits_of(&before, first, clip, id);
         // The last one adds another clip, which the lock on this one does not stop.
         for edit in &edits[..edits.len() - 1] {
-            assert_eq!(history.apply(edit.clone()), Err(EditError::Locked), "{edit:?}");
-            assert_eq!(history.take_refused(), Some(Refused::Clip(first)), "{edit:?}");
+            assert_eq!(
+                history.apply(edit.clone()),
+                Err(EditError::Locked),
+                "{edit:?}"
+            );
+            assert_eq!(
+                history.take_refused(),
+                Some(Refused::Clip(first)),
+                "{edit:?}"
+            );
             assert_eq!(*history.song(), before, "{edit:?}");
         }
         // The track itself can still go up and down, but not with this clip on it.
@@ -148,8 +156,16 @@ mod tests {
             Command::ChangeClip(other, first, onto),
         ]);
         for edit in edits {
-            assert_eq!(history.apply(edit.clone()), Err(EditError::Locked), "{edit:?}");
-            assert_eq!(history.take_refused(), Some(Refused::Track(first)), "{edit:?}");
+            assert_eq!(
+                history.apply(edit.clone()),
+                Err(EditError::Locked),
+                "{edit:?}"
+            );
+            assert_eq!(
+                history.take_refused(),
+                Some(Refused::Track(first)),
+                "{edit:?}"
+            );
             assert_eq!(*history.song(), before, "{edit:?}");
         }
         let mut mixed = before.track(first).unwrap().info().clone();
@@ -211,7 +227,9 @@ mod tests {
         let (mut history, [first, _], _, _) = two();
         let mut info = history.song().track(first).unwrap().info().clone();
         (info.muted, info.volume_db) = (true, -3.0);
-        history.apply(Command::ChangeTrack(first, info.clone())).unwrap();
+        history
+            .apply(Command::ChangeTrack(first, info.clone()))
+            .unwrap();
         history.apply(Command::LockTrack(first, true)).unwrap();
         let times = ClipTimes::new(0, fq_time::bar_start(2));
         let copy = history

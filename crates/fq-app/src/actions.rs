@@ -188,6 +188,8 @@ pub enum ActionId {
     LoopEdit(LoopEdit),
     DeleteClip,
     SplitClips,
+    /// Locks the chosen clips, or unlocks them.
+    LockClips,
     /// With this type of instrument.
     AddTrack(&'static str),
     /// Choose sound files, and make a track for each.
@@ -277,6 +279,7 @@ pub fn all() -> Vec<ActionId> {
         LoopClip,
         DeleteClip,
         SplitClips,
+        LockClips,
         Export,
         StartEmpty,
         Find,
@@ -350,6 +353,8 @@ pub fn all() -> Vec<ActionId> {
         MuteTrack,
         Solo,
         Track(Choice::Duplicate),
+        Track(Choice::DuplicateEmpty),
+        Track(Choice::Lock),
         Track(Choice::Up),
         Track(Choice::Down),
         Track(Choice::Delete),
@@ -425,6 +430,7 @@ impl ActionId {
             },
             Self::DeleteClip => "clip.delete",
             Self::SplitClips => "clip.split",
+            Self::LockClips => "clip.lock",
             Self::Export => "song.export",
             Self::StartEmpty => "song.start_empty",
             Self::Find => "view.find",
@@ -492,6 +498,8 @@ impl ActionId {
             Self::Track(choice) => match choice {
                 Choice::Rename => "track.rename",
                 Choice::Duplicate => "track.duplicate",
+                Choice::DuplicateEmpty => "track.duplicate_empty",
+                Choice::Lock => "track.lock",
                 Choice::Up => "track.up",
                 Choice::Down => "track.down",
                 Choice::Delete => "track.delete",
@@ -590,6 +598,7 @@ impl ActionId {
             | Self::LoopEdit(_)
             | Self::DeleteClip
             | Self::SplitClips
+            | Self::LockClips
             | Self::Export
             | Self::StartEmpty
             | Self::Key(_) => "Song",
@@ -695,6 +704,7 @@ impl ActionId {
             },
             Self::DeleteClip => "remove erase",
             Self::SplitClips => "cut divide",
+            Self::LockClips => "unlock protect padlock part",
             Self::Export => "wav bounce render mixdown",
             Self::StartEmpty => "clear blank",
             Self::Find => "search help shortcuts",
@@ -764,6 +774,8 @@ impl ActionId {
             Self::Track(choice) => match choice {
                 Choice::Rename => "name",
                 Choice::Duplicate => "copy double clone",
+                Choice::DuplicateEmpty => "copy double clone empty sound parts",
+                Choice::Lock => "unlock protect padlock",
                 Choice::Up | Choice::Down => "order",
                 Choice::Delete => "remove erase",
             },
@@ -1345,6 +1357,7 @@ mod tests {
             "song.loop_end",
             "clip.delete",
             "clip.split",
+            "clip.lock",
             "song.export",
             "song.start_empty",
             "view.find",
@@ -1475,6 +1488,8 @@ mod tests {
             "track.mute",
             "track.solo",
             "track.duplicate",
+            "track.duplicate_empty",
+            "track.lock",
             "track.up",
             "track.down",
             "track.delete",

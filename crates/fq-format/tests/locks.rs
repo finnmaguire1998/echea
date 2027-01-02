@@ -39,7 +39,8 @@ fn a_song_without_locks_says_nothing_of_them() {
     let mut song = locked_song();
     let (track, _) = song.tracks().next().unwrap();
     song.apply(Command::LockTrack(track, false)).unwrap();
-    song.apply(Command::LockClip(ClipId::new(1), false)).unwrap();
+    song.apply(Command::LockClip(ClipId::new(1), false))
+        .unwrap();
     assert!(!text_of(&song).contains("lock\": true"));
 }
 

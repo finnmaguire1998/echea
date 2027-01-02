@@ -422,6 +422,9 @@ impl<O: Output> Studio<O> {
         if self.live.is_recording() {
             return self.stop_recording();
         }
+        if self.say_if_locked(self.tracks.chosen) {
+            return;
+        }
         // Before anything is recorded, so that it is heard where it was asked for.
         self.take_back_output();
         self.live.forget_messages();
@@ -716,9 +719,18 @@ impl<O: Output> Studio<O> {
                 break kept;
             }
         };
-        let Ok(added) = into_song(song, &kept) else {
-            self.note_message = Some("The song has no room for these notes.".into());
-            return true;
+        let added = match into_song(song, &kept) {
+            Ok(added) => added,
+            Err(error) => {
+                // The notes stay to be kept once it is unlocked.
+                if error != EditError::Locked || !self.say_if_locked(kept.track) {
+                    self.note_message = Some(match error {
+                        EditError::Locked => "A locked clip is in the way of these notes.".into(),
+                        _ => "The song has no room for these notes.".into(),
+                    });
+                }
+                return true;
+            }
         };
         self.history.end_step();
         let made = match added.commands.is_empty() {

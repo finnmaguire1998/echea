@@ -935,9 +935,9 @@ pub fn write(song: &Song, identity: &Identity) -> String {
 const LOCKS: &str = "locks";
 
 fn marks(song: &Song) -> Vec<&'static str> {
-    let locked = song.tracks().any(|(_, track)| {
-        track.is_locked() || track.clips().any(|(_, clip)| clip.is_locked())
-    });
+    let locked = song
+        .tracks()
+        .any(|(_, track)| track.is_locked() || track.clips().any(|(_, clip)| clip.is_locked()));
     locked.then_some(LOCKS).into_iter().collect()
 }
 

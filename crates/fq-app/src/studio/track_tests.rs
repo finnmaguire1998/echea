@@ -12,9 +12,11 @@ use super::{
 use crate::track_list::{Choice, FULL, INSTRUMENTS};
 
 const SOUND: usize = NOTES + 1;
-const CHOICES: [Choice; 5] = [
+const CHOICES: [Choice; 7] = [
     Choice::Rename,
     Choice::Duplicate,
+    Choice::DuplicateEmpty,
+    Choice::Lock,
     Choice::Up,
     Choice::Down,
     Choice::Delete,
@@ -416,10 +418,10 @@ fn the_menu_moves_a_track() {
     // By keyboard, which stays with the track.
     t.click_clip(0);
     t.focus(t.row(0)[3]);
-    t.use_menu_by_key(2);
+    t.use_menu_by_key(4);
     assert_eq!(t.names().concat(), "BAC");
     assert_eq!(t.focused(), Some(t.row(1)[3]));
-    t.use_menu_by_key(3);
+    t.use_menu_by_key(5);
     assert_eq!(t.names().concat(), "BCA");
     assert_eq!(t.focused(), Some(t.row(2)[3]));
 }
@@ -469,7 +471,7 @@ fn the_only_track_stays() {
 fn deleting_by_keyboard_leaves_the_keyboard_in_the_list() {
     let mut t = Test::with_three();
     t.focus(t.row(1)[3]);
-    t.use_menu_by_key(4);
+    t.use_menu_by_key(6);
     assert_eq!(t.names().concat(), "AC");
     assert_eq!(t.focused(), Some(t.row(1)[0]));
 }
@@ -812,7 +814,7 @@ fn deleting_a_track_ends_a_drag_of_its_volume() {
     // The keyboard is on the menu again, with the button still down.
     t.down(from);
     t.focus(t.row(1)[3]);
-    t.use_menu_by_key(4);
+    t.use_menu_by_key(6);
     assert_eq!(t.names().concat(), "AC");
     let infos = t.infos();
     let point = [from[0] - 30.0, from[1]];
