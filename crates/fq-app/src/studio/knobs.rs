@@ -213,6 +213,7 @@ impl<O: Output> Studio<O> {
 
     pub(super) fn choose_knob_track(&mut self, place: usize) {
         if let Some(id) = self.track_at(place) {
+            self.keep_also_for(id);
             self.tracks.chosen = id;
             self.show_song();
         }

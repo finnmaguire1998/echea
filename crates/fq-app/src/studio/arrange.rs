@@ -126,6 +126,7 @@ impl<O: Output> Studio<O> {
             return;
         };
         if let Some(track) = song.track_of(primary) {
+            self.keep_also_for(track);
             self.tracks.chosen = track;
             self.tracks.clip = Some(primary);
             self.show_song();
@@ -157,6 +158,7 @@ impl<O: Output> Studio<O> {
     fn choose_new(&mut self, ids: Vec<ClipId>) {
         let Some(&primary) = ids.first() else { return };
         if let Some(track) = self.song().track_of(primary) {
+            self.keep_also_for(track);
             self.tracks.chosen = track;
             self.tracks.clip = Some(primary);
             self.show_song();

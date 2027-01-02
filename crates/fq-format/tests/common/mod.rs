@@ -40,6 +40,13 @@ impl Random {
         self.0 % limit
     }
 
+    /// Early or late, or neither. It does not move the numbers along, so that every other
+    /// choice is the one it would be without this setting.
+    pub fn aside_late(&self) -> i16 {
+        let mut aside = Random(!self.0);
+        [0, aside.below(2_001) as i16 - 1_000][aside.below(2) as usize]
+    }
+
     /// As played, now and then.
     pub fn timing(&mut self) -> Option<Timing> {
         (self.below(4) > 0).then(|| Timing {
@@ -257,7 +264,7 @@ impl Random {
                     volume_db: self.below(6_600_001) as f32 / 1e5 - 60.0,
                     pan: self.below(2_000_001) as f32 / 1e6 - 1.0,
                     muted: self.below(2) == 0,
-                    late: [0, self.below(2_001) as i16 - 1_000][self.below(2) as usize],
+                    late: self.aside_late(),
                 };
                 Command::ChangeTrack(id, info)
             }

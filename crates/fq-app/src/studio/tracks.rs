@@ -514,6 +514,16 @@ impl<O: Output> Studio<O> {
         }
     }
 
+    /// Another track is about to show without being pressed by name. The chosen ones stay
+    /// chosen if it is one of them, and are let go of otherwise.
+    pub(super) fn keep_also_for(&mut self, id: TrackId) {
+        let mut set = self.chosen_set();
+        if !set.remove(&id) {
+            set.clear();
+        }
+        self.tracks.also = set;
+    }
+
     /// Show the song afterwards.
     pub(super) fn set_chosen(&mut self, id: TrackId) {
         self.tracks.also.clear();

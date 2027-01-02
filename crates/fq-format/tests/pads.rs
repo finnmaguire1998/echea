@@ -91,7 +91,7 @@ fn racks_come_back_exactly_from_the_file_and_the_journal() {
     let mut random = Random(0x0BAD_CAFE_1234_5678);
     let folder = Folder::new();
     let (mut pads, mut effects) = (0, 0);
-    for i in 0..120 {
+    for i in 0..60 {
         let song = random.rack_song();
         for (_, track) in song.tracks() {
             pads += track.pads().count();

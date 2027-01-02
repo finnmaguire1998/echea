@@ -235,3 +235,46 @@ fn the_menus_say_how_many_tracks_a_change_reaches() {
     assert!(names.contains(&"Delete 2 tracks".to_owned()), "{names:?}");
     assert_eq!(t.chosen_places(), [0, 1], "a right click keeps them");
 }
+
+#[test]
+fn a_right_click_on_another_tracks_volume_lets_go_of_the_chosen_ones() {
+    let mut t = Test::with_three();
+    t.click_on(t.name_of(0));
+    t.press_with(t.name_of(1), SHIFT);
+    let volume = t.studio.tracks.list.controls(2)[2];
+    let point = t.middle(volume);
+    t.secondary(point);
+    assert!(t.chosen_places().is_empty(), "{:?}", t.chosen_places());
+}
+
+#[test]
+fn a_right_click_on_a_chosen_tracks_volume_keeps_them_chosen() {
+    let mut t = Test::all_chosen();
+    let volume = t.studio.tracks.list.controls(2)[2];
+    let point = t.middle(volume);
+    t.secondary(point);
+    assert_eq!(t.chosen_places(), [0, 1, 2]);
+}
+
+#[test]
+fn actions_say_how_many_tracks_they_reach() {
+    let mut t = Test::with_three();
+    t.click_on(t.name_of(0));
+    t.press_with(t.name_of(1), SHIFT);
+    let named = |t: &mut Test, choice| t.studio.name_of(ActionId::Track(choice));
+    assert_eq!(t.studio.name_of(ActionId::MuteTrack), "Mute 2 tracks");
+    assert_eq!(named(&mut t, Choice::Delete), "Delete 2 tracks");
+    assert_eq!(named(&mut t, Choice::Down), "Move 2 tracks down");
+    assert_eq!(t.studio.refusal(ActionId::Track(Choice::Delete)), None);
+}
+
+#[test]
+fn every_track_cannot_be_deleted_and_tracks_that_can_move_do() {
+    let mut t = Test::all_chosen();
+    assert!(t.studio.refusal(ActionId::Track(Choice::Delete)).is_some());
+    assert!(t.studio.refusal(ActionId::Track(Choice::Up)).is_some());
+    // The first shows and cannot move up, but another chosen one can.
+    t.click_on(t.name_of(0));
+    t.press_with(t.name_of(2), COMMAND);
+    assert_eq!(t.studio.refusal(ActionId::Track(Choice::Up)), None);
+}

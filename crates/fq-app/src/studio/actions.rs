@@ -594,7 +594,24 @@ impl<O: Output> Studio<O> {
             ActionId::MuteTrack => {
                 let track = self.song().track(self.tracks.chosen);
                 let muted = track.is_some_and(|track| track.info().muted);
+                let reach = self.reach(self.tracks.chosen).len();
+                if reach > 1 {
+                    let verb = if muted { "Unmute" } else { "Mute" };
+                    return format!("{verb} {reach} tracks");
+                }
                 return either(muted, "Unmute the track", "Mute the track");
+            }
+            // These reach every chosen track, and say how many.
+            ActionId::Track(
+                choice @ (Choice::Up | Choice::Down | Choice::Delete | Choice::Color),
+            ) if self.reach(self.tracks.chosen).len() > 1 => {
+                let reach = self.reach(self.tracks.chosen).len();
+                return match choice {
+                    Choice::Up => format!("Move {reach} tracks up"),
+                    Choice::Down => format!("Move {reach} tracks down"),
+                    Choice::Delete => format!("Delete {reach} tracks"),
+                    _ => format!("Give {reach} tracks the next colour"),
+                };
             }
             ActionId::Track(choice) => match choice {
                 Choice::Rename => "Rename the track",
@@ -953,9 +970,17 @@ impl<O: Output> Studio<O> {
                             Err(_) => (false, "The song has no room for more notes."),
                         }
                     }
+                    Choice::Up | Choice::Down if self.reach(self.tracks.chosen).len() > 1 => {
+                        let ids = self.reach(self.tracks.chosen);
+                        let can = !self.order_commands(&ids, choice).is_empty();
+                        (can, "The chosen tracks cannot move any further.")
+                    }
                     Choice::Up => (place > 0, "This is the first track."),
                     Choice::Down => (place + 1 < count, "This is the last track."),
-                    Choice::Delete => (count > 1, "A song needs at least one track."),
+                    Choice::Delete => (
+                        self.reach(self.tracks.chosen).len() < count,
+                        "A song needs at least one track.",
+                    ),
                     Choice::Color => (true, ""),
                 }
             }
