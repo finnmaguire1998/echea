@@ -540,3 +540,22 @@ fn a_lost_output_can_be_replaced_during_the_tour() {
     t.click_on(output);
     assert!(t.studio.tree.popup().is_some());
 }
+
+#[test]
+fn leaving_part_way_puts_the_window_back() {
+    let mut t = Test::new();
+    t.start_tour();
+    t.go_to_stop("Balance the tracks");
+    assert_eq!(t.studio.shell().shown_panel(), MIXER);
+    t.click_on(t.studio.ids.guide.close);
+    assert_eq!(t.studio.shell().shown_panel(), NOTES);
+}
+
+#[test]
+fn stops_are_found_again_when_the_window_shrinks() {
+    let mut t = Test::new();
+    t.start_tour();
+    t.set_window(SMALLEST);
+    let card = t.card().unwrap();
+    assert!(card.chapters.iter().all(|(name, _)| name != "Sounds"));
+}
