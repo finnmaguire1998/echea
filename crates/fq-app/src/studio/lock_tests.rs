@@ -429,7 +429,7 @@ fn a_take_of_set_length_clears_away_empty_clips_beside_a_locked_one() {
     let mut t = Test::with_keys();
     let (track, first_clip) = (first(&t), clip(&t));
     t.studio.apply(Command::RemoveClip(first_clip));
-    let mut add = |t: &mut Test, start: i64, length: i64| {
+    let add = |t: &mut Test, start: i64, length: i64| {
         let id = t.studio.song().new_clip_id();
         let new = Box::new(Clip::new(fq_model::ClipTimes::new(start, length)));
         t.studio.apply(Command::AddClip(track, id, new));
