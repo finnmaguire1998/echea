@@ -696,7 +696,9 @@ test('the changelog page shows every line of CHANGELOG.md, in its order', async 
   const written = log.slice(log.search(/^## /m)).split('\n').filter((line) => line && !/^(## |\[)/.test(line));
   expect(written.length).toBeGreaterThan(0);
   await page.goto('./changelog/');
-  await expect(page.locator('.log :is(h3, p, li)')).toHaveText(written.map((line) => line.replace(/^(### |- )/, '')));
+  // The page shows a link as its words.
+  const shown = written.map((line) => line.replace(/^(### |- )/, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1'));
+  await expect(page.locator('.log :is(h3, p, li)')).toHaveText(shown);
 });
 
 for (const path of ['', 'features/', 'compare/', 'performance/', 'technical/', 'changelog/', 'roadmap/']) {
