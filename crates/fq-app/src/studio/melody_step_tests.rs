@@ -248,7 +248,10 @@ fn the_button_chooses_the_rows_and_adds_them() {
     };
     choose(&mut t, 1);
     assert_eq!(t.rows_shown(), [E3]);
-    assert_eq!(t.studio.tree.get::<MenuButton>(rows).unwrap().face_text(), "Rows: Used");
+    assert_eq!(
+        t.studio.tree.get::<MenuButton>(rows).unwrap().face_text(),
+        "Rows: Used"
+    );
     choose(&mut t, 2);
     assert_eq!(t.rows_shown(), [E3 + 1, E3]);
     choose(&mut t, 0);
@@ -261,15 +264,28 @@ fn the_smallest_window_has_steps_and_rows_in_more() {
     t.resize((640.0, 420.0));
     t.studio.update();
     t.resize((640.0, 420.0));
-    let (rows, steps, more) = (t.studio.ids.rows, t.studio.ids.steps, t.studio.ids.note_menu);
+    let (rows, steps, more) = (
+        t.studio.ids.rows,
+        t.studio.ids.steps,
+        t.studio.ids.note_menu,
+    );
     assert!(t.is_visible(more) && !t.is_visible(steps) && !t.is_visible(rows));
-    let items = t.studio.tree.get::<MenuButton>(more).unwrap().items().to_vec();
+    let items = t
+        .studio
+        .tree
+        .get::<MenuButton>(more)
+        .unwrap()
+        .items()
+        .to_vec();
     let means = |t: &mut Test, label| {
         let place = items.iter().position(|item| item.label() == label);
         t.studio.meaning(more, &Action::Chosen(place.expect(label)))
     };
     assert_eq!(means(&mut t, "Turn steps on"), Some(ActionId::Steps));
-    assert_eq!(means(&mut t, "Show only used rows"), Some(ActionId::Rows(true)));
+    assert_eq!(
+        means(&mut t, "Show only used rows"),
+        Some(ActionId::Rows(true))
+    );
 }
 
 #[test]

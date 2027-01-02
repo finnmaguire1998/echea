@@ -2133,7 +2133,11 @@ impl<O: Output> Studio<O> {
         let marks = roll.marks_crowded();
         let mut items = note_items(folded, marks, |action| roll.can(action), &self.shortcuts);
         if steps_folded {
-            let turn = if roll.shows_steps() { "Turn steps off" } else { "Turn steps on" };
+            let turn = if roll.shows_steps() {
+                "Turn steps off"
+            } else {
+                "Turn steps on"
+            };
             items.push(MenuItem::new(turn));
         }
         if rows_folded {
@@ -2838,6 +2842,8 @@ mod loop_tests;
 #[cfg(test)]
 mod loudness_tests;
 #[cfg(test)]
+mod melody_step_tests;
+#[cfg(test)]
 mod menu_tests;
 #[cfg(test)]
 mod midi_tests;
@@ -2847,8 +2853,6 @@ mod mixer_tests;
 mod new_sound_tests;
 #[cfg(test)]
 mod note_move_tests;
-#[cfg(test)]
-mod melody_step_tests;
 #[cfg(test)]
 mod note_off_tests;
 #[cfg(test)]

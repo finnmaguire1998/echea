@@ -55,9 +55,9 @@ mod paint;
 mod part_end;
 mod rows;
 mod step_drag;
-mod used;
 #[cfg(test)]
 mod tests;
+mod used;
 mod widget;
 
 use keyboard::is_edit;

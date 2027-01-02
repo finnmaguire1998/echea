@@ -37,7 +37,10 @@ impl PianoRoll {
     pub(super) fn is_longer_at(&self, pitch: u8, step: i64) -> bool {
         let mut short = self.hits_in(pitch, step);
         let has_short = short.any(|(_, note)| !self.is_long(&note));
-        !has_short && self.covering(pitch, step).is_some_and(|(id, _)| self.is_on(id))
+        !has_short
+            && self
+                .covering(pitch, step)
+                .is_some_and(|(id, _)| self.is_on(id))
     }
 
     /// The notes that a click on a step is about: those that start in it, and a long one
