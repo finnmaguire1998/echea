@@ -44,6 +44,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - The file includes the end of each sound and echo as it fades.
 - You can keep working while it exports, see how far it has got, and cancel it.
 - Afterwards it says how loud the file is, in LUFS as streaming services measure it, and its highest peak.
+- After an export, Share beside the message, or "Share last export…" in the File menu, opens SoundCloud's upload page with the file ready to drag on, offers the Mac's own ways to send it, or shows it in Finder.
 
 ## Playing the song
 
@@ -153,6 +154,8 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Show on-screen keys and click them to play (⇧⌘K).
 - On a drum track, the keys become sixteen pads, played with 1234, QWER, ASDF and ZXCV.
 - Plug in a MIDI keyboard and play. It can be connected while the app is running, and notes respond to how hard you press.
+- Say how a keyboard's touch becomes loudness, under **MIDI keyboard** in the More menu: As played, Light touch, Heavy touch or Always the same. The app remembers the choice, and a recorded note keeps the loudness you heard.
+- Move a dial or slider with a knob on your keyboard: right-click it, choose **Connect a knob**, then turn a knob. A small dot marks it. The dial moves once the knob passes its value, so it never jumps, and one turn is one step to undo. A knob on a synth's control follows the synth track you choose. **Disconnect knob** removes the link. Links are remembered on this computer. The pedal and the modulation wheel cannot be connected.
 - Record what you play (⌘R). With the loop on, each time round adds to what is there. Recording where there is no clip adds one.
 - Hear a bar of clicks before a recording starts, or two, or none. The top bar counts the beats that are left. A note played just before the first beat is put on it.
 - Play with a sustain pedal and with pitch and modulation wheels. What they do is recorded with the notes and saved in the song.
@@ -161,14 +164,15 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 ## Synth
 
 - Two waves (sine, triangle, saw or square) and how each note starts and ends. Turn the second wave off for a single one.
+- Add a third and a fourth wave, such as a deep one and a bright one. Turn either off to compare, or remove it.
 - Add a panel when you want one: Movement, Filter, Spread or Slide. Turn it off to compare, or remove it.
-- Send both waves through Movement and the Filter, or only one of them, such as a filtered wave above a deep and steady one. The map shows which wave goes where.
+- Send both waves through Movement and the Filter, or only one of them, such as a filtered wave above a deep and steady one. The map shows which wave goes where. With three or four waves, choose any of them.
 - The Filter shows what it keeps, where it goes during each note, and a slow sweep, in three tabs. Each has a picture that you can drag.
 - A map above the cards shows the way the sound takes, from the waves to the speakers. Press a name to go to its card.
-- "Plain waves" starts a sound of your own from the two waves alone.
+- "Plain waves" starts a sound of your own from two waves alone.
 - Play many notes at once, or one note at a time with glide (add Slide).
-- 122 ready-made sounds: basses, keys, organs, leads, pads, strings, brass, plucks, bells and effects, 22 of them in the character of classic synthesisers. Step through them, or use "Put back" to undo your changes to one.
-- Pictures of both waves and of a note's shape, with points you can drag.
+- 124 ready-made sounds: basses, keys, organs, leads, pads, strings, brass, plucks, bells and effects, 22 of them in the character of classic synthesisers. Step through them, or use "Put back" to undo your changes to one.
+- Pictures of each wave and of a note's shape, with points you can drag.
 
 ## Recorded instruments
 

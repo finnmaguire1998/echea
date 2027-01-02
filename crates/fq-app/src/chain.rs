@@ -26,6 +26,9 @@ const SHORTEST_BAR: f32 = 24.0;
 const ACROSS: usize = 0;
 const DOWN: usize = 1;
 
+/// Where a part of a card starts and ends, for the height of the card.
+pub type Part = Box<dyn Fn(f32) -> [f32; 2]>;
+
 pub struct Chain {
     /// How many cards at the start always stay there.
     fixed: usize,
@@ -42,8 +45,8 @@ pub struct Chain {
     view: [f32; 2],
     /// Which scroll bar is dragged, and how far from its start it is held.
     held: Option<(usize, f32)>,
-    /// The next layout brings this card into view.
-    reveal: Option<usize>,
+    /// The next layout brings this card into view, or only a part of it.
+    reveal: Option<(usize, Option<Part>)>,
     /// Where each card is, measured from the start of everything.
     places: Vec<Rect>,
     add_place: Rect,
@@ -81,7 +84,12 @@ impl Chain {
 
     /// Brings a card into view.
     pub fn reveal(&mut self, card: usize) {
-        self.reveal = Some(card);
+        self.reveal = Some((card, None));
+    }
+
+    /// Brings a part of a card into view, which may be wider than the panel.
+    pub fn reveal_part(&mut self, card: usize, part: Part) {
+        self.reveal = Some((card, Some(part)));
     }
 
     /// Goes back to the start.
@@ -236,8 +244,10 @@ impl Widget for Chain {
             self.scroll_to(way, self.scroll[way]);
         }
         let reveal = self.reveal.take();
-        if let Some(place) = reveal.and_then(|card| self.places.get(card).copied()) {
-            self.show_between(ACROSS, place.x - MARGIN, place.x + place.w + MARGIN);
+        let place = reveal.and_then(|(card, part)| Some((*self.places.get(card)?, part)));
+        if let Some((place, part)) = place {
+            let [start, end] = part.map_or([0.0, place.w], |part| part(height));
+            self.show_between(ACROSS, place.x + start - MARGIN, place.x + end + MARGIN);
         }
         self.laid_out = self.scroll;
         let [left, top] = self.scroll;

@@ -30,6 +30,7 @@ use crate::{
     reshape::ToolKind,
     row_height::Height,
     synth_panels::Panel,
+    touch::Touch,
     track_list::Choice,
 };
 
@@ -141,6 +142,8 @@ pub enum ActionId {
     /// Open the window of the sounds that the song uses.
     SongSounds,
     Export,
+    /// Opens the menu of ways to share the last export.
+    ShareLast,
     StartEmpty,
     Find,
     SendFeedback,
@@ -215,6 +218,11 @@ pub enum ActionId {
     /// Plays the chosen clip this much closer to the grid than it was played, in percent of
     /// the way. `None` is as played.
     Timing(Option<u8>),
+    /// How hard a MIDI keyboard's keys have to be hit.
+    Touch(Touch),
+    /// Link a knob of a MIDI keyboard to the dial or slider that has the keyboard.
+    ConnectKnob,
+    DisconnectKnob,
     Grid(GridSize),
     /// Makes the grid's size go by the zoom.
     AutoGrid(Auto),
@@ -236,6 +244,8 @@ pub enum ActionId {
     PasteEffect,
     /// To the synth of the chosen track.
     AddPanel(Panel),
+    /// To the synth of the chosen track.
+    AddWave,
     /// Switch, move or remove the effect whose controls show.
     Effect(effect_row::Choice),
     /// Show the controls of the instrument, or of an effect.
@@ -285,6 +295,7 @@ pub fn all() -> Vec<ActionId> {
         DeleteClip,
         SplitClips,
         Export,
+        ShareLast,
         StartEmpty,
         Find,
         SendFeedback,
@@ -382,7 +393,10 @@ pub fn all() -> Vec<ActionId> {
         ShowInstrument,
         MoreInstruments,
     ]);
+    all.extend(crate::touch::Touch::ALL.map(Touch));
+    all.extend([ConnectKnob, DisconnectKnob]);
     all.extend(Panel::ALL.map(AddPanel));
+    all.push(AddWave);
     all.extend(effect_row::Choice::ALL.map(Effect));
     all.extend(PRESETS.iter().chain(KITS).map(|preset| Preset(preset.id)));
     all.extend((0..one_drum::DRUMS.len() as u8).map(AddDrum));
@@ -440,6 +454,7 @@ impl ActionId {
             Self::DeleteClip => "clip.delete",
             Self::SplitClips => "clip.split",
             Self::Export => "song.export",
+            Self::ShareLast => "song.share_last",
             Self::StartEmpty => "song.start_empty",
             Self::Find => "view.find",
             Self::SendFeedback => "help.feedback",
@@ -498,6 +513,9 @@ impl ActionId {
             Self::Timing(None) => "notes.timing_off",
             Self::Timing(Some(strength)) => return Some(format!("notes.timing_{strength}")),
             Self::Reshape(kind) => kind.id(),
+            Self::Touch(touch) => return Some(format!("keyboard.{}", touch.id())),
+            Self::ConnectKnob => "keyboard.connect_knob",
+            Self::DisconnectKnob => "keyboard.disconnect_knob",
             Self::AddTrack(kind) if kind == SongTrack::SYNTH => "track.add_synth",
             Self::AddTrack(kind) if kind == drum_kit::ID => "track.add_drums",
             // It needs a permanent id of its own here.
@@ -534,6 +552,7 @@ impl ActionId {
             Self::AddPanel(Panel::Filter) => "sound.add_filter",
             Self::AddPanel(Panel::Spread) => "sound.add_spread",
             Self::AddPanel(Panel::Slide) => "sound.add_slide",
+            Self::AddWave => "sound.add_wave",
             Self::Effect(choice) => match choice {
                 effect_row::Choice::Switch => "effects.switch",
                 effect_row::Choice::Duplicate => "effects.duplicate",
@@ -614,6 +633,7 @@ impl ActionId {
             | Self::DeleteClip
             | Self::SplitClips
             | Self::Export
+            | Self::ShareLast
             | Self::StartEmpty
             | Self::Key(_) => "Song",
             Self::Find
@@ -667,7 +687,8 @@ impl ActionId {
             | Self::PasteEffect
             | Self::ShowInstrument
             | Self::ShowEffect(_) => "Effects",
-            Self::Preset(_) | Self::AddPanel(_) | Self::MoreInstruments => "Sounds",
+            Self::Preset(_) | Self::AddPanel(_) | Self::AddWave | Self::MoreInstruments => "Sounds",
+            Self::Touch(_) | Self::ConnectKnob | Self::DisconnectKnob => "MIDI keyboard",
         }
     }
 
@@ -722,6 +743,7 @@ impl ActionId {
             Self::DeleteClip => "remove erase",
             Self::SplitClips => "cut divide",
             Self::Export => "wav bounce render mixdown",
+            Self::ShareLast => "send upload soundcloud airdrop mail finder",
             Self::StartEmpty => "clear blank",
             Self::Find => "search help shortcuts",
             Self::SendFeedback => "help bug report broken idea question contact email",
@@ -773,6 +795,9 @@ impl ActionId {
                 NoteAction::OpenUp | NoteAction::MarkCrowded => "muddy voicing low interval",
             },
             Self::Timing(_) => "quantize quantise loose tight groove",
+            Self::Touch(_) => "velocity sensitivity curve loudness",
+            Self::ConnectKnob => "midi learn map controller link",
+            Self::DisconnectKnob => "midi learn unmap unlink",
             Self::Reshape(kind) => kind.other_names(),
             Self::Grid(_) => "snap step",
             Self::AutoGrid(_) => "snap step zoom adaptive",
@@ -823,6 +848,7 @@ impl ActionId {
             Self::AddPanel(Panel::Filter) => "cutoff brightness resonance sweep synth",
             Self::AddPanel(Panel::Spread) => "wide stereo thick unison synth",
             Self::AddPanel(Panel::Slide) => "glide portamento mono legato synth",
+            Self::AddWave => "new oscillator layer thicker synth",
             Self::Effect(choice) => match choice {
                 effect_row::Choice::Switch => "bypass fx",
                 effect_row::Choice::Duplicate => "copy double clone fx",
@@ -1392,6 +1418,7 @@ mod tests {
             "clip.delete",
             "clip.split",
             "song.export",
+            "song.share_last",
             "song.start_empty",
             "view.find",
             "help.feedback",
@@ -1545,10 +1572,17 @@ mod tests {
             "effects.paste",
             "effects.show_instrument",
             "sound.more_instruments",
+            "keyboard.as_played",
+            "keyboard.light",
+            "keyboard.heavy",
+            "keyboard.same",
+            "keyboard.connect_knob",
+            "keyboard.disconnect_knob",
             "sound.add_movement",
             "sound.add_filter",
             "sound.add_spread",
             "sound.add_slide",
+            "sound.add_wave",
             "effects.switch",
             "effects.duplicate",
             "effects.copy",
@@ -1562,11 +1596,11 @@ mod tests {
         // The synth's sounds in the order of its list, and then the kits.
         let synth = [
             1, 2, 4, 5, 6, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 201, 202, 203, 204, 205,
-            7, 8, 9, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 206, 207, 208, 209, 10, 12, 74,
-            75, 76, 77, 78, 79, 80, 81, 82, 83, 219, 220, 11, 84, 85, 86, 87, 88, 89, 90, 91, 221,
-            14, 29, 30, 31, 32, 33, 34, 35, 36, 222, 223, 13, 37, 38, 39, 40, 41, 3, 15, 16, 53,
-            54, 55, 56, 57, 58, 59, 60, 61, 62, 210, 211, 212, 213, 63, 64, 65, 66, 67, 68, 214,
-            215, 69, 70, 71, 72, 73, 216, 217, 218, 92, 93, 94, 95, 96, 97, 98, 99,
+            224, 7, 8, 9, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 206, 207, 208, 209, 10, 12,
+            74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 219, 220, 11, 84, 85, 86, 87, 88, 89, 90, 91,
+            221, 14, 29, 30, 31, 32, 33, 34, 35, 36, 222, 223, 13, 37, 38, 39, 40, 41, 3, 15, 16,
+            53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 210, 211, 212, 213, 225, 63, 64, 65, 66, 67,
+            68, 214, 215, 69, 70, 71, 72, 73, 216, 217, 218, 92, 93, 94, 95, 96, 97, 98, 99,
         ];
         ids.extend(
             synth
