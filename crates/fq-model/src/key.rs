@@ -209,6 +209,26 @@ impl Key {
         }
     }
 
+    /// The first note of the major key that shares the most notes with this one, such as C
+    /// for A minor.
+    fn relative_major(self) -> u8 {
+        let above = match self.scale {
+            Scale::Major | Scale::MajorPentatonic => 0,
+            Scale::Minor | Scale::HarmonicMinor | Scale::MinorPentatonic | Scale::Blues => 3,
+            Scale::Dorian => 10,
+            Scale::Mixolydian => 5,
+        };
+        (self.root + above) % 12
+    }
+
+    /// How many semitones to move something in this key so that it fits a song in `song`: the
+    /// shortest way, from 5 down to 6 up. A minor key fits its relative major.
+    pub fn shift_to_fit(self, song: Self) -> i8 {
+        let up = (song.relative_major() + 12 - self.relative_major()) % 12;
+        let up = up as i8;
+        if up > 6 { up - 12 } else { up }
+    }
+
     /// Such as "B♭ major".
     pub fn name(self) -> String {
         format!("{} {}", self.note_name(self.root), self.scale.name())
@@ -240,6 +260,33 @@ mod tests {
         let inside = pitches.filter(|pitch| key.contains(*pitch));
         let names: Vec<_> = inside.map(|pitch| key.note_name(pitch)).collect();
         names.join(" ")
+    }
+
+    #[test]
+    fn something_moves_the_shortest_way_to_fit_a_song() {
+        let minor = |root| key(root, Scale::Minor);
+        let c = key(0, Scale::Major);
+        assert_eq!(minor(9).shift_to_fit(c), 0, "A minor fits C major");
+        assert_eq!(c.shift_to_fit(minor(9)), 0);
+        assert_eq!(minor(5).shift_to_fit(minor(9)), 4, "F minor to A minor");
+        assert_eq!(minor(9).shift_to_fit(minor(5)), -4);
+        assert_eq!(
+            c.shift_to_fit(key(6, Scale::Major)),
+            6,
+            "up when both are as far"
+        );
+        assert_eq!(minor(9).shift_to_fit(key(2, Scale::Dorian)), 0);
+        assert_eq!(c.shift_to_fit(key(7, Scale::Mixolydian)), 0);
+        for from in 0..12 {
+            for to in 0..12 {
+                let shift = minor(from).shift_to_fit(minor(to));
+                assert!((-5..=6).contains(&shift));
+                assert_eq!(
+                    (i16::from(from) + i16::from(shift)).rem_euclid(12),
+                    to.into()
+                );
+            }
+        }
     }
 
     #[test]

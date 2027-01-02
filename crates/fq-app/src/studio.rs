@@ -103,6 +103,8 @@ mod kept;
 mod knobs;
 mod live;
 mod loop_edit;
+#[cfg(test)]
+mod loop_key_tests;
 #[cfg(any(target_os = "macos", test))]
 mod menus;
 #[cfg(test)]
@@ -548,6 +550,7 @@ impl<O: Output> Studio<O> {
             volume: preview_volume,
             in_time,
             on_track,
+            fit_key,
             folded,
         } = panel_file::load(folder);
         let notes;
@@ -772,6 +775,7 @@ impl<O: Output> Studio<O> {
         let db = studio.sound.file_volume();
         studio.instruments.set_volume(&mut studio.tree, db);
         studio.hear_files(in_time, on_track);
+        studio.browser.fit_key = fit_key;
         studio.sound.set_clicks(clicks, studio.history.song());
         let marks = crowded::load(folder);
         studio.roll().set_marks_crowded(marks);
@@ -1128,6 +1132,11 @@ impl<O: Output> Studio<O> {
                 if let Some(asked) = asked {
                     self.change_effects(asked, Some(event), text);
                 }
+                redraw = true;
+                continue;
+            }
+            if self.sound_panel.is_fit_button(id) && action == Action::Pressed {
+                self.fit_loop();
                 redraw = true;
                 continue;
             }
@@ -1902,8 +1911,12 @@ impl<O: Output> Studio<O> {
     fn show_sound(&mut self) {
         self.forget_pads();
         let (song, track) = (self.history.song(), self.tracks.chosen);
+        let misfit = self.misfit(track);
         let loader = &self.loader;
-        let heard = |file: &str| loader.heard(file);
+        let heard = |file: &str| crate::sound_panel::Heard {
+            misfit: misfit.as_deref() == Some(file),
+            ..loader.heard(file)
+        };
         self.sound_panel.show(&mut self.tree, song, track, heard);
         self.sound_panel.set_listening(
             &mut self.tree,

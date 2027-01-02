@@ -5,6 +5,7 @@
 
 mod aiff;
 mod compressed;
+mod info;
 mod long;
 mod overview;
 mod parts;
@@ -12,6 +13,7 @@ mod refused;
 mod samples;
 mod wav;
 
+pub use info::{Info, info};
 pub use long::{LongAudio, Samples};
 pub use overview::Overview;
 pub use refused::Refused;
