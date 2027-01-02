@@ -65,6 +65,8 @@ The first version. It runs on macOS.
 - Record a set number of bars, which then loop.
 - Rub out notes while the loop plays, by holding their key or pad.
 - Open Notes, Sound and the Mixer in windows of their own, beside the song or on other screens. They open where you left them.
+- Draw how any volume, pan, dial or switch changes over the song, and take it over by hand while it plays.
+- Hold the tail of a reverb for as long as you like.
 - What an edit changed glides or fades into place, so you can follow it.
 
 ### The app
