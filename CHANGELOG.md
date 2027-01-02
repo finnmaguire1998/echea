@@ -12,6 +12,7 @@ The first version. It runs on macOS.
 - Open a recent song from the File menu or Find.
 - Fold a track's row, or make it taller to see the tune.
 - Every edit is kept, so the app can offer your changes back after a crash. The last 10 saves are kept too.
+- Keep a second copy of every song on another disk or folder, made at each save.
 - Export a whole song as a stereo WAV file, 24-bit at 48 kHz.
 - After an export, see how loud the song is and how high its highest peak is.
 - Export only the loop, or from one bar to another.
@@ -30,6 +31,7 @@ The first version. It runs on macOS.
 - Drum tracks with sixteen pads, six built-in drums and sixteen kits.
 - Play your own sound files from the keyboard or from drum pads, and browse your folders of sounds.
 - Open packs of recorded instruments from a pack file.
+- A Textures group for breathy, grainy and layered sounds, and support for a Textures sound pack.
 - Use the tempo, key and loop points that are stored in sound files, and move a loop to the song's key.
 - Echo, filter, tone, reverb and utility effects.
 - Crush and Drive effects, for crunch and grit.
