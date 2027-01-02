@@ -30,7 +30,7 @@ impl Test {
         [cell.x + cell.w / 2.0, cell.y + cell.h / 2.0]
     }
 
-    fn click_step(&mut self, pitch: u8, step: i64) {
+    pub(super) fn click_step(&mut self, pitch: u8, step: i64) {
         let point = self.step(pitch, step);
         self.drag(point, point);
     }

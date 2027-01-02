@@ -28,7 +28,7 @@ use fq_platform::audio_group::AudioGroup;
 use fq_platform::clock::now_nanos;
 use fq_platform::control::{ControlEvent, MakeRender, OutputControl};
 use fq_platform::outputs::OutputId;
-use fq_time::bar_start;
+use fq_time::{Tempo, bar_start};
 
 use crate::{click_file::Clicks, crew::Crew, midi::MIDI_KEYS};
 
@@ -327,6 +327,14 @@ struct Opening {
     bands: Receiver<Band>,
     /// Where the song starts, in ticks, if it should be playing by then.
     from: i64,
+    sample_rate: u32,
+}
+
+/// The tick that is heard when the engine has got to `place` and the sound comes out `late`
+/// samples after it.
+fn heard(place: i64, late: u32, sample_rate: u32, tempo: Tempo) -> i64 {
+    let seconds = f64::from(late) / f64::from(sample_rate.max(1));
+    (place - tempo.ticks(seconds)).max(0)
 }
 
 /// The connection to a running engine.
@@ -340,6 +348,7 @@ struct Link {
     midi_kind: String,
     /// Where the song last started, in ticks. It has no other position before the first block.
     from: i64,
+    sample_rate: u32,
     /// Where it was when it was last told to start or jump. It still says so until it has.
     left: Option<i64>,
     /// The engine does not have everything from the latest song yet.
@@ -473,6 +482,15 @@ impl<O: Output> Sound<O> {
     /// Where the song is, in ticks from its start, while it plays.
     pub fn position(&self) -> Option<i64> {
         self.link.as_ref().filter(|_| self.playing)?.band.position()
+    }
+
+    /// Where the song that is heard has got to. This is behind [`position`](Self::position)
+    /// while an effect holds the sound back.
+    pub fn heard_position(&self, tempo: Tempo) -> Option<i64> {
+        let link = self.link.as_ref().filter(|_| self.playing)?;
+        let place = link.band.position()?;
+        let late = link.band.latency_samples();
+        Some(heard(place, late, link.sample_rate, tempo))
     }
 
     pub fn stats(&self) -> StreamStats {
@@ -1599,6 +1617,7 @@ impl<O: Output> Sound<O> {
             since: Instant::now(),
             bands,
             from: place,
+            sample_rate,
         });
         let config = StreamConfig {
             sample_rate,
@@ -1641,6 +1660,7 @@ impl<O: Output> Sound<O> {
             old_midi_track: None,
             midi_kind: String::new(),
             from: opening.from,
+            sample_rate: opening.sample_rate,
             left: None,
             unsent: true,
             fresh: true,
@@ -1872,6 +1892,16 @@ pub mod by_hand {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn what_is_heard_is_behind_by_what_effects_hold_back() {
+        let tempo = super::Tempo::new(120.0).unwrap();
+        let bar = super::bar_start(1);
+        assert_eq!(super::heard(bar, 0, 48_000, tempo), bar);
+        // Half a second is a beat.
+        assert_eq!(super::heard(bar, 24_000, 48_000, tempo), bar / 4 * 3);
+        assert_eq!(super::heard(0, 24_000, 48_000, tempo), 0);
+    }
+
     use fq_devices::synth::Synth;
     use std::{
         cell::RefCell,

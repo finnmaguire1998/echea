@@ -529,6 +529,10 @@ impl<O: Output> Studio<O> {
                 let out = self.has_window(Place::Sound);
                 return either(out, "Put Sound back", "Open Sound in its own window");
             }
+            ActionId::ShowWords => "Show Words",
+            ActionId::WordsFull => "Show words in the full window",
+            ActionId::MarkLine => "Start this line of the words here",
+            ActionId::LineBar => "Type the bar of this line of the words",
             ActionId::MixerWindow => {
                 let out = self.has_window(Place::Mixer);
                 return either(
@@ -1143,6 +1147,8 @@ impl<O: Output> Studio<O> {
                         window_action(self.shell_ref().shown_panel()),
                     ),
                     (ids.show_keys, ActionId::ShowKeys),
+                    (self.words.open_full, ActionId::WordsFull),
+                    (self.words.close, ActionId::WordsFull),
                     (self.instruments.close(), ActionId::Instruments),
                 ];
                 let button = buttons.into_iter().find(|(button, _)| *button == id);
@@ -1212,6 +1218,7 @@ impl<O: Output> Studio<O> {
             Action::Selected(NOTES) if id == ids.tabs => Some(ActionId::ShowNotes),
             Action::Selected(SOUND) if id == ids.tabs => Some(ActionId::ShowSound),
             Action::Selected(MIXER) if id == ids.tabs => Some(ActionId::ShowMixer),
+            Action::Selected(WORDS) if id == ids.tabs => Some(ActionId::ShowWords),
             _ => {
                 let preset = self.sound_panel.preset_of(id, action);
                 preset.map(ActionId::Preset)
@@ -1302,6 +1309,9 @@ impl<O: Output> Studio<O> {
         if self.shell().is_finder_open() && action != ActionId::Find {
             return false;
         }
+        if !self.words_allow(action) {
+            return false;
+        }
         if action.is_for_grid() && !self.grid_has_keys(action) {
             return false;
         }
@@ -1352,6 +1362,7 @@ impl<O: Output> Studio<O> {
             self.info.boxes[3],
             self.ids.position_field,
             self.instruments.field(),
+            self.words.typing,
         ];
         self.tree.focused().is_some_and(|id| fields.contains(&id))
     }
@@ -1506,6 +1517,16 @@ impl<O: Output> Studio<O> {
             ActionId::ShowNotes => self.reveal_panel(NOTES, false),
             ActionId::ShowSound => self.reveal_panel(SOUND, false),
             ActionId::ShowMixer => self.show_mixer(),
+            ActionId::ShowWords => self.open_words(text),
+            ActionId::WordsFull => {
+                if self.shell().is_words_full() {
+                    self.close_words_full(text);
+                } else {
+                    self.open_words_full(text);
+                }
+            }
+            ActionId::MarkLine => self.mark_line(),
+            ActionId::LineBar => self.type_line_bar(text),
             ActionId::NotesWindow => self.toggle_window(Place::Notes, text),
             ActionId::SoundWindow => self.toggle_window(Place::Sound, text),
             ActionId::MixerWindow => self.toggle_window(Place::Mixer, text),

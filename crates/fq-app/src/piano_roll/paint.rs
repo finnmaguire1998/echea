@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// The space between a note and the line around it.
+const MARK_ROOM: f32 = 2.0;
+const MARK_STRENGTH: f32 = 0.7;
+
 impl PianoRoll {
     pub(super) fn paint_ghosts(&self, grid: Rect, theme: Theme, scene: &mut Scene) {
         let color = theme.faint_text().with_opacity(0.35);
@@ -95,6 +99,8 @@ impl PianoRoll {
         }
         let shown = self.shown();
         let shown = shown.filter(|(id, _, look)| *look != Look::Removed && marked.contains(id));
+        // A line would not be under a note that is on its way.
+        let shown = shown.filter(|(id, ..)| self.moving_note(*id).offset == Offset::default());
         let lines = shown.filter_map(|(_, note, _)| {
             let area = self.note_area(grid, note)?;
             let line = Rect::new(area.x, area.y + area.h, area.w, CROWDED_LINE);
@@ -120,14 +126,31 @@ impl PianoRoll {
                 Look::Chosen => theme.chosen_note_at(note.velocity),
                 Look::Shortened | Look::Removed => faint,
             };
+            let drawn = self.moving_note(id);
+            let Some(area) = self.drawn_area(grid, note, drawn) else {
+                continue;
+            };
             if self.is_on(id) {
-                self.paint_note(grid, note, fill, scene);
+                paint_box_of_note(area, fill.with_opacity(drawn.opacity), scene);
             } else {
                 let color = match look {
                     Look::Chosen => theme.chosen_note_at(note.velocity),
                     _ => theme.track_note(self.color, note.velocity),
                 };
-                self.paint_hollow(grid, note, color, scene);
+                paint_hollow(area, color.with_opacity(drawn.opacity), scene);
+            }
+            if drawn.outline > 0.0 {
+                paint_mark(area, theme, drawn.outline, scene);
+            }
+        }
+        for &(note, offset, _, shows) in &self.removed {
+            let color = theme.track_note(self.color, note.velocity);
+            let drawn = Drawn {
+                offset,
+                ..Drawn::STILL
+            };
+            if let Some(area) = self.drawn_area(grid, note, drawn) {
+                paint_box_of_note(area, color.with_opacity(shows), scene);
             }
         }
         self.paint_untidy(grid, theme, scene);
@@ -171,22 +194,16 @@ impl PianoRoll {
         });
     }
 
-    /// A note that is switched off: faint, with only its edge clear.
+    /// A note that is switched off, where it ends up.
     pub(super) fn paint_hollow(&self, grid: Rect, note: Note, color: Color, scene: &mut Scene) {
         if let Some(area) = self.note_area(grid, note) {
-            scene.push(Primitive::Quad {
-                rect: area,
-                radius: CORNER.min(area.w / 2.0).min(area.h / 2.0),
-                fill: color.with_opacity(OFF_FILL),
-                border: OFF_EDGE,
-                border_color: color.with_opacity(OFF_BORDER),
-            });
+            paint_hollow(area, color, scene);
         }
     }
 
     pub(super) fn paint_note(&self, grid: Rect, note: Note, fill: Color, scene: &mut Scene) {
         if let Some(area) = self.note_area(grid, note) {
-            scene.fill(area, CORNER.min(area.w / 2.0).min(area.h / 2.0), fill);
+            paint_box_of_note(area, fill, scene);
         }
     }
 
@@ -222,6 +239,9 @@ impl PianoRoll {
             let Some(moves) = self.moves.get(&id).filter(|_| look != Look::Removed) else {
                 continue;
             };
+            if self.moving_note(id).offset != Offset::default() {
+                continue;
+            }
             let Some(area) = self.note_area(grid, note) else {
                 continue;
             };
@@ -384,6 +404,38 @@ pub(super) fn spread(mut count: i64, ticks: f64, by: i64) -> i64 {
         count *= by;
     }
     count
+}
+
+fn paint_box_of_note(area: Rect, fill: Color, scene: &mut Scene) {
+    scene.fill(area, CORNER.min(area.w / 2.0).min(area.h / 2.0), fill);
+}
+
+/// A note that is switched off: faint, with only its edge clear.
+fn paint_hollow(area: Rect, color: Color, scene: &mut Scene) {
+    scene.push(Primitive::Quad {
+        rect: area,
+        radius: CORNER.min(area.w / 2.0).min(area.h / 2.0),
+        fill: color.with_opacity(OFF_FILL),
+        border: OFF_EDGE,
+        border_color: color.with_opacity(OFF_BORDER),
+    });
+}
+
+/// The thin line around what Undo or Redo changed.
+pub(super) fn paint_mark(area: Rect, theme: Theme, shows: f32, scene: &mut Scene) {
+    let around = Rect::new(
+        area.x - MARK_ROOM,
+        area.y - MARK_ROOM,
+        area.w + 2.0 * MARK_ROOM,
+        area.h + 2.0 * MARK_ROOM,
+    );
+    scene.push(Primitive::Quad {
+        rect: around,
+        radius: CORNER + MARK_ROOM,
+        fill: Color::TRANSPARENT,
+        border: 1.0,
+        border_color: theme.text().with_opacity(MARK_STRENGTH * shows),
+    });
 }
 
 #[cfg(test)]

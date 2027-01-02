@@ -16,6 +16,8 @@ use std::{
 use crate::auto_grid::Auto;
 use crate::crowded::Crowding;
 use crate::edge_scroll;
+use crate::glides::{Drawn, Glides, Offset};
+use crate::movement;
 use crate::playing::{Head, Playing};
 use crate::track_list::shorten;
 use fq_devices::drum_kit::{self, PLACES};
@@ -28,12 +30,12 @@ use fq_model::{
 use fq_time::{TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH, bar_at, bar_start, grid::GridSize};
 pub use fq_ui::piano::{is_black, name};
 use fq_ui::{
-    accesskit,
+    Glide, accesskit,
     look::{self, Theme},
-    timeline::{Axis, crop},
+    timeline::{Axis, AxisGlide, crop},
     tree::{
-        Event, EventCtx, Handled, Key, LayoutCtx, Modifiers, PaintCtx, PointerShape, Pointing,
-        Size, Widget,
+        Event, EventCtx, Handled, Key, LayoutCtx, Modifiers, Motion, PaintCtx, PointerShape,
+        Pointing, Size, Widget,
     },
 };
 
@@ -49,6 +51,7 @@ use crate::{
 mod actions;
 mod chords;
 mod crowding;
+mod edits;
 mod from_keys;
 mod grow;
 mod in_key;
@@ -72,6 +75,7 @@ mod values;
 mod widget;
 
 pub use chords::ChordChange;
+pub use edits::Cause;
 use grow::Growth;
 use keyboard::is_edit;
 use lower_lane::{bend_control, loudness_text};
@@ -365,6 +369,15 @@ pub struct PianoRoll {
     keeps_whole: bool,
     /// Whether the view keeps up with the playhead.
     following: bool,
+    /// Time and pitch, each on its way to where it has been put.
+    across_glide: Option<AxisGlide>,
+    down_glide: Option<AxisGlide>,
+    /// What the notes do after an edit. It also says what may move.
+    glides: Glides<NoteId>,
+    /// Notes that were removed, fading where they were, and how much of each shows.
+    removed: Vec<(Note, Offset, Glide, f32)>,
+    /// What made the change that the next [`show`](Self::show) brings.
+    cause: Option<Cause>,
     /// The id for the next note to be added.
     new_id: NoteId,
     /// How many more notes the clip can have. 0 if there is no clip.
@@ -421,6 +434,8 @@ pub struct PianoRoll {
     choice_box: Option<ChoiceBox>,
     held_bar: Option<HeldBar>,
     playhead: Option<i64>,
+    /// Where the playhead was when the song stopped, where it fades away.
+    left_at: Option<i64>,
     /// Which notes are heard, and how far the others have stepped back.
     playing: Playing<NoteId>,
     head: Head,
@@ -658,6 +673,11 @@ impl PianoRoll {
             first_middle: None,
             keeps_whole: false,
             following: false,
+            across_glide: None,
+            down_glide: None,
+            glides: Glides::default(),
+            removed: Vec::new(),
+            cause: None,
             new_id: song.new_note_id(),
             spare: 0,
             spare_moves: 0,
@@ -690,6 +710,7 @@ impl PianoRoll {
             choice_box: None,
             held_bar: None,
             playhead: None,
+            left_at: None,
             playing: Playing::default(),
             head: Head::default(),
             commands: Vec::new(),
@@ -762,6 +783,11 @@ impl PianoRoll {
             return;
         }
         self.cancel_drag();
+        self.land();
+        self.glides.clear();
+        self.removed.clear();
+        // Another clip's notes are just there.
+        self.cause = Some(Cause::Still);
         self.lane_place = None;
         self.sees_past_end = false;
         let new = View {
@@ -818,6 +844,7 @@ impl PianoRoll {
         let (shows_lane, lane) = (self.shows_lane, self.lane);
         let marks = self.marks_crowded;
         let others = self.show_others;
+        let motion = self.glides.motion();
         let copied = std::mem::take(&mut self.copied);
         let copied_moves = std::mem::take(&mut self.copied_moves);
         let mut playing = std::mem::take(&mut self.playing);
@@ -829,6 +856,7 @@ impl PianoRoll {
         self.copied_moves = copied_moves;
         self.marks_crowded = marks;
         self.show_others = others;
+        self.glides.set_motion(motion);
         self.set_grid(grid);
         self.auto = auto;
         (self.keep_in_key, self.only_key) = in_key;
@@ -891,6 +919,7 @@ impl PianoRoll {
             // What it would do may no longer be right.
             self.cancel_drag();
         }
+        self.follow_edit(&notes);
         (self.notes, self.lane_moves) = (notes, moves);
         let moving = clip.into_iter().flat_map(Clip::moving_notes);
         self.moves = moving.map(|(id, moves)| (id, Arc::clone(moves))).collect();
@@ -1365,8 +1394,57 @@ impl PianoRoll {
         self.moved(zoomed, false);
     }
 
+    /// What may move by itself.
+    pub fn set_motion(&mut self, motion: Motion) {
+        self.glides.set_motion(motion);
+        if motion != Motion::Full {
+            self.land();
+        }
+        if motion == Motion::Off {
+            self.removed.clear();
+        }
+    }
+
+    /// Says what makes the change that the next [`show`](Self::show) brings, which decides
+    /// how its notes move. Without this, removed notes fade and the rest is just there.
+    pub fn expect(&mut self, cause: Cause) {
+        self.cause = Some(cause);
+    }
+
+    /// Ends a glide of the view where it was going.
+    fn land(&mut self) {
+        if let Some(glide) = self.across_glide.take() {
+            self.across = glide.goal().clone();
+        }
+        if let Some(glide) = self.down_glide.take() {
+            self.down = glide.goal().clone();
+        }
+    }
+
+    /// Takes the view on, unless something is held, which must not slide from under the
+    /// pointer. Returns whether it moved.
+    fn follow_view(&mut self, now: Instant) -> bool {
+        if self.pressed || self.is_dragging() {
+            (self.across_glide, self.down_glide) = (None, None);
+        }
+        let mut moved = false;
+        for (glide, axis) in [
+            (&mut self.across_glide, &mut self.across),
+            (&mut self.down_glide, &mut self.down),
+        ] {
+            if let Some(going) = glide {
+                moved = true;
+                if going.follow(axis, now) {
+                    *glide = None;
+                }
+            }
+        }
+        moved
+    }
+
     /// Fits the clip across, with rows of the usual height.
     fn fit(&mut self) {
+        let before = [self.across.clone(), self.down.clone()];
         self.sees_past_end = false;
         self.across.set_content(self.length as f64);
         let across = self.across.fit();
@@ -1378,6 +1456,10 @@ impl PianoRoll {
         self.down.set_scale(ROW);
         let down = self.down != old;
         self.moved(across, down);
+        if self.glides.motion() == Motion::Full {
+            self.across_glide = AxisGlide::new(&before[0], &mut self.across, movement::FIT);
+            self.down_glide = AxisGlide::new(&before[1], &mut self.down, movement::FIT);
+        }
     }
 
     /// Zooms time one step, around the keyboard's place.
@@ -1603,13 +1685,23 @@ impl PianoRoll {
     ) -> bool {
         let faded = self.follow_heard(position, quiet, now);
         let old = std::mem::replace(&mut self.playhead, position);
-        let turned = self.following
-            && !self.pressed
-            && position.is_some_and(|at| self.across.turn_page(at as f64));
+        self.left_at = match position {
+            Some(_) => None,
+            None => old.or(self.left_at),
+        };
+        let aim = self.across_glide.as_ref().map(AxisGlide::goal);
+        let mut aim = aim.unwrap_or(&self.across).clone();
+        let turned =
+            self.following && !self.pressed && position.is_some_and(|at| aim.turn_page(at as f64));
         if turned {
             self.first_middle = None;
+            let before = std::mem::replace(&mut self.across, aim);
+            if self.glides.motion() == Motion::Full {
+                self.across_glide = AxisGlide::new(&before, &mut self.across, movement::TURN);
+            }
         }
-        turned || faded || old != position
+        let glided = self.follow_view(now) | self.follow_glides(now);
+        turned || glided || faded || old != position
     }
 
     /// Fades the notes by which of them are heard here. Returns whether anything changed.
@@ -1635,9 +1727,18 @@ impl PianoRoll {
         self.playing.set_at_once(at_once);
     }
 
+    #[cfg(test)]
+    pub fn across(&self) -> &Axis {
+        &self.across
+    }
+
     /// Whether notes still fade.
     pub fn is_fading(&self) -> bool {
         self.playing.is_moving()
+            || self.across_glide.is_some()
+            || self.down_glide.is_some()
+            || self.glides.is_moving()
+            || !self.removed.is_empty()
     }
 
     /// The part of its normal strength that this note shows. One that is being changed
