@@ -591,9 +591,10 @@ impl SoundPanel {
         let own = self.ready.get(&device).map_or(&[][..], Vec::as_slice);
         let exact = own.iter().rev().find(|record| record.is_of(zone));
         let same_file = || own.iter().rev().find(|record| record.is_about(zone));
+        // A copy plays the same part of the same file, whatever has been turned on it.
         let copied = || {
             let mut all = self.ready.values().flatten();
-            all.find(|record| record.is_as_left(song, device))
+            all.find(|record| record.is_of(zone))
         };
         exact.or_else(same_file).or_else(copied)
     }

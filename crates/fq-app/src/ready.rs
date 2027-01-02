@@ -190,11 +190,6 @@ impl Record {
         self.zone == *zone
     }
 
-    /// Whether a sampler is just as this left one, as a copy of it is.
-    pub fn is_as_left(&self, song: &Song, device: DeviceId) -> bool {
-        song.zone(device) == Some(&self.zone) && set(song, device) == self.after
-    }
-
     /// What the card says, while the sampler still plays the part that this chose, unless all
     /// of it has been taken back.
     pub fn words(&self, song: &Song, device: DeviceId) -> Option<&str> {

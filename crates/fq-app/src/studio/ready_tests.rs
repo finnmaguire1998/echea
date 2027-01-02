@@ -213,6 +213,18 @@ fn a_duplicated_track_knows_what_was_done_to_its_sound() {
     let first = write(&folder.join("Aah.wav"), &note());
     t.drop_files(&[first]);
     t.wait_for_sounds();
+    // Turned by hand before the copy is made, which the copy keeps too.
+    let device = t
+        .studio
+        .song()
+        .track(t.studio.tracks.chosen)
+        .unwrap()
+        .instrument()
+        .0;
+    t.studio
+        .apply(Command::SetControl(device, ControlId(1), Some(-5.0)));
+    t.studio.history.end_step();
+    t.studio.refresh();
     t.do_it(ActionId::Track(crate::track_list::Choice::Duplicate));
     assert_eq!(about(&t), "Trimmed, and tuned from A2");
     assert!(t.studio.sound_panel.as_it_was().is_some());
