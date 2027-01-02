@@ -5,8 +5,12 @@ use fq_model::{ClipTimes, Command, LoopRange, Song, Track, TrackId};
 use fq_model::Note;
 use fq_time::TICKS_PER_SIXTEENTH as STEP;
 
+use fq_gfx::{Primitive, Scene};
+use fq_ui::look::Theme;
+
 use super::tests::Test;
 use super::*;
+use crate::label::Label;
 use crate::piano_roll::NoteAction;
 
 impl Test {
@@ -401,4 +405,39 @@ fn the_panel_chooses_by_drum_and_every_other_hit() {
     assert_eq!(t.chosen_pitches(), [36, 36]);
     t.pick_item(t.studio.choose.every, 1);
     assert_eq!(t.chosen_pitches(), [36]);
+}
+
+/// How many faint notes are drawn.
+fn drawn_behind(t: &Test) -> usize {
+    let faint = Theme::Charcoal.faint_text().with_opacity(0.3);
+    let mut scene = Scene::default();
+    t.studio.paint(&mut scene);
+    let notes = scene
+        .items()
+        .filter(|(item, _)| matches!(item, Primitive::Quad { fill, .. } if *fill == faint));
+    notes.count()
+}
+
+#[test]
+fn the_other_tracks_notes_are_drawn_only_when_asked_for() {
+    let mut t = with_another_track();
+    t.resize((1280.0, 800.0));
+    assert_eq!(drawn_behind(&t), 0);
+    t.choose_action(NoteAction::ShowOthers);
+    assert_eq!(drawn_behind(&t), 1);
+    t.choose_action(NoteAction::ShowOthers);
+    assert_eq!(drawn_behind(&t), 0);
+}
+
+#[test]
+fn the_panel_says_how_many_are_chosen_and_escape_closes_it() {
+    let mut t = three_notes();
+    t.resize((1280.0, 800.0));
+    t.choose_action(NoteAction::Choose);
+    t.click_on(t.studio.choose.names[0]);
+    let said = t.studio.tree.get::<Label>(t.studio.choose.count).unwrap();
+    assert_eq!(said.text(), "2 notes chosen");
+    t.click_on(t.studio.ids.roll);
+    t.key(Key::Escape);
+    assert!(!t.studio.choosing.open);
 }
