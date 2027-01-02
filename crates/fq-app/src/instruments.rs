@@ -5,6 +5,8 @@
 //! It never changes the song. It shows what the studio tells it to, and turns what people
 //! do into [`Request`]s.
 
+use std::sync::Arc;
+
 use fq_devices::{
     drum_kit,
     presets::{Category, KITS, PRESETS, PresetId},
@@ -17,6 +19,7 @@ use fq_ui::{
     help::Help,
     icon::Icon,
     look,
+    look::Theme,
     menu::MenuButton,
     scroll::{STRIP, ScrollArea},
     slider::Slider,
@@ -32,6 +35,7 @@ use crate::{
     file_strip::{self, Heard, Strip},
     kept_file::{self, Kept},
     kept_list::{KeptList, NameBox},
+    marks::{self, Marked, Marks},
     song_area::draw_text,
     track_list::shorten,
 };
@@ -174,6 +178,11 @@ pub(crate) fn plain(text: &str) -> String {
 /// The sounds with every typed word at the start of a word of their name, their group,
 /// their two words or their extra words.
 pub fn search(typed: &str, recorded: &[Item]) -> Vec<Item> {
+    search_marked(typed, recorded, &marks::Library::default())
+}
+
+/// The same, where the user's star, lists and tags also count as words.
+fn search_marked(typed: &str, recorded: &[Item], marked: &marks::Library) -> Vec<Item> {
     let typed = plain(typed);
     let found = |item: &Item| {
         let kit = match item.category {
@@ -181,7 +190,9 @@ pub fn search(typed: &str, recorded: &[Item]) -> Vec<Item> {
             _ => "",
         };
         let group = item.category.name();
-        let words = [item.name, group, item.about, item.also, kit].join(" ");
+        let own = marked.get(&Marked::sound(item.kind, item.id));
+        let own = own.map(Marks::words).unwrap_or_default();
+        let words = [item.name, group, item.about, item.also, kit, &own].join(" ");
         let words = plain(&words);
         let has = |start: &str| words.split_whitespace().any(|word| word.starts_with(start));
         typed.split_whitespace().all(has)
@@ -231,6 +242,10 @@ pub enum Request {
     Forward,
     /// Something was asked of the kept searches, their field or their menu.
     Kept,
+    /// Return or Tab in the field for tags.
+    SaveTags,
+    /// Escape there.
+    LeaveTags,
 }
 
 /// The widgets of the panel.
@@ -242,6 +257,8 @@ pub struct Instruments {
     trail: [WidgetId; 2],
     search_box: WidgetId,
     field: WidgetId,
+    /// The field for tags, and what holds it.
+    tags: [WidgetId; 2],
     /// "Keep this search".
     keep: WidgetId,
     kept: WidgetId,
@@ -281,6 +298,8 @@ impl Instruments {
         let field = TextField::new("Search", "Search").bare().icon(Icon::Find);
         let field = field.height(SEARCH_HEIGHT);
         let field = tree.add(search_box, field);
+        let tags_box = tree.add(panel, SearchBox);
+        let tags = tree.add(tags_box, TextField::new("Tags", ""));
         let keep = tree.add(panel, Button::new("Keep this search").quiet());
         let kept_scroll = tree.add(panel, ScrollArea::new("Kept searches"));
         let kept = tree.add(kept_scroll, KeptList::default());
@@ -302,6 +321,7 @@ impl Instruments {
             trail,
             search_box,
             field,
+            tags: [tags_box, tags],
             keep,
             kept,
             kept_name: [name_box, name],
@@ -324,9 +344,7 @@ impl Instruments {
         let mut changed = false;
         for (id, can) in self.trail.into_iter().zip(can) {
             let button = tree.get_mut::<Button>(id);
-            changed |= button
-                .expect("this widget is a button")
-                .set_disabled(!can);
+            changed |= button.expect("this widget is a button").set_disabled(!can);
         }
         let panel = tree.get_mut::<Panel>(self.panel);
         let panel = panel.expect("this widget is the panel");
@@ -706,6 +724,12 @@ impl Instruments {
         if id == self.field {
             return (*action == Action::TextChanged).then_some(Request::Searched);
         }
+        if id == self.tags[0] {
+            return (*action == Action::Pressed).then_some(Request::LeaveTags);
+        }
+        if id == self.tags[1] {
+            return (*action == Action::Submitted).then_some(Request::SaveTags);
+        }
         if id == self.search_box {
             return (*action == Action::Pressed).then_some(Request::ClearSearch);
         }
@@ -766,12 +790,19 @@ impl Instruments {
         let typed = field.expect("this widget is a field").text().to_owned();
         let list = tree.get_mut::<SoundList>(self.list);
         let list = list.expect("this widget is the list");
-        list.shown = search(&typed, &list.recorded);
+        list.shown = search_marked(&typed, &list.recorded, &list.marks);
         list.cursor = None;
         list.press = None;
         list.typed = typed;
         let found = (!list.typed.trim().is_empty()).then_some(list.shown.len());
         self.count(tree, |counts| counts[INSTRUMENTS_TAB] = found);
+    }
+
+    /// Shows these marks on the sounds, and searches by them.
+    pub fn set_marks(&mut self, tree: &mut Tree, marks: Arc<marks::Library>) {
+        let list = tree.get_mut::<SoundList>(self.list);
+        list.expect("this widget is the list").marks = marks;
+        self.filter(tree);
     }
 
     /// Shows these instruments from packs with the app's own sounds.
@@ -790,6 +821,21 @@ impl Instruments {
     /// Whether this is the button of an empty Files tab.
     pub fn is_add_folder(&self, id: WidgetId) -> bool {
         id == self.add_folder
+    }
+
+    pub fn tags_field(&self) -> WidgetId {
+        self.tags[1]
+    }
+
+    /// Shows the field for the tags of what is called this, or takes it away.
+    pub fn show_tags(&self, tree: &mut Tree, of: Option<&str>) {
+        if let Some(name) = of {
+            let field = tree.get_mut::<TextField>(self.tags[1]);
+            let label = format!("Tags for {name}");
+            *field.expect("this widget is a field") = TextField::new(label, "such as dusty, warm");
+        }
+        let panel = tree.get_mut::<Panel>(self.panel);
+        panel.expect("this widget is the panel").tagging = of.is_some();
     }
 
     /// Puts these words in the search box.
@@ -847,6 +893,8 @@ struct PanelWords {
 /// The title, the search box, the list and the strip about the chosen file.
 #[derive(Default)]
 struct Panel {
+    /// Whether the field for tags is shown.
+    tagging: bool,
     /// Whether back and forward are shown.
     trail: bool,
     tab: usize,
@@ -875,11 +923,7 @@ impl Panel {
         let note = if files { &self.note } else { &self.sounds_note };
         let note = (!note.is_empty()).then(|| text.layout(note, look::SMALL_TEXT, Some(room)));
         let title = text.layout(TAB_NAMES[self.tab], look::STRONG_TEXT, None);
-        let trail = if self.trail {
-            2.0 * TRAIL_BUTTON
-        } else {
-            0.0
-        };
+        let trail = if self.trail { 2.0 * TRAIL_BUTTON } else { 0.0 };
         let right = width - CLOSE_INSET - close - trail - TITLE_GAP;
         let taken = INSET + title.width() + AFTER_TITLE + TITLE_MARK[0] + TITLE_GAP;
         let track = self.track.as_ref().and_then(|(name, _)| {
@@ -923,6 +967,7 @@ impl Widget for Panel {
             back,
             forward,
             search_box,
+            tags,
             keep,
             kept,
             sounds,
@@ -948,6 +993,11 @@ impl Widget for Panel {
             let size = ctx.layout_child(search_box, Size::new(across, max.h));
             ctx.place_child(search_box, BOX_INSET, TITLE);
             let mut top = TITLE + size.h + UNDER_BOX;
+            if self.tagging {
+                let size = ctx.layout_child(tags, Size::new(across, max.h));
+                ctx.place_child(tags, BOX_INSET, top);
+                top += size.h + look::RING_REACH + UNDER_BOX;
+            }
             if self.keep {
                 let size = ctx.layout_child(keep, Size::new(across, look::CONTROL_HEIGHT));
                 // Clear of the ring around the search box.
@@ -1144,6 +1194,8 @@ pub(crate) fn bit(group: Category) -> u16 {
 /// Folding or opening a group sends [`Action::Pressed`].
 struct SoundList {
     shown: Vec<Item>,
+    /// The user's star, lists and tags.
+    marks: Arc<marks::Library>,
     /// The instruments from packs.
     recorded: Vec<Item>,
     lit: Option<PresetId>,
@@ -1178,6 +1230,7 @@ struct SoundList {
 impl SoundList {
     fn new(shown: Vec<Item>) -> Self {
         Self {
+            marks: Arc::default(),
             shown,
             recorded: Vec::new(),
             lit: None,
@@ -1613,6 +1666,10 @@ impl Widget for SoundList {
             }
             let (name, about) = Self::words(shaped, place, area, row.y);
             draw_text(scene, &shaped.names[place], name, theme.text());
+            let item = self.shown[place];
+            if let Some(own) = self.marks.get(&Marked::sound(item.kind, item.id)) {
+                paint_marks(scene, theme, [area.x + area.w - MARKS_IN, row.y], own);
+            }
             let phrase = self.phrase_of(place);
             let quiet = under.is_none() && phrase.is_none();
             let tried = self.trying == Some(self.shown[place].id);
@@ -1843,6 +1900,43 @@ impl Widget for PanelEdge {
     fn access(&self, node: &mut accesskit::Node) {
         node.set_role(accesskit::Role::Splitter);
         node.set_label("Width of the instruments");
+    }
+}
+
+/// From the right of a row to the middle of its marks.
+pub(crate) const MARKS_IN: f32 = 8.0;
+/// Red, yellow, green and blue, as the coloured lists are called.
+const LIST_COLORS: [u32; 4] = [0xe0_5a4f, 0xe0_b33c, 0x5f_a862, 0x4f_8fd6];
+
+/// A star and a square for each list, one under another, from the top of a row.
+pub(crate) fn paint_marks(scene: &mut Scene, theme: Theme, [x, y]: [f32; 2], marks: &Marks) {
+    const SPACE: f32 = 5.0;
+    let mut y = y + 4.0;
+    if marks.star {
+        // Five points, each joined to the one two on.
+        let point = |i: u8| {
+            let angle = f32::from(i) * std::f32::consts::TAU * 2.0 / 5.0;
+            [x + 3.5 * angle.sin(), y - 3.5 * angle.cos()]
+        };
+        for i in 0..5 {
+            scene.push(Primitive::Line {
+                from: point(i),
+                to: point(i + 1),
+                width: 1.0,
+                color: theme.text(),
+            });
+        }
+        y += SPACE + 1.0;
+    }
+    for (list, color) in LIST_COLORS.into_iter().enumerate() {
+        if marks.is_in(list) {
+            scene.fill(
+                Rect::new(x - 2.0, y - 2.0, 4.0, 4.0),
+                1.0,
+                Color::hex(color),
+            );
+            y += SPACE;
+        }
     }
 }
 

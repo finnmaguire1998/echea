@@ -1808,6 +1808,7 @@ mod tests {
             "effects.earlier",
             "effects.later",
             "effects.remove",
+            "effects.swap",
         ]
         .map(String::from)
         .into();

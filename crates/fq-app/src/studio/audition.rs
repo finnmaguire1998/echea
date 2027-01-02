@@ -222,9 +222,7 @@ impl<O: Output> Studio<O> {
         let new = Pad::new(info, song.new_device_id()).with_kind(kind);
         let new = old
             .effects()
-            .fold(new, |new, (id, effect)| {
-                new.with_effect(id, effect.clone())
-            })
+            .fold(new, |new, (id, effect)| new.with_effect(id, effect.clone()))
             .with_cuts(cuts.map(|(id, _)| id));
         let edits = [
             Command::RemovePad(id),

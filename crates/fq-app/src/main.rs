@@ -43,6 +43,7 @@ mod limiter_panel;
 mod loader;
 mod loop_name;
 mod loudness;
+mod marks;
 mod memory;
 #[cfg(any(target_os = "macos", test))]
 mod menu_bar;

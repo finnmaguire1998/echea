@@ -17,6 +17,7 @@ use std::{
 };
 
 use crate::file_index::{File, Folder, Index, name_of};
+use crate::marks::{self, Marked, Marks};
 
 /// How often the list changes at most while folders are being looked through.
 const REST: Duration = Duration::from_millis(100);
@@ -168,6 +169,8 @@ const MOST_ASKED: usize = 2000;
 /// What the list should show.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct View {
+    /// The user's star, lists and tags, which are searched too.
+    pub marks: Arc<marks::Library>,
     /// What is in the search box.
     pub typed: String,
     /// The folders that are open.
@@ -601,7 +604,11 @@ fn rows(index: &Index, view: &View) -> Vec<Row> {
             }
         }
     } else {
-        let found = index.find(&view.typed).into_iter();
+        let found = index.find_with(&view.typed, |file| {
+            let own = view.marks.get(&Marked::File(file.full_path()));
+            own.map(Marks::words).unwrap_or_default()
+        });
+        let found = found.into_iter();
         rows.extend(
             found
                 .filter_map(|place| index.shared(place))

@@ -27,6 +27,8 @@ use crate::{
     file_index::File,
     file_scan::{Lost, Row},
     instruments::{BUTTON, INSET, Pull, ROW, ROW_INSET},
+    instruments::{MARKS_IN, paint_marks},
+    marks::{self, Marked},
     song_area::draw_text,
     track_list::shorten,
 };
@@ -76,6 +78,8 @@ pub enum Asked {
 /// What the list shows.
 #[derive(Default)]
 pub struct Shows {
+    /// The user's star, lists and tags, to show on files.
+    pub marks: Arc<marks::Library>,
     pub rows: Vec<Row>,
     /// The words that the rows are for. Empty lists the folders.
     pub typed: String,
@@ -814,6 +818,12 @@ impl Widget for FileList {
             let under = hovered.is_some_and(|(under, _)| under == place);
             let line = Rect::new(area.x, rect.y + self.top(place), area.w, height);
             paint_row(scene, theme, line, row, measured, self.is_faint(row));
+            if row.file().is_some()
+                && let Some(own) = self.shows.marks.get(&Marked::File(row.path()))
+            {
+                let at = [line.x + line.w - MARKS_IN, line.y];
+                paint_marks(scene, theme, at, own);
+            }
             let middle = line.y + line.h / 2.0;
             let centre = |part| area.x + self.button_left(place, part, area.w) + BUTTON / 2.0;
             if self.playing_place() == Some(place) {

@@ -30,6 +30,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 
 - Drop a `.mid` file on the song, or choose "Import MIDI file…". One part becomes a clip. Several parts become named tracks, with channel 10 on a drum track. An empty song takes the file's tempo.
 - "Save clip as MIDI file…" and "Save song as MIDI file…" write the notes as they are heard. Pedal and wheel movements are left out.
+- New tracks from a MIDI file use the sound chosen for new tracks.
 - A file that cannot be used, or would need more than 16 tracks, leaves the song as it was, and the app says why.
 
 ## Export
@@ -278,12 +279,14 @@ A second app beside Echea, which finishes songs. Its name is a working one.
 - **Smear:** draws the hard start of every sound out into a short wash, and leaves the pitch alone. Set how far it spreads, how it drifts, how bright and how wide it is. Its picture shows one hit, before and after.
 - **Arpeggiator:** hold a chord on a synth track and hear its notes one after another, in time with the song. It works on keys that you play and on notes in the song. Choose the order (up, down, up and down, or as played), the speed, how many octaves it covers, how long each note is, and whether it keeps going after you let go. Add it from "+ Add panel". Its card comes before the synth, with a picture of the order.
 - Start from ready-made settings for each effect.
+- Move through a list of presets, ready-made settings or effects with the arrow keys and each is put on at once. Return keeps it, as one step to undo, and Escape puts back what was there. "Swap for another…" on an effect's menu, and "Swap the sound…" on a drum pad's, work the same way.
 - See a level meter on each card of the Sound tab.
 
 ## Dials and controls
 
 - Drag a dial up or right to turn it up. Hold ⇧ for finer changes.
 - Double-click a dial to put it back to its usual value.
+- Press Return on a dial, or click its value, to type one, such as "2k", "200 ms" or "1/8". It says what is wrong if it cannot use it.
 - Rest the pointer on a control to see what it does and its shortcut.
 - The same box gives the name that producers usually use where ours is plainer, such as "Also called feedback". Find knows "envelope", "ADSR", "LFO", "oscillator" and "portamento" too.
 - Right-click a clip, a track or an empty place in the song for a menu of what can be done there. On a Mac, Control-click does the same.
@@ -292,6 +295,8 @@ A second app beside Echea, which finishes songs. Its name is a working one.
 
 ## Finding things and shortcuts
 
+- Right-click a sound or a sound file to put a star on it, add it to a red, yellow, green or blue list, or give it tags. Searching for "starred", "red list" or a tag finds it. "Export favourites and tags…" saves them as text. Tags guessed from names, such as a kind of drum, a tempo or a key, are shown there too, and never take the place of yours.
+- In your folders, sort files by name, date or length from a file's menu. Back and forward buttons go through the folders and searches that were open.
 - Press ⌘K to search for any action, sound, track or effect. Those used lately come first.
 - Choose your own shortcuts in the same box, and put them all back if you like.
 - Send feedback is built but hidden until there is an address to send it to. Then Help and Find offer it: it opens a ready-filled email in your own email app, and shows exactly what will be sent.

@@ -90,6 +90,8 @@ impl<O: Output> Studio<O> {
             // `respond` sends these on itself.
             Asked::Files | Asked::Kept => {}
             Asked::Keep => self.keep_search(),
+            Asked::SaveTags => self.end_tags(true),
+            Asked::LeaveTags => self.end_tags(false),
             Asked::Back => self.go_along_trail(false, text),
             Asked::Forward => self.go_along_trail(true, text),
             // Escape empties the box, and leaves it once it is empty.

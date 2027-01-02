@@ -220,7 +220,14 @@ impl Index {
 
     /// The places of the files that have every word, best first: those with every word in
     /// their own name, and then those that need a folder's name too.
+    #[cfg(test)]
     pub fn find(&self, typed: &str) -> Vec<usize> {
+        self.find_with(typed, |_| String::new())
+    }
+
+    /// The same, where `own` gives more words that a file can be found by. They are
+    /// counted like the names of folders.
+    pub fn find_with(&self, typed: &str, own: impl Fn(&File) -> String) -> Vec<usize> {
         let typed = plain(typed);
         let words: Vec<_> = typed.split_whitespace().collect();
         if words.is_empty() {
@@ -231,8 +238,12 @@ impl Index {
             let name = &file.words[file.name_at..];
             if words.iter().all(|word| name.contains(word)) {
                 best.push(place);
-            } else if words.iter().all(|word| file.words.contains(word)) {
-                others.push(place);
+            } else {
+                let own = plain(&own(file));
+                let has = |word: &&str| file.words.contains(word) || own.contains(word);
+                if words.iter().all(has) {
+                    others.push(place);
+                }
             }
         }
         best.append(&mut others);

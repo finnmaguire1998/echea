@@ -16,7 +16,8 @@ use fq_ui::{
 };
 
 use super::in_key::PlayMode;
-use super::*;
+use super::{marking::MarkDoes, *};
+use crate::marks::Marked;
 use crate::{
     effect_row::{self, Request as AskedOfRow},
     instruments::{Item as Sound, Request as AskedOfPanel},
@@ -91,6 +92,7 @@ enum Does {
     AddAsTrack,
     ForNewTracks,
     UsualForNewTracks,
+    Mark(MarkDoes),
     /// Sets the song's key, and then perhaps plays in it.
     SetKey(SongKey, Option<PlayMode>),
     /// Only says something.
@@ -486,6 +488,16 @@ impl<O: Output> Studio<O> {
                         menu.add("Use the usual sound again", does, None, true);
                     }
                 }
+                let marked = Marked::sound(item.kind, item.id);
+                let folder = item.category.name();
+                for mark in self.marking.items(&marked, item.name, folder) {
+                    if mark.line_above {
+                        menu.line();
+                    }
+                    let does = mark.does.map_or(Does::Nothing, Does::Mark);
+                    menu.add(mark.name, does, None, mark.does.is_some());
+                    menu.tick(mark.ticked);
+                }
             }
             Subject::Chord(ref ids) => {
                 if let Some(found) = self.roll().chord_of(ids) {
@@ -607,7 +619,7 @@ impl<O: Output> Studio<O> {
             self.focus(self.ids.roll, text);
         } else if matches!(subject, Subject::Sound(_)) && self.context.by_key {
             self.focus(self.instruments.sound_list(), text);
-        } else if !matches!(chosen, Some(Does::Rename)) {
+        } else if !matches!(chosen, Some(Does::Rename | Does::Mark(MarkDoes::Tags))) {
             // Rename gives the keyboard to the name instead.
             self.tracks.focus_timeline = true;
         }
@@ -711,6 +723,10 @@ impl<O: Output> Studio<O> {
                 Does::AddAsTrack => self.use_instruments(AskedOfPanel::Add(item), text),
                 Does::ForNewTracks => self.choose_new_sound(Some(item)),
                 Does::UsualForNewTracks => self.choose_new_sound(None),
+                Does::Mark(does) => {
+                    let marked = Marked::sound(item.kind, item.id);
+                    self.do_mark(marked, item.name, does, text);
+                }
                 _ => {}
             },
             Subject::Knob { target, .. } => match does {

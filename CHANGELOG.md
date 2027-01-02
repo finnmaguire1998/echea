@@ -36,6 +36,10 @@ The first version. It runs on macOS.
 - An arpeggiator for synth tracks, which plays a held chord one note at a time.
 - Hold an echo, give each side its own time, and make the repeats waver.
 - Try sounds from the list, then keep one or go back.
+- Try presets, effect settings, another effect or another drum sound where it sits, and type an exact value into a dial.
+- Put a star, a coloured list and your own tags on sounds and files, search by them, and save them as text.
+- Sort files by name, date or length, and go back and forward through folders and searches.
+- Tracks from a MIDI file get the sound you chose for new tracks.
 
 ### Writing and recording
 

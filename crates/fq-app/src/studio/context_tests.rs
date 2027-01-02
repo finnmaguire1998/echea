@@ -782,6 +782,12 @@ fn the_menu_of_a_sound() {
         if sound == BASS {
             items.extend(["-", "Use for new tracks"]);
         }
+        items.extend(["-", "Star", "Red list", "Yellow list", "Green list"]);
+        items.extend(["Blue list", "Tags…"]);
+        // What is guessed from a sound's name and group only says something.
+        let guessed = if sound == BASS { "(Guessed: bass)" } else { "" };
+        items.extend(Some(guessed).filter(|words| !words.is_empty()));
+        items.extend(["-", "Export favourites and tags…"]);
         assert_eq!(names(&t), items);
         assert_eq!(*t.studio.song(), before, "it is not chosen");
         assert_eq!(t.studio.sound.phrase(), None, "nor played");

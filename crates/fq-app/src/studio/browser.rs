@@ -28,6 +28,7 @@ use crate::{
     folders_file,
     instruments::{FILES_TAB, thousands},
     loop_name::loop_tempo,
+    marks::Marked,
     studio::trail::{Place as Shown, Trail},
     track_list::short_name,
 };
@@ -133,7 +134,7 @@ impl<O: Output> Studio<O> {
     }
 
     /// Asks for the rows that the list should have now.
-    fn ask_files(&mut self) {
+    pub(super) fn ask_files(&mut self) {
         // No threads are started for someone who never adds a folder.
         if self.browser.folders.is_empty() && !self.browser.library.has_started() {
             self.show_files(Vec::new(), false);
@@ -144,6 +145,7 @@ impl<O: Output> Studio<O> {
             return;
         }
         self.browser.library.show(View {
+            marks: self.marking.library.clone(),
             typed: self.browser.typed.clone(),
             open: self.browser.open.clone(),
             folders: self.browser.folders.clone(),
@@ -174,6 +176,7 @@ impl<O: Output> Studio<O> {
         self.set_shows(Shows {
             rows,
             typed: self.browser.typed.clone(),
+            marks: self.marking.library.clone(),
             waiting,
             has_folders: !self.browser.folders.is_empty(),
             lost,
@@ -220,9 +223,11 @@ impl<O: Output> Studio<O> {
         self.instruments.count_files(&mut self.tree, count);
         self.show_rail();
         let note = note(looking, full);
+        let marks = self.marking.library.clone();
         self.set_shows(Shows {
             rows,
             typed,
+            marks,
             waiting: false,
             has_folders: !self.browser.folders.is_empty(),
             lost,
@@ -451,6 +456,16 @@ impl<O: Output> Studio<O> {
                         Choice::Remove => self.remove_folder(&folder),
                     }
                 }
+                (Some(MenuAbout::File(file)), Action::Chosen(item))
+                    if *item >= FILE_ITEMS.len() + SORT_ITEMS.len() =>
+                {
+                    let (marked, name, folders) = about_file(&file);
+                    let items = self.marking.items(&marked, &name, &folders);
+                    let place = *item - FILE_ITEMS.len() - SORT_ITEMS.len();
+                    if let Some(does) = items.get(place).and_then(|item| item.does) {
+                        self.do_mark(marked, &name, does, text);
+                    }
+                }
                 (Some(MenuAbout::File(_)), Action::Chosen(item)) if *item >= FILE_ITEMS.len() => {
                     self.sort_files(*item - FILE_ITEMS.len());
                 }
@@ -463,7 +478,8 @@ impl<O: Output> Studio<O> {
                 }
                 _ => {}
             }
-            if !kept {
+            // A field for tags wants the keyboard.
+            if !kept || self.tracks.to_focus.is_some() {
                 return;
             }
             let list = self.instruments.files();
@@ -539,7 +555,24 @@ impl<O: Output> Studio<O> {
             if place == 0 { item.line_above() } else { item }
         });
         let items = items.map(MenuItem::new).into_iter().chain(sorts);
-        let items = items.collect();
+        let mut items: Vec<_> = items.collect();
+        if let MenuAbout::File(file) = &about {
+            let (marked, name, folders) = about_file(file);
+            let marks = self.marking.items(&marked, &name, &folders);
+            items.extend(marks.into_iter().map(|mark| {
+                let item = MenuItem::new(mark.name).ticked(mark.ticked);
+                let item = if mark.does.is_none() {
+                    item.disabled()
+                } else {
+                    item
+                };
+                if mark.line_above {
+                    item.line_above()
+                } else {
+                    item
+                }
+            }));
+        }
         let menu = self.tree.get_mut::<MenuButton>(id);
         menu.expect("this widget is the menu").open_at(items);
         self.browser.menu_about = Some(about);
@@ -866,6 +899,12 @@ impl<O: Output> Studio<O> {
     pub(super) fn chosen_in_files(&mut self) -> Option<crate::file_browser::Chosen> {
         self.file_list().chosen()
     }
+}
+
+/// What the marks call a file, its name and the folders that it is in.
+fn about_file(file: &File) -> (Marked, String, String) {
+    let marked = Marked::File(file.full_path());
+    (marked, file.name().to_owned(), file.folders())
 }
 
 /// The tempo and the beats of a file that is a loop.

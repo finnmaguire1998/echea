@@ -275,6 +275,8 @@ fn check_every_button(t: &mut Test) {
     left_out.push(instruments.other_tab());
     // "Keep this search" is about the words in the panel's box, and shows only with some.
     left_out.push(instruments.keep_button());
+    // Back and forward are about the panel's folders and searches.
+    left_out.extend(instruments.trail());
     // The window of packs is about what is installed, not about the song.
     left_out.extend(t.studio.pack_window.buttons());
     // The list before an export is about what it found, and the actions have "Check the song".

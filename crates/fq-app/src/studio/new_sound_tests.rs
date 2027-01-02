@@ -43,14 +43,14 @@ fn the_menu_of_a_synth_sound_chooses_it_and_a_tick_marks_it() {
     let before = t.studio.song().clone();
     let point = t.sound_at(BASS, 0);
     t.secondary(point);
-    assert_eq!(names(&t).last().unwrap(), USE);
+    assert!(names(&t).contains(&USE.to_owned()));
     assert!(t.ticked_items().is_empty());
     t.choose_context(USE);
     assert_eq!(*t.studio.song(), before, "no track changes");
     assert_eq!(t.marked(), Some(BASS));
     t.secondary(point);
     assert_eq!(t.ticked_items(), [USE]);
-    assert_eq!(names(&t).last().unwrap(), USUAL);
+    assert!(names(&t).contains(&USUAL.to_owned()));
 }
 
 #[test]

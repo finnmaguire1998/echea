@@ -43,6 +43,7 @@ const FROM_BEFORE: &str = "This song was saved before the app was renamed, and s
 /// The ending of a sound file's name.
 const SOUND: &str = "wav";
 const MIDI: &str = "mid";
+const TEXT: &str = "txt";
 /// What to say if exporting would replace a file that the user was not asked about.
 pub const NAME_TAKEN: [&str; 2] = [
     "A file with this name already exists",
@@ -116,6 +117,8 @@ enum Waiting {
     Midi,
     /// Where to save this MIDI file.
     MidiPlace(Vec<u8>),
+    /// Where to save this list of favourites and tags.
+    MarksPlace(Vec<u8>),
     /// Whether to save first.
     Save(Next),
     /// Whether to restore unsaved edits.
@@ -193,6 +196,7 @@ pub struct Files {
     midi: Option<PathBuf>,
     /// The name of the MIDI file that was just saved, until that has been said.
     midi_saved: Option<String>,
+    marks_saved: Option<String>,
     waiting: Option<Waiting>,
     requests: VecDeque<Request>,
     disk: Disk,
@@ -235,6 +239,7 @@ impl Files {
             pack: None,
             midi: None,
             midi_saved: None,
+            marks_saved: None,
             waiting: None,
             requests: VecDeque::new(),
             disk: Disk::new(),
@@ -661,6 +666,36 @@ impl Files {
         self.midi_saved.take()
     }
 
+    /// Asks where to save the favourites and tags, as text. Does nothing if something else
+    /// is being asked.
+    pub fn ask_where_to_save_marks(&mut self, text: String) {
+        if self.waiting.is_none() {
+            self.waiting = Some(Waiting::MarksPlace(text.into_bytes()));
+            self.requests.push_back(Request::ChoosePlace {
+                name: "Favourites and tags.txt".into(),
+                extension: TEXT,
+            });
+        }
+    }
+
+    /// The name of the file of favourites and tags that was just saved, once.
+    pub fn take_marks_saved(&mut self) -> Option<String> {
+        self.marks_saved.take()
+    }
+
+    fn save_marks(&mut self, chosen: PathBuf, file: &[u8]) {
+        let Some(place) = self.checked_place(chosen, TEXT) else {
+            return;
+        };
+        match export::write_whole(&place, file) {
+            Ok(()) => {
+                let name = place.file_name().unwrap_or_default().to_string_lossy();
+                self.marks_saved = Some(name.into_owned());
+            }
+            Err(error) => self.tell("The list could not be saved", &format!("{error}.")),
+        }
+    }
+
     fn save_midi(&mut self, chosen: PathBuf, file: &[u8]) {
         let Some(place) = self.checked_place(chosen, MIDI) else {
             return;
@@ -789,6 +824,7 @@ impl Files {
             }
             (Waiting::ExportPlace, Reply::Path(Some(path))) => self.export_to(path),
             (Waiting::MidiPlace(file), Reply::Path(Some(path))) => self.save_midi(path, &file),
+            (Waiting::MarksPlace(file), Reply::Path(Some(path))) => self.save_marks(path, &file),
             (Waiting::Midi, Reply::Paths(paths)) => self.midi = paths.into_iter().next(),
             (Waiting::SoundFolder, Reply::Path(Some(path))) => self.sound_folder = Some(path),
             (Waiting::Pack, Reply::Path(Some(path))) => self.pack = Some(path),

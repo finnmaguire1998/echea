@@ -110,6 +110,9 @@ mod kept;
 mod knobs;
 mod live;
 mod loop_edit;
+#[cfg(test)]
+mod mark_tests;
+mod marking;
 #[cfg(any(target_os = "macos", test))]
 mod menus;
 #[cfg(test)]
@@ -469,6 +472,8 @@ pub struct Studio<O> {
     try_once_read: Option<fq_devices::presets::PresetId>,
     rail: Rail,
     browser: browser::Browser,
+    /// The user's stars, lists and tags.
+    marking: marking::Marking,
     /// The searches that are kept, and what is being done with one.
     searches: kept::Searches,
     /// The sound that new synth tracks start with, if one was chosen.
@@ -767,6 +772,7 @@ impl<O: Output> Studio<O> {
             try_once_read: None,
             rail: rail.expect("the rail was just added"),
             browser: browser::Browser::new(folder),
+            marking: marking::Marking::new(folder),
             searches: kept::Searches::load(folder),
             new_sound: new_sound_file::load(folder),
             dragged: None,
@@ -829,6 +835,7 @@ impl<O: Output> Studio<O> {
         studio.instruments.set_volume(&mut studio.tree, db);
         studio.hear_files(in_time, on_track);
         studio.browser.sort = sort;
+        studio.show_marks();
         studio.sound.set_clicks(clicks, studio.history.song());
         let marks = crowded::load(folder);
         studio.roll().set_marks_crowded(marks);
@@ -1495,6 +1502,9 @@ impl<O: Output> Studio<O> {
         }
         if let Some(path) = self.files.take_midi() {
             self.import_midi(&path, Some(self.tracks.chosen));
+        }
+        if let Some(name) = self.files.take_marks_saved() {
+            self.note_message = Some(format!("Saved “{name}”."));
         }
         if let Some(name) = self.files.take_midi_saved() {
             self.note_message = Some(format!("Saved “{name}”."));
