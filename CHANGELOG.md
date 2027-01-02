@@ -51,6 +51,8 @@ The first version. It runs on macOS.
 - Move, swap and colour drum pads from the keyboard.
 - A mixer with volume, pan, mute, solo and level meters.
 - Go to a bar or a time by typing it, and see minutes and seconds beside the bars.
+- Record a set number of bars, which then loop.
+- Rub out notes while the loop plays, by holding their key or pad.
 - Open the Mixer in a window of its own, beside the notes or on another screen.
 
 ### The app

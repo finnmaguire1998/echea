@@ -26,6 +26,8 @@ pub struct Pad {
     /// Its controls show.
     chosen: bool,
     button: Button,
+    /// See [`take_holds`](Self::take_holds).
+    holds: Vec<bool>,
     shaped: Option<TextLayout>,
 }
 
@@ -37,6 +39,7 @@ impl Pad {
             shape: Drawing::Empty,
             chosen: false,
             button: Button::new(name),
+            holds: Vec::new(),
             shaped: None,
         }
     }
@@ -46,6 +49,11 @@ impl Pad {
         let same = (self.track, &self.shape, self.chosen) == (track, &shape, chosen);
         (self.track, self.shape, self.chosen) = (track, shape, chosen);
         !same
+    }
+
+    /// When the pointer went down on the pad and came up, since the last call.
+    pub fn take_holds(&mut self) -> Vec<bool> {
+        std::mem::take(&mut self.holds)
     }
 
     #[cfg(test)]
@@ -63,6 +71,11 @@ impl Widget for Pad {
     }
 
     fn event(&mut self, ctx: &mut EventCtx, event: &Event) -> Handled {
+        match event {
+            Event::PointerDown { .. } => self.holds.push(true),
+            Event::PointerUp { .. } | Event::PointerCancel => self.holds.push(false),
+            _ => {}
+        }
         self.button.event(ctx, event)
     }
 
