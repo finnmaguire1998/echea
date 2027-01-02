@@ -8,11 +8,12 @@ use std::{
 
 use fq_engine::player::{LiveAction, LiveKey, LiveNote, Movement, Place, Played};
 use fq_model::{MoveKind, TrackId};
-use fq_time::{Tempo, bar_start};
+use fq_time::bar_start;
 
-use crate::recorder::{Recorded, Recorder};
+use crate::recorder::{Recorded, Recorder, kind_and_value};
 
-/// The most pedal and wheel moves that one stretch keeps.
+/// The most pedal and wheel moves that one stretch keeps, and the most changes of how hard one
+/// key was pressed.
 const MOST_MOVES: usize = 16_384;
 
 /// When and where something was played. `place` is `None` while the song is stopped.
@@ -31,6 +32,8 @@ struct Note {
     velocity: u8,
     start: Stamp,
     end: Option<(u64, Stamp)>,
+    /// How hard the key was pressed, each with its order as above.
+    presses: Vec<(u64, u8, Stamp)>,
 }
 
 #[derive(Clone)]
@@ -74,12 +77,10 @@ pub struct Kept {
     pub recorded: Vec<Recorded>,
 }
 
-fn kind(movement: Movement) -> (MoveKind, bool) {
-    match movement {
-        Movement::Pedal(down) => (MoveKind::Pedal, !down),
-        Movement::Bend(place) => (MoveKind::Bend, place == 0),
-        Movement::Wheel(place) => (MoveKind::Wheel, place == 0),
-    }
+/// Which control moved, and whether it is at rest now.
+fn kind(movement: Movement) -> Option<(MoveKind, bool)> {
+    let (kind, value) = kind_and_value(movement)?;
+    Some((kind, value == 0))
 }
 
 /// The place this many ticks after another, going round the loop.
@@ -191,7 +192,7 @@ impl Memory {
         };
         match note.action {
             LiveAction::Start { pitch, velocity } => {
-                self.end(note, stamp);
+                self.end(track, note, stamp);
                 let order = self.order;
                 let stretch = self.stretch_for(track, repeat, place);
                 stretch.notes.push(Note {
@@ -201,10 +202,20 @@ impl Memory {
                     velocity,
                     start: stamp,
                     end: None,
+                    presses: Vec::new(),
                 });
                 self.forget_oldest();
             }
-            LiveAction::End => self.end(note, stamp),
+            LiveAction::End => self.end(track, note, stamp),
+            LiveAction::Press(pressure) => {
+                let order = self.order;
+                let held = self.stretches.iter_mut().rev();
+                let held = held.filter(|stretch| stretch.track == track);
+                let held = held.filter_map(|stretch| stretch.held(note.key)).next();
+                if let Some(held) = held.filter(|held| held.presses.len() < MOST_MOVES) {
+                    held.presses.push((order, pressure, stamp));
+                }
+            }
             LiveAction::Move(movement) => self.moved(track, movement, stamp),
         }
     }
@@ -212,14 +223,13 @@ impl Memory {
     /// Something cuts what comes next off from what came before: the song starts, stops or
     /// jumps, or another track is chosen. Held notes can still end.
     pub fn interrupt(&mut self) {
-        if let Some(stretch) = self.stretches.last_mut() {
+        for stretch in &mut self.stretches {
             stretch.open = false;
         }
     }
 
     /// The engine was replaced, so every held note ended at this time.
-    pub fn restarted(&mut self, now_nanos: u64, tempo: Tempo) {
-        let nanos_per_tick = tempo.samples_per_tick(1e9);
+    pub fn restarted(&mut self, now_nanos: u64, nanos_per_tick: f64) {
         for stretch in &mut self.stretches {
             for index in 0..stretch.notes.len() {
                 if stretch.notes[index].end.is_none() {
@@ -230,7 +240,9 @@ impl Memory {
                 }
             }
         }
-        self.controls.clear();
+        // The swell stays where it was left.
+        self.controls
+            .retain(|(_, kind), _| *kind == MoveKind::Swell);
         self.interrupt();
     }
 
@@ -249,9 +261,8 @@ impl Memory {
         now_nanos: u64,
         from: i64,
         repeat: Option<Range<i64>>,
-        tempo: Tempo,
+        nanos_per_tick: f64,
     ) -> Option<Kept> {
-        let nanos_per_tick = tempo.samples_per_tick(1e9);
         let mut stretch = self.stretches.pop()?;
         if !stretch.playing {
             stretch.repeat = repeat;
@@ -280,9 +291,10 @@ impl Memory {
         self.interrupt();
     }
 
-    fn end(&mut self, live: LiveNote, stamp: Stamp) {
+    fn end(&mut self, track: TrackId, live: LiveNote, stamp: Stamp) {
         let order = self.order;
         let held = self.stretches.iter_mut().rev();
+        let held = held.filter(|stretch| stretch.track == track);
         if let Some(note) = held.filter_map(|stretch| stretch.held(live.key)).next() {
             note.end = Some((order, stamp));
         }
@@ -290,18 +302,19 @@ impl Memory {
 
     fn moved(&mut self, track: TrackId, movement: Movement, stamp: Stamp) {
         let order = self.order;
-        let (kind, at_rest) = kind(movement);
-        if let Some(stretch) = self.stretches.last_mut()
+        let Some((kind, at_rest)) = kind(movement) else {
+            return;
+        };
+        let mut latest = self.stretches.iter_mut().rev();
+        if let Some(stretch) = latest.find(|stretch| stretch.track == track)
             && stretch.open
-            && stretch.track == track
             && stretch.playing == stamp.place.is_some()
         {
             if stretch.moves.len() >= MOST_MOVES
                 && let Some(old) = stretch.moves.pop_front()
+                && let Some((kind, _)) = self::kind(old.movement)
             {
-                stretch
-                    .before
-                    .insert(self::kind(old.movement).0, old.movement);
+                stretch.before.insert(kind, old.movement);
             }
             stretch.moves.push_back(Move {
                 order,
@@ -324,14 +337,20 @@ impl Memory {
         place: Option<Place>,
     ) -> &mut Stretch {
         let total = place.map_or(0, |place| place.total);
-        let joins = self.stretches.last().is_some_and(|last| {
+        // Another track may have been played since, at the same time.
+        let latest = self.stretches.iter().rposition(|last| last.track == track);
+        let joins = latest.filter(|place_of| {
+            let last = &self.stretches[*place_of];
             last.open
-                && last.track == track
                 && last.repeat == repeat
                 && last.playing == place.is_some()
                 && total >= last.total
         });
-        if !joins {
+        if let Some(latest) = joins {
+            // Keep takes what was played last.
+            let stretch = self.stretches.remove(latest);
+            self.stretches.push(stretch);
+        } else {
             let controls = self.controls.iter();
             let before = controls
                 .filter(|((other, _), _)| *other == track)
@@ -401,6 +420,10 @@ fn replay(
             velocity: note.velocity,
         };
         news.push((note.order, note.key, action, note.start));
+        let presses = note.presses.iter();
+        news.extend(presses.map(|(order, pressure, stamp)| {
+            (*order, note.key, LiveAction::Press(*pressure), *stamp)
+        }));
         let (order, end) = note.end.unwrap_or_else(|| {
             // It is still held, so it ends here.
             (u64::MAX, stretch.now(note.start, now_nanos, nanos_per_tick))
@@ -413,7 +436,7 @@ fn replay(
     let key = LiveKey(0);
     for moved in &stretch.moves {
         if moved.stamp.nanos < start {
-            before.insert(kind(moved.movement).0, moved.movement);
+            before.extend(kind(moved.movement).map(|(kind, _)| (kind, moved.movement)));
         } else if moved.order <= last_order {
             news.push((
                 moved.order,

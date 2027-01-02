@@ -59,6 +59,8 @@ The first version. It runs on macOS.
 - A piano roll with keys and scales, quantising and tools that reshape notes, and a step grid for drums.
 - Stretch a phrase by its ends, keeping the spacing of its notes.
 - Move and change the pedal and the wheels from the keyboard.
+- Press harder on a held key to change its sound, and choose what that does for each sound.
+- Play swells with a volume or expression pedal, and draw them under the notes.
 - Switch notes off without deleting them.
 - Change a song's key and move its notes with it.
 - Place a whole chord with one click, and change its type, inversion or spread.
@@ -71,7 +73,13 @@ The first version. It runs on macOS.
 - Stop all sound with one key, from held notes to long echoes.
 - Choose how hard a MIDI keyboard has to be played, and move dials with its knobs.
 - Turn dials and sliders by scrolling on them, and copy the value of one to another.
+- Give a track a keyboard of its own, or one channel of one, so that two people can play and record two sounds at once.
+- Click low on an on-screen key or drum pad to play loudly, and high to play softly. Choose **Loudness from where I click** in Find to switch this off.
+- Connect a knob that turns without end, and connect a keyboard's buttons to Play, Record and Loop. **Connected knobs and buttons** lists every link and sets how far each knob goes.
 - Play more softly or harder from the computer's keys.
+- Press Record and let the song wait, so that your first note starts it.
+- Play the song at 90%, 75% or half speed without changing its tempo.
+- Have the metronome click between the beats, and choose which beats are strong.
 - Move and resize the loop without the mouse.
 - Make up a melody in the song's key.
 - Add a second note above or below each one, for octaves, fifths and thirds.

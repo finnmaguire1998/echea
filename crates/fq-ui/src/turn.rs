@@ -20,6 +20,9 @@ pub trait Turn {
     /// Moves to this far along the range. Returns what the control would have reported if
     /// someone had done this to it, or `None` if nothing changed or it cannot be moved.
     fn turn_to(&mut self, place: f64) -> Option<Action>;
+    /// Moves by this many arrow-key steps up, or down if negative, and returns what
+    /// [`turn_to`](Self::turn_to) would.
+    fn step(&mut self, steps: i32) -> Option<Action>;
     /// Shows or hides the mark that a knob is linked. Returns whether that is a change.
     fn set_linked(&mut self, linked: bool) -> bool;
     /// The value itself, which is not rounded as the one on screen may be.

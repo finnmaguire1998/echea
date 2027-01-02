@@ -3,7 +3,7 @@
 use fq_devices::presets::PRESETS;
 use fq_engine::device::ParameterKind;
 use fq_model::{ControlId, PresetId, Sound};
-use fq_ui::{dial::Dial, tree::Modifiers};
+use fq_ui::{dial::Dial, slider::Slider, tree::Modifiers};
 
 use fq_ui::tree::Motion;
 
@@ -107,6 +107,11 @@ fn the_whole_sound_can_change_while_the_melody_plays() {
         let before = t.studio.song().clone();
         if is_dial {
             t.turn(id, 30.0);
+            if t.studio.tree.get::<Slider>(id).is_some() {
+                // It goes sideways.
+                let [x, y] = t.center(id);
+                t.drag([x, y], [x + 20.0, y]);
+            }
             if *t.studio.song() == before {
                 // It was at its highest.
                 t.turn(id, -30.0);
@@ -397,6 +402,7 @@ fn what_fits_can_be_reached_without_scrolling() {
         let waves = &core.waves[..2];
         let mut ids: Vec<_> = waves.iter().flat_map(|wave| wave.dials).collect();
         ids.extend(core.dials);
+        ids.extend(&core.pressure[1..]);
         ids.extend(core.waves[1].switch);
         if size == crate::SMALLEST_WINDOW {
             ids.extend(waves.iter().map(|wave| wave.list));

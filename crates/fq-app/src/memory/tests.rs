@@ -18,8 +18,8 @@ struct Player {
     next_key: u64,
 }
 
-fn tempo() -> Tempo {
-    Tempo::new(120.0).unwrap()
+fn tempo() -> fq_time::Tempo {
+    fq_time::Tempo::new(120.0).unwrap()
 }
 
 fn nanos(ticks: i64) -> u64 {
@@ -86,9 +86,12 @@ impl Player {
     /// Keeps at this time, with Play starting at `from`, as pitch, start and length in
     /// sixteenths.
     fn keep_from(&mut self, at: i64, from: i64) -> Vec<(u8, i64, i64)> {
-        let kept = self
-            .memory
-            .take(nanos(at), from, self.repeat.clone(), tempo());
+        let kept = self.memory.take(
+            nanos(at),
+            from,
+            self.repeat.clone(),
+            tempo().samples_per_tick(1e9),
+        );
         let recorded = kept.map_or_else(Vec::new, |kept| kept.recorded);
         let notes = recorded.iter().filter_map(|item| match item {
             Recorded::Note(note) => Some((note.pitch, note.start / STEP, note.length / STEP)),
@@ -212,7 +215,7 @@ fn playing_while_stopped_goes_round_the_loop_that_play_would_start_in() {
 #[test]
 fn slow_and_fast_tempos_measure_silence_in_bars() {
     for bpm in [20.0, 300.0] {
-        let tempo = Tempo::new(bpm).unwrap();
+        let tempo = fq_time::Tempo::new(bpm).unwrap();
         let at = |ticks: i64| (ticks as f64 * tempo.samples_per_tick(1e9)) as u64;
         let mut memory = Memory::default();
         for (key, start) in [(1, 0), (2, 3 * BAR), (3, 3 * BAR + STEP)] {
@@ -234,7 +237,9 @@ fn slow_and_fast_tempos_measure_silence_in_bars() {
                 memory.played(track(), Played::Note { note, place: None }, None);
             }
         }
-        let kept = memory.take(at(5 * BAR), 0, None, tempo).unwrap();
+        let kept = memory
+            .take(at(5 * BAR), 0, None, tempo.samples_per_tick(1e9))
+            .unwrap();
         assert_eq!(kept.recorded.len(), 2, "{bpm}");
     }
 }
@@ -280,7 +285,12 @@ fn another_track_starts_a_new_stretch_and_a_late_end_finds_its_note() {
     };
     p.memory.played(other, played, p.repeat.clone());
     p.send(held, LiveAction::End, 4 * STEP);
-    let kept = p.memory.take(nanos(5 * STEP), 0, p.repeat.clone(), tempo());
+    let kept = p.memory.take(
+        nanos(5 * STEP),
+        0,
+        p.repeat.clone(),
+        tempo().samples_per_tick(1e9),
+    );
     assert_eq!(kept.unwrap().track, other);
     assert_eq!(p.keep(5 * STEP), [(48, 1, 3)]);
 }
@@ -307,9 +317,12 @@ fn the_pedal_and_the_wheels_come_with_the_notes() {
     p.send(0, LiveAction::Move(Movement::Wheel(60)), 6 * STEP);
     p.send(0, LiveAction::Move(Movement::Pedal(false)), 8 * STEP);
     p.note(50, 9 * STEP, STEP);
-    let kept = p
-        .memory
-        .take(nanos(12 * STEP), 0, p.repeat.clone(), tempo());
+    let kept = p.memory.take(
+        nanos(12 * STEP),
+        0,
+        p.repeat.clone(),
+        tempo().samples_per_tick(1e9),
+    );
     let moves: Vec<_> = kept
         .unwrap()
         .recorded
@@ -370,7 +383,12 @@ fn a_thousand_performances_come_out_as_if_record_had_been_on() {
         let now = events.last().unwrap().0;
         let kept = p
             .memory
-            .take(nanos(now), 0, p.repeat.clone(), tempo())
+            .take(
+                nanos(now),
+                0,
+                p.repeat.clone(),
+                tempo().samples_per_tick(1e9),
+            )
             .unwrap();
 
         let limit = notes.last().unwrap().0 - length;
@@ -410,4 +428,67 @@ fn a_thousand_performances_come_out_as_if_record_had_been_on() {
             .collect();
         assert_eq!(got, expected, "performance {round}");
     }
+}
+
+#[test]
+fn pressure_and_swells_come_with_the_notes() {
+    let mut p = Player::looping(BAR);
+    p.send(0, LiveAction::Move(Movement::Swell(3_000)), STEP);
+    let start = LiveAction::Start {
+        pitch: 48,
+        velocity: 100,
+    };
+    p.send(7, start, 4 * STEP);
+    p.send(7, LiveAction::Press(80), 5 * STEP);
+    p.send(0, LiveAction::Move(Movement::Pressure(60)), 5 * STEP);
+    p.send(0, LiveAction::Move(Movement::Pressure(0)), 6 * STEP);
+    p.send(7, LiveAction::End, 7 * STEP);
+    let kept = p.memory.take(
+        nanos(12 * STEP),
+        0,
+        p.repeat.clone(),
+        tempo().samples_per_tick(1e9),
+    );
+    let (mut pressed, mut moves) = (Vec::new(), Vec::new());
+    for item in kept.unwrap().recorded {
+        match item {
+            Recorded::Note(note) => pressed.extend(note.pressure),
+            Recorded::Moves(moved) => moves.push((moved.kind, moved.points[0].1)),
+        }
+    }
+    assert_eq!(pressed.last().map(|last| last.1), Some(80), "{pressed:?}");
+    assert!(moves.contains(&(MoveKind::Pressure, 60)), "{moves:?}");
+    assert!(moves.contains(&(MoveKind::Swell, 3_000)), "{moves:?}");
+}
+
+/// Two people play two tracks at once. Each Keep takes the whole of one track.
+#[test]
+fn playing_on_two_tracks_at_once_is_not_cut_into_single_notes() {
+    let mut p = Player::looping(BAR);
+    let other = TrackId::new(2);
+    for (at, on) in [(1, track()), (2, other), (3, track()), (4, other)] {
+        // The same key, as from one keyboard that two tracks chose.
+        for (action, tick) in [
+            (
+                LiveAction::Start {
+                    pitch: 40 + at as u8,
+                    velocity: 100,
+                },
+                at * STEP,
+            ),
+            (LiveAction::End, at * STEP + STEP),
+        ] {
+            let note = LiveNote {
+                key: LiveKey(7),
+                time_nanos: nanos(tick),
+                action,
+            };
+            let place = p.place(tick);
+            let played = Played::Note { note, place };
+            p.memory.played(on, played, p.repeat.clone());
+        }
+    }
+    assert_eq!(p.keep(BAR), [(42, 2, 1), (44, 4, 1)]);
+    assert_eq!(p.keep(BAR), [(41, 1, 1), (43, 3, 1)]);
+    assert!(p.memory.is_empty());
 }

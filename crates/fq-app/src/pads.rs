@@ -11,6 +11,7 @@ use fq_ui::{
     dial::{Dial, DialRange},
     look,
     menu::{MenuButton, MenuItem},
+    piano::click_loudness,
     tree::{
         Action, Event, EventCtx, Handled, Key, LayoutCtx, Modifiers, PaintCtx, PointerShape,
         Pointing, Size, Tree, Widget, WidgetId,
@@ -157,9 +158,10 @@ pub fn place_beside(place: usize, (right, up): (isize, isize)) -> Option<usize> 
 /// What someone asked of a pad.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Asked {
-    /// It was pressed, so it plays and its controls show. With `true`, Shift or Command
-    /// was held, so it joins the pads that are chosen, or leaves them.
-    Press(bool),
+    /// It was pressed, so it plays and its controls show. With `true`, Shift or Command was held,
+    /// so it joins the pads that are chosen, or leaves them. A click has a loudness of its own, from
+    /// how far down the pad it was.
+    Press(bool, Option<u8>),
     /// Plays it.
     Play,
     /// It is being dragged, to this point measured from its own top left corner. With
@@ -394,9 +396,11 @@ impl Widget for DrumPad {
                 }
                 match self.pressed.take() {
                     Some((_, true)) => self.ask(Asked::Drop(Some(point), self.copies), ctx),
-                    Some(_) if ctx.contains(point) => {
+                    Some((start, _)) if ctx.contains(point) => {
                         if filled {
-                            self.ask(Asked::Press(self.joins), ctx);
+                            let pad = ctx.size().area();
+                            let loudness = click_loudness(pad, start[1]);
+                            self.ask(Asked::Press(self.joins, Some(loudness)), ctx);
                         } else {
                             self.open_menu(ctx);
                         }
@@ -423,7 +427,7 @@ impl Widget for DrumPad {
                 modifiers,
                 repeat: false,
             } if filled && (modifiers.shift || modifiers.command) => {
-                self.ask(Asked::Press(true), ctx);
+                self.ask(Asked::Press(true, None), ctx);
                 Handled::Yes
             }
             // Where Option is Control, it counts as Command too.
@@ -450,7 +454,7 @@ impl Widget for DrumPad {
                 }
                 match key {
                     Key::Space if filled && !repeat => self.ask(Asked::Play, ctx),
-                    Key::Enter if filled && !repeat => self.ask(Asked::Press(false), ctx),
+                    Key::Enter if filled && !repeat => self.ask(Asked::Press(false, None), ctx),
                     Key::Space | Key::Enter if !filled && !repeat => self.open_menu(ctx),
                     Key::Space | Key::Enter => {}
                     _ => return Handled::No,

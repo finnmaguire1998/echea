@@ -129,6 +129,11 @@ pub enum DeviceEvent {
     Wheel {
         amount: f32,
     },
+    /// How hard the whole keyboard is pressed after its keys are down, from 0 to 1. A note whose
+    /// own [`NoteControl::Pressure`] is higher follows that.
+    Pressure {
+        amount: f32,
+    },
     /// Moves one control of only the note with this key. The control is at `from` on this
     /// sample, and goes in a straight line to `to`, which it reaches this many samples later.
     /// There it stays. If `samples` is 0, it is at `to` already.
@@ -154,16 +159,25 @@ pub enum NoteControl {
     Brightness,
     /// From -1, which is silent, to 1, which is 6 dB louder.
     Loudness,
+    /// From 0 to 1: how hard its key is pressed after it is down. What that does is up to the
+    /// device, which glides to it over 20 ms.
+    Pressure,
 }
 
 impl NoteControl {
-    pub const ALL: [Self; 3] = [Self::Pitch, Self::Brightness, Self::Loudness];
+    pub const ALL: [Self; 4] = [
+        Self::Pitch,
+        Self::Brightness,
+        Self::Loudness,
+        Self::Pressure,
+    ];
 
     /// The values that it can have. Real-time safe.
     pub fn values(self) -> RangeInclusive<f32> {
         match self {
             Self::Pitch => -48.0..=48.0,
             Self::Brightness | Self::Loudness => -1.0..=1.0,
+            Self::Pressure => 0.0..=1.0,
         }
     }
 }

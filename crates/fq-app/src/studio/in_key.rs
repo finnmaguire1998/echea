@@ -39,6 +39,12 @@ impl<O: Output> Studio<O> {
         if track.kind() == drum_kit::ID || track.kind() == Track::RACK {
             return None;
         }
+        self.key_play()
+    }
+
+    /// The same, for a track that has no notes of its own. A keyboard can play one while
+    /// another is chosen.
+    fn key_play(&self) -> Option<Play> {
         let mode = self.playing.mode?;
         let key = self.shown_key().0?;
         let chords = (mode == PlayMode::Chords).then_some(self.playing.chords);
@@ -52,7 +58,8 @@ impl<O: Output> Studio<O> {
             self.playing.last = Some(degree as usize);
         }
         let play = self.play();
-        let packed = Play::pack(play);
+        // The thread that listens to keyboards knows which tracks have notes of their own.
+        let packed = Play::pack(self.key_play());
         if self.playing.shared != packed {
             self.playing.shared = packed;
             self.plays.plays.store(packed, Ordering::Relaxed);

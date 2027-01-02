@@ -396,6 +396,16 @@ fn on_circle(circle: Rect, radius: f32, along: f32) -> [f32; 2] {
 }
 
 impl Turn for Dial {
+    fn step(&mut self, steps: i32) -> Option<Action> {
+        let part = if steps < 0 { -STEP } else { STEP };
+        let mut value = self.value;
+        for _ in 0..steps.unsigned_abs().min(128) {
+            value = self.range.stepped(value, part);
+        }
+        self.set_value(value)
+            .then_some(Action::ValueChanged(self.value))
+    }
+
     fn place(&self) -> f64 {
         self.range.along(self.value)
     }

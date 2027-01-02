@@ -1,5 +1,8 @@
-//! The lane below the grid that shows what the pedal or a wheel does, and dragging in it. This
+//! The lane below the grid that shows what a pedal or a wheel does, and dragging in it. This
 //! gets places along the lane, and knows nothing about the grid or the song.
+//!
+//! Here, every value is counted from where its control rests, so that 0 is always at rest. For
+//! all but the swell, that is as the song has it. See [`from_rest`] and [`in_song`].
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -27,11 +30,20 @@ pub enum Lane {
     Pedal,
     Bend,
     Wheel,
+    Pressure,
+    Swell,
 }
 
 impl Lane {
     /// In the order of the menu.
-    pub const ALL: [Self; 4] = [Self::Loudness, Self::Pedal, Self::Bend, Self::Wheel];
+    pub const ALL: [Self; 6] = [
+        Self::Loudness,
+        Self::Pedal,
+        Self::Bend,
+        Self::Wheel,
+        Self::Pressure,
+        Self::Swell,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -39,6 +51,8 @@ impl Lane {
             Self::Pedal => "Pedal",
             Self::Bend => "Bend",
             Self::Wheel => "Wheel",
+            Self::Pressure => "Pressure",
+            Self::Swell => "Swell",
         }
     }
 
@@ -49,8 +63,25 @@ impl Lane {
             Self::Pedal => Some(MoveKind::Pedal),
             Self::Bend => Some(MoveKind::Bend),
             Self::Wheel => Some(MoveKind::Wheel),
+            Self::Pressure => Some(MoveKind::Pressure),
+            Self::Swell => Some(MoveKind::Swell),
         }
     }
+
+    /// Whether a drum track has it. Drums ring by themselves, and take no notice of the others.
+    pub fn is_for_drums(self) -> bool {
+        matches!(self, Self::Loudness | Self::Swell)
+    }
+}
+
+/// A value of the song as this file counts it.
+pub fn from_rest(kind: MoveKind, value: i16) -> i16 {
+    value - kind.rest()
+}
+
+/// The other way round.
+pub fn in_song(kind: MoveKind, value: i16) -> i16 {
+    value + kind.rest()
 }
 
 /// Where a control goes to each new value, in order. It is at rest before the first.
@@ -138,7 +169,12 @@ pub fn retimed(points: &[(i64, i16)], part: &Range<i64>, new: Range<i64>) -> Cha
 
 /// The smallest step of a key for a wheel's value.
 pub fn fine_step(kind: MoveKind) -> i16 {
-    if kind == MoveKind::Bend { 64 } else { 1 }
+    match kind {
+        MoveKind::Bend => 64,
+        // Just under one percent.
+        MoveKind::Swell => MIDI_MAX.into(),
+        MoveKind::Pedal | MoveKind::Wheel | MoveKind::Pressure => 1,
+    }
 }
 
 /// A stretch of a wheel with each value further up or down by a small step, or a large one.
@@ -150,11 +186,10 @@ pub fn revalued(
     up: bool,
     fine: bool,
 ) -> Change {
-    let most = furthest(kind, true) as i16;
-    let least = if kind == MoveKind::Bend {
-        -(furthest(kind, false) as i16)
-    } else {
-        1
+    let (least, most) = match kind {
+        MoveKind::Swell => (-(furthest(kind, false) as i16), -fine_step(kind)),
+        MoveKind::Bend => (-(furthest(kind, false) as i16), furthest(kind, true) as i16),
+        _ => (1, furthest(kind, true) as i16),
     };
     let step = |value: i16| {
         let small = fine_step(kind);
@@ -190,16 +225,27 @@ fn furthest(kind: MoveKind, up: bool) -> f64 {
         // One less fits above the centre, which nobody can tell.
         MoveKind::Bend if up => 8191.0,
         MoveKind::Bend => 8192.0,
-        MoveKind::Wheel => MIDI_MAX.into(),
+        MoveKind::Wheel | MoveKind::Pressure => MIDI_MAX.into(),
+        // Only down.
+        MoveKind::Swell => MoveKind::FULL_SWELL.into(),
+    }
+}
+
+/// How far it goes below rest and above it, as shares of [`furthest`].
+fn shares(kind: MoveKind) -> [f64; 2] {
+    match kind {
+        MoveKind::Pedal | MoveKind::Wheel | MoveKind::Pressure => [0.0, 1.0],
+        MoveKind::Bend => [-1.0, 1.0],
+        MoveKind::Swell => [-1.0, 0.0],
     }
 }
 
 /// Where a wheel at rest is drawn, and how far it goes from there.
 fn rest(area: Rect, kind: MoveKind) -> (f32, f32) {
-    if kind == MoveKind::Bend {
-        (area.y + area.h / 2.0, area.h / 2.0 - GAP)
-    } else {
-        (area.y + area.h, area.h - GAP)
+    match kind {
+        MoveKind::Bend => (area.y + area.h / 2.0, area.h / 2.0 - GAP),
+        MoveKind::Swell => (area.y + GAP, area.h - GAP),
+        _ => (area.y + area.h, area.h - GAP),
     }
 }
 
@@ -215,8 +261,8 @@ pub fn value(area: Rect, kind: MoveKind, y: f32) -> i16 {
     if kind == MoveKind::Bend && up.abs() <= CENTRE {
         return 0;
     }
-    let least = if kind == MoveKind::Bend { -1.0 } else { 0.0 };
-    let share = f64::from((up / most).clamp(least, 1.0));
+    let [least, greatest] = shares(kind);
+    let share = f64::from(up / most).clamp(least, greatest);
     (share * furthest(kind, up > 0.0)).round() as i16
 }
 
@@ -234,12 +280,9 @@ pub fn moved(kind: MoveKind, value: i16, up: bool) -> i16 {
         value
     };
     let new = value + if up { step } else { -step };
-    let least = if kind == MoveKind::Bend {
-        -furthest(kind, false)
-    } else {
-        0.0
-    };
-    new.round().clamp(least, furthest(kind, true)) as i16
+    let [least, most] = shares(kind);
+    let least = least * furthest(kind, false);
+    new.round().clamp(least, most * furthest(kind, true)) as i16
 }
 
 /// What to say about a value. A bend goes this many semitones either way.
@@ -255,6 +298,8 @@ pub fn text(kind: MoveKind, value: i16, semitones: f32) -> String {
             format!("Bend: {way} {far} {unit}")
         }
         MoveKind::Wheel => format!("Wheel: {:.0}%", share * 100.0),
+        MoveKind::Pressure => format!("Pressure: {:.0}%", share * 100.0),
+        MoveKind::Swell => format!("Swell: {:.0}%", 100.0 + share * 100.0),
     }
 }
 
@@ -520,7 +565,11 @@ pub fn paint(
         }
         return;
     }
-    let (rest, _) = rest(area, kind);
+    // What the swell lets through is below its line, though it rests at the top.
+    let rest = match kind {
+        MoveKind::Swell => area.y + area.h,
+        _ => rest(area, kind).0,
+    };
     let faint = theme.faint_track_note(place);
     for run in runs(area, points, end) {
         let (top, bottom) = (height(area, kind, run.high), height(area, kind, run.low));

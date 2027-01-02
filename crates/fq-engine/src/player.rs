@@ -26,6 +26,7 @@ pub use crate::slides::PatternSlide;
 use crate::slides::Slides;
 use crate::song_time::SongTime;
 use crate::spsc::{Consumer, Producer, channel};
+use crate::swell::{FULL_SWELL, Pedals, Swell, swell_gain};
 
 /// How many messages can wait for the next block.
 const MESSAGE_QUEUE: usize = 64;
@@ -62,31 +63,50 @@ pub struct PatternNote {
     pub length: i64,
 }
 
-/// A movement of a wheel in a [`Pattern`]. The tick is from the start of the song.
+/// A movement of a wheel, of pressure or of the swell in a [`Pattern`]. The tick is from the
+/// start of the song.
 ///
-/// [`Movement::Pedal`] is refused: the compiler makes notes longer instead.
+/// [`Movement::Pedal`] is refused: the compiler makes notes longer instead. So are
+/// [`Movement::Volume`] and [`Movement::Expression`], because [`Movement::Swell`] has both.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PatternMove {
     pub tick: i64,
     pub movement: Movement,
 }
 
-/// Where a pattern has both wheels. They start at rest.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Where a pattern has both wheels, and what else moves like them. They start at rest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Wheels {
     /// As in [`Movement::Bend`].
     bend: i16,
     /// As in [`Movement::Wheel`].
     wheel: u8,
+    /// As in [`Movement::Pressure`].
+    pressure: u8,
+    /// As in [`Movement::Swell`].
+    swell: u16,
+}
+
+impl Default for Wheels {
+    fn default() -> Self {
+        Self {
+            bend: 0,
+            wheel: 0,
+            pressure: 0,
+            swell: FULL_SWELL,
+        }
+    }
 }
 
 impl Wheels {
     fn set(&mut self, movement: Movement) {
         match movement {
             // No pattern has these.
-            Movement::Pedal(_) => {}
+            Movement::Pedal(_) | Movement::Volume(_) | Movement::Expression(_) => {}
             Movement::Bend(place) => self.bend = place,
             Movement::Wheel(place) => self.wheel = place,
+            Movement::Pressure(place) => self.pressure = place,
+            Movement::Swell(place) => self.swell = place,
         }
     }
 }
@@ -146,6 +166,8 @@ pub struct Pattern {
     /// For each event, where both wheels are just before it. One more is for the end. Empty if
     /// they never move.
     wheels: Vec<Wheels>,
+    /// Whether the swell ever moves. If not, it is where the pedals were left.
+    has_swell: bool,
     /// Notes that end together do so in the order that they started in.
     oldest_first: bool,
     span: Span,
@@ -204,7 +226,7 @@ pub enum PatternError {
     OutsideMidi,
     /// Two notes of one pitch overlap.
     Overlap,
-    /// A movement does not fit in the song, is out of range, or is of the pedal.
+    /// A movement does not fit in the song, is out of range, or is of a pedal.
     BadMove,
     /// A movement of a single note does not fit in the song or is out of range.
     BadSlide,
@@ -287,6 +309,7 @@ impl Pattern {
             slides: Slides::default(),
             ending: Vec::new(),
             wheels: Vec::new(),
+            has_swell: false,
             oldest_first: false,
             span,
             repeat_next: 0,
@@ -304,7 +327,7 @@ impl Pattern {
     pub fn with_moves(mut self, moves: &[PatternMove]) -> Result<Pattern, PatternError> {
         let fits = |new: &PatternMove| {
             (0..=self.span.end()).contains(&new.tick)
-                && !matches!(new.movement, Movement::Pedal(_))
+                && new.movement.is_for_pattern()
                 && new.movement == new.movement.limited()
         };
         if !moves.iter().all(fits) {
@@ -389,6 +412,8 @@ impl Pattern {
             *ending = bits;
         }
         self.wheels.clear();
+        let swells = |event: &Event| matches!(event.what, What::Move(Movement::Swell(_)));
+        self.has_swell = self.events.iter().any(swells);
         let moves = |event: &Event| matches!(event.what, What::Move(_));
         if self.events.iter().any(moves) {
             let mut now = Wheels::default();
@@ -483,6 +508,7 @@ impl LiveNote {
                 velocity: velocity.clamp(1, 127),
             },
             LiveAction::End => LiveAction::End,
+            LiveAction::Press(pressure) => LiveAction::Press(pressure.min(Movement::HIGHEST)),
             LiveAction::Move(movement) => LiveAction::Move(movement.limited()),
         };
         Self { action, ..self }
@@ -497,12 +523,15 @@ pub enum LiveAction {
         velocity: u8,
     },
     End,
-    /// Moves the pedal or a wheel, for every note of the player. `LiveNote::key` is any key
-    /// of the keyboard that it came from.
+    /// How hard this one key is pressed now, from 0 to 127. Ignored if it is not down.
+    Press(u8),
+    /// Moves a pedal or a wheel, or presses the whole keyboard, for every note of the player.
+    /// `LiveNote::key` is any key of the keyboard that it came from.
     Move(Movement),
 }
 
-/// What a pedal or a wheel moved to. Other values are limited to these.
+/// What a pedal or a wheel moved to, or how hard a keyboard is pressed. Other values are
+/// limited to these.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Movement {
     /// Whether it is down.
@@ -511,25 +540,48 @@ pub enum Movement {
     Bend(i16),
     /// The modulation wheel, from 0 to 127.
     Wheel(u8),
+    /// How hard the whole keyboard is pressed after its keys are down, from 0 to 127. With no
+    /// live key down, it is always 0.
+    Pressure(u8),
+    /// The volume pedal, from 0, which is silent, to 127, which is full level. It stays where it
+    /// was left. [`Played`] has the swell instead.
+    Volume(u8),
+    /// The expression pedal. The same.
+    Expression(u8),
+    /// Both of those together, which is one times the other, up to [`FULL_SWELL`]. Only for a
+    /// pattern, and for news of what was played.
+    Swell(u16),
 }
 
 impl Movement {
     const LOWEST_BEND: i16 = -8192;
     const HIGHEST_BEND: i16 = 8191;
-    const HIGHEST_WHEEL: u8 = 127;
+    const HIGHEST: u8 = 127;
 
     fn limited(self) -> Self {
         match self {
             Self::Pedal(_) => self,
             Self::Bend(place) => Self::Bend(place.clamp(Self::LOWEST_BEND, Self::HIGHEST_BEND)),
-            Self::Wheel(place) => Self::Wheel(place.min(Self::HIGHEST_WHEEL)),
+            Self::Wheel(place) => Self::Wheel(place.min(Self::HIGHEST)),
+            Self::Pressure(place) => Self::Pressure(place.min(Self::HIGHEST)),
+            Self::Volume(place) => Self::Volume(place.min(Self::HIGHEST)),
+            Self::Expression(place) => Self::Expression(place.min(Self::HIGHEST)),
+            Self::Swell(place) => Self::Swell(place.min(FULL_SWELL)),
         }
     }
 
-    /// What a device is told about it. `None` for the pedal, which only the player knows of.
+    /// Whether a [`Pattern`] can have it.
+    fn is_for_pattern(self) -> bool {
+        match self {
+            Self::Pedal(_) | Self::Volume(_) | Self::Expression(_) => false,
+            Self::Bend(_) | Self::Wheel(_) | Self::Pressure(_) | Self::Swell(_) => true,
+        }
+    }
+
+    /// What a device is told about it. `None` for the pedals, which only the player knows of.
     fn event(self) -> Option<DeviceEvent> {
         match self {
-            Self::Pedal(_) => None,
+            Self::Pedal(_) | Self::Volume(_) | Self::Expression(_) | Self::Swell(_) => None,
             Self::Bend(place) => {
                 // Each side has its own length, so that both ends reach the full range.
                 let end = if place < 0 {
@@ -541,15 +593,23 @@ impl Movement {
                 Some(DeviceEvent::Bend { amount })
             }
             Self::Wheel(place) => {
-                let amount = f32::from(place) / f32::from(Self::HIGHEST_WHEEL);
+                let amount = f32::from(place) / f32::from(Self::HIGHEST);
                 Some(DeviceEvent::Wheel { amount })
+            }
+            Self::Pressure(place) => {
+                let amount = f32::from(place) / f32::from(Self::HIGHEST);
+                Some(DeviceEvent::Pressure { amount })
             }
         }
     }
 
-    /// Whether it is where it stays when nobody touches it. Real-time safe.
+    /// Whether it is where it goes back to when nobody touches it. The volume and expression
+    /// pedals stay where they are left, so this is never true for them. Real-time safe.
     pub(crate) fn is_rest(self) -> bool {
-        matches!(self, Self::Pedal(false) | Self::Bend(0) | Self::Wheel(0))
+        matches!(
+            self,
+            Self::Pedal(false) | Self::Bend(0) | Self::Wheel(0) | Self::Pressure(0)
+        )
     }
 }
 
@@ -606,12 +666,22 @@ impl BlockClock {
 pub struct Clicks {
     /// How many ticks apart they are. At least 1.
     pub every: i64,
-    /// How many ticks apart the higher ones are.
-    pub high_every: i64,
-    /// The pitch of those.
-    pub high: u8,
-    /// The pitch of the others.
-    pub low: u8,
+    /// The pitches, which come round again after `length` clicks. The first of them is at the
+    /// start of the song.
+    pub pitches: [u8; Clicks::MOST],
+    /// How many of those are used, from 1 to [`Clicks::MOST`].
+    pub length: usize,
+}
+
+impl Clicks {
+    pub const MOST: usize = 16;
+
+    /// The pitch of the click at this place.
+    fn pitch(&self, tick: i64) -> Option<u8> {
+        let nth = tick.div_euclid(self.every.max(1));
+        let nth = nth.rem_euclid(i64::try_from(self.length).ok()?.max(1));
+        self.pitches.get(usize::try_from(nth).ok()?).copied()
+    }
 }
 
 /// The time before the song starts.
@@ -632,6 +702,8 @@ enum Message {
         clicks: Option<Clicks>,
     },
     Join,
+    /// Waits for the conductor to start, which it does on a live note.
+    Wait(Sounding),
     Stop,
     Preview {
         pitch: u8,
@@ -763,7 +835,8 @@ impl PlayerControls {
             from: tick.max(0),
             sounding,
             count: count.max(0),
-            clicks: clicks.filter(|clicks| clicks.every > 0 && clicks.high_every > 0),
+            clicks: clicks
+                .filter(|clicks| clicks.every > 0 && (1..=Clicks::MOST).contains(&clicks.length)),
         })
     }
 
@@ -772,6 +845,14 @@ impl PlayerControls {
     /// conductor, there is nothing to join, so it plays from the start.
     pub fn join(&mut self) -> Result<(), PlayerBusy> {
         self.send(Message::Join)
+    }
+
+    /// Stops, and starts when the conductor does, which was told to
+    /// [wait for a note](crate::conductor::ConductorControls::start_on_note) in the same
+    /// commit. `sounding` is as for [`play_from`](Self::play_from). Without a conductor, this
+    /// only stops.
+    pub fn wait_from(&mut self, sounding: Sounding) -> Result<(), PlayerBusy> {
+        self.send(Message::Wait(sounding))
     }
 
     /// Releases every note of the pattern, and puts back its wheels.
@@ -867,7 +948,12 @@ impl PlayerControls {
     /// once: another one ends the oldest that only the pedal holds, or is ignored if there is
     /// none.
     pub fn play_live(&mut self, note: LiveNote) -> Result<(), PlayerBusy> {
-        self.send_now(Message::Live(note.limited()))
+        let starts = matches!(note.action, LiveAction::Start { .. });
+        self.send_now(Message::Live(note.limited()))?;
+        if starts && let Some(beat) = &self.beat {
+            beat.note_started();
+        }
+        Ok(())
     }
 
     /// While this is on, a live note that starts makes no sound. It rubs out instead: the
@@ -1038,6 +1124,8 @@ pub struct Player {
     /// Set while playing.
     clock: Option<Clock>,
     /// Set until the song starts, if there is a count before it.
+    /// What starts once the conductor stops waiting.
+    waits: Option<Sounding>,
     count: Option<Count>,
     /// The pitches the pattern is holding, one bit each.
     held: u128,
@@ -1045,7 +1133,7 @@ pub struct Player {
     held_keys: [NoteKey; 128],
     /// Which of them were told to move by themselves, one bit each, for each control in the
     /// order of [`NoteControl::ALL`].
-    slid: [u128; 3],
+    slid: [u128; NoteControl::ALL.len()],
     /// Notes of the pattern that end together do so in the order that they started in.
     oldest_first: bool,
     /// For the next note.
@@ -1068,8 +1156,20 @@ pub struct Player {
     /// Otherwise it follows the pattern.
     bend: Option<LiveKey>,
     wheel: Option<LiveKey>,
+    /// The same for who presses the keyboard.
+    pressure: Option<LiveKey>,
     /// Where the pattern has both wheels now. At rest while stopped.
     wheels: Wheels,
+    /// Where the volume and expression pedals were left.
+    pedals: Arc<Pedals>,
+    /// One of them moved since the song last started or stopped, so the sound follows them, and
+    /// not the pattern.
+    follows_pedals: bool,
+    /// Where the sound goes, as in [`Movement::Swell`].
+    swell_place: u16,
+    swell: Swell,
+    /// How long the current block is.
+    block: usize,
     /// Where more live notes come from, such as MIDI keyboards.
     queue: Option<LiveReceiver>,
     /// How many of its notes can still be read in this block, so that a flood of them
@@ -1095,6 +1195,8 @@ struct LiveSlot {
     /// It was never started on the device. Instead, the pattern's notes of this pitch are
     /// left out while its key is down.
     rubs: Option<u8>,
+    /// Its own key is pressed harder than at rest.
+    pressed: bool,
 }
 
 struct Preview {
@@ -1268,10 +1370,11 @@ impl Player {
             retired: None,
             pattern: None,
             clock: None,
+            waits: None,
             count: None,
             held: 0,
             held_keys: [NoteKey(0); 128],
-            slid: [0; 3],
+            slid: [0; NoteControl::ALL.len()],
             next_key: 0,
             preview: None,
             preview_samples: ((PREVIEW_SECONDS * sample_rate) as usize).max(1),
@@ -1280,7 +1383,13 @@ impl Player {
             pedal: None,
             bend: None,
             wheel: None,
+            pressure: None,
             wheels: Wheels::default(),
+            pedals: Arc::default(),
+            follows_pedals: false,
+            swell_place: FULL_SWELL,
+            swell: Swell::new(sample_rate),
+            block: 0,
             oldest_first: false,
             queue: None,
             queue_left: 0,
@@ -1300,6 +1409,13 @@ impl Player {
     /// are placed where the player has got to.
     pub fn block_clock(&self) -> BlockClock {
         BlockClock::new(Arc::clone(&self.block_nanos))
+    }
+
+    /// Starts where the volume and expression pedals of the track were left, and writes there
+    /// how they move. Two players may have the same only while one of them leaves.
+    pub fn follow_pedals(&mut self, pedals: Arc<Pedals>) {
+        self.pedals = pedals;
+        self.swell_place = self.pedals.place();
     }
 
     /// What time it is, for the effects that run after this player.
@@ -1332,6 +1448,10 @@ impl Player {
                     clicks,
                 } => self.play(from, sounding, count, clicks, rest),
                 Message::Join => self.join(rest),
+                Message::Wait(sounding) => {
+                    self.stop(rest);
+                    self.waits = Some(sounding);
+                }
                 Message::Stop => self.stop(rest),
                 Message::Preview { pitch, velocity } => {
                     self.start_preview(pitch, velocity, rest);
@@ -1425,6 +1545,10 @@ impl Player {
         self.report_stopped();
         self.clock = None;
         self.count = None;
+        self.waits = None;
+        // A swell that the pattern made stays until the next note. The last ones may still ring,
+        // and must not come back after they faded.
+        self.keep_pedals();
         self.move_wheels(Wheels::default(), rest);
     }
 
@@ -1442,6 +1566,8 @@ impl Player {
             self.cut_notes(rest);
         }
         self.report_stopped();
+        self.waits = None;
+        self.keep_pedals();
         self.clock = self.new_clock(from, count, self.pattern.as_deref());
         self.find_count(sounding, clicks);
         // If the rest of the song has already moved on, those notes are left out, as in `join`.
@@ -1450,6 +1576,20 @@ impl Player {
             self.start(&sounding, rest);
         } else {
             self.find_wheels(rest);
+        }
+    }
+
+    /// Starts with the conductor, once it has stopped waiting. Call this at the start of a
+    /// block.
+    fn end_wait(&mut self, rest: &mut Rest<'_>) {
+        let Some(sounding) = self.waits else { return };
+        let Some(course) = self.beat.as_ref().and_then(|beat| beat.course()) else {
+            return;
+        };
+        self.waits = None;
+        self.clock = Some(Clock::at(course, self.pattern.as_deref()));
+        if self.pattern.is_some() {
+            self.start(&sounding, rest);
         }
     }
 
@@ -1467,6 +1607,7 @@ impl Player {
     }
 
     fn join(&mut self, rest: &mut Rest<'_>) {
+        self.waits = None;
         self.release(self.held, rest);
         let mut clock = self.new_clock(0, 0, self.pattern.as_deref());
         // If it was playing already, it may have missed a new tempo or loop. That is no news.
@@ -1529,6 +1670,7 @@ impl Player {
                         note: key,
                         sustained: false,
                         rubs,
+                        pressed: false,
                     });
                 }
             }
@@ -1540,22 +1682,85 @@ impl Player {
                     // It was ignored when it started.
                     return;
                 };
+                let mut pressed = None;
                 if slot.is_some_and(|live| live.rubs.is_some()) {
                     // Nothing sounds, so there is nothing for the pedal to hold.
                     *slot = None;
                 } else if let Some(live) = slot {
                     live.sustained = true;
+                    pressed = live.pressed.then_some(live.note);
                     self.end_sustained(rest);
                 }
+                // The pedal may still hold the note, but nobody presses its key.
+                if let Some(key) = pressed.filter(|_| self.pedal.is_some()) {
+                    self.press_note(key, 0, rest);
+                }
+                self.report_live(note);
+                // Many keyboards do not say so.
+                if let Some(key) = self.pressure.filter(|_| !self.has_key_down()) {
+                    let action = LiveAction::Move(Movement::Pressure(0));
+                    self.play_live(
+                        LiveNote {
+                            key,
+                            action,
+                            ..note
+                        },
+                        rest,
+                    );
+                }
+                return;
+            }
+            LiveAction::Press(pressure) => {
+                let mut live = self.live.iter_mut().flatten();
+                let Some(live) = live.find(|live| live.key == note.key && !live.sustained) else {
+                    return;
+                };
+                if live.rubs.is_some() {
+                    // Nothing sounds, and its note key is the next note's.
+                    return;
+                }
+                live.pressed = pressure > 0;
+                let key = live.note;
+                self.press_note(key, pressure, rest);
+                if !self.played.has_room(ROOM_FOR_NOTES) {
+                    return;
+                }
+            }
+            LiveAction::Move(Movement::Pressure(1..)) if !self.has_key_down() => {
+                // Nothing is pressed any more, so nothing would put it back.
+                return;
             }
             LiveAction::Move(movement) => {
                 self.move_control(movement, note.key, rest);
                 if !self.played.has_room(ROOM_FOR_NOTES) {
                     return;
                 }
+                if let Movement::Volume(_) | Movement::Expression(_) = movement {
+                    let action = LiveAction::Move(Movement::Swell(self.pedals.place()));
+                    self.report_live(LiveNote { action, ..note });
+                    return;
+                }
             }
         }
         self.report_live(note);
+    }
+
+    /// Whether any live key is down.
+    fn has_key_down(&self) -> bool {
+        self.live.iter().flatten().any(|live| !live.sustained)
+    }
+
+    /// Tells the device how hard the key of one note is pressed. It glides there by itself.
+    fn press_note(&mut self, key: NoteKey, pressure: u8, rest: &mut Rest<'_>) {
+        let to = f32::from(pressure) / f32::from(Movement::HIGHEST);
+        let event = DeviceEvent::MoveNote {
+            key,
+            control: NoteControl::Pressure,
+            from: to,
+            to,
+            samples: 0.0,
+        };
+        self.add(event, rest);
     }
 
     /// Reports something played with the place that was heard at the time.
@@ -1612,11 +1817,21 @@ impl Player {
             }
             Movement::Bend(_) => self.bend = from,
             Movement::Wheel(_) => self.wheel = from,
+            Movement::Pressure(_) => self.pressure = from,
+            Movement::Volume(place) => self.pedals.set_volume(place),
+            Movement::Expression(place) => self.pedals.set_expression(place),
+            // Only a pattern has this.
+            Movement::Swell(_) => return,
+        }
+        if let Movement::Volume(_) | Movement::Expression(_) = movement {
+            self.follows_pedals = true;
+            self.follow_swell(rest);
         }
         // Back at rest, the wheel follows the pattern again.
         let follows = match movement {
             Movement::Bend(0) => Movement::Bend(self.wheels.bend),
             Movement::Wheel(0) => Movement::Wheel(self.wheels.wheel),
+            Movement::Pressure(0) => Movement::Pressure(self.wheels.pressure),
             moved => moved,
         };
         if let Some(event) = follows.event() {
@@ -1630,9 +1845,16 @@ impl Player {
         let before = self.wheels;
         self.wheels.set(movement);
         let is_free = match movement {
-            Movement::Pedal(_) => false,
+            Movement::Pedal(_) | Movement::Volume(_) | Movement::Expression(_) => false,
             Movement::Bend(_) => self.bend.is_none(),
             Movement::Wheel(_) => self.wheel.is_none(),
+            Movement::Pressure(_) => self.pressure.is_none(),
+            Movement::Swell(_) => {
+                if self.clock.is_some() {
+                    self.follow_swell(rest);
+                }
+                return;
+            }
         };
         if is_free
             && self.wheels != before
@@ -1645,6 +1867,35 @@ impl Player {
     fn move_wheels(&mut self, to: Wheels, rest: &mut Rest<'_>) {
         self.move_wheel(Movement::Bend(to.bend), rest);
         self.move_wheel(Movement::Wheel(to.wheel), rest);
+        self.move_wheel(Movement::Pressure(to.pressure), rest);
+        self.move_wheel(Movement::Swell(to.swell), rest);
+    }
+
+    /// From the next start of the song on, its own swell counts again.
+    fn keep_pedals(&mut self) {
+        self.follows_pedals = false;
+    }
+
+    /// Where the swell should be now.
+    fn wanted_swell(&self) -> u16 {
+        let pattern = self.pattern.as_deref().filter(|pattern| pattern.has_swell);
+        let is_playing = self.clock.is_some() && self.count.is_none();
+        if pattern.is_some() && is_playing && !self.follows_pedals {
+            self.wheels.swell
+        } else {
+            self.pedals.place()
+        }
+    }
+
+    /// Lets the sound go to where the swell should be, from this sample on.
+    fn follow_swell(&mut self, rest: &Rest<'_>) {
+        let place = self.wanted_swell();
+        if place != self.swell_place {
+            self.swell_place = place;
+            let left = rest.output.len().saturating_sub(rest.done);
+            let frame = self.block.saturating_sub(left);
+            self.song_time.swell.add(frame, swell_gain(place));
+        }
     }
 
     /// Puts both wheels where the pattern has them at the place of the clock.
@@ -1703,6 +1954,7 @@ impl Player {
             (self.pedal, Movement::Pedal(false)),
             (self.bend, Movement::Bend(0)),
             (self.wheel, Movement::Wheel(0)),
+            (self.pressure, Movement::Pressure(0)),
         ] {
             if let Some(key) = from.filter(|_| moved(&from)) {
                 let action = LiveAction::Move(rests);
@@ -1791,6 +2043,7 @@ impl Player {
 
     /// Starts a note that goes straight to the instrument, and returns the key that ends it.
     fn start_note(&mut self, pitch: u8, velocity: u8, rest: &mut Rest<'_>) -> NoteKey {
+        self.follow_swell(rest);
         let (key, event) = self.new_note(pitch, velocity);
         self.add(event, rest);
         key
@@ -1799,6 +2052,7 @@ impl Player {
     /// Starts a note of the pattern or a live one, which the note device can change. Returns
     /// the key that ends it, with [`add_key`](Self::add_key).
     fn start_key(&mut self, pitch: u8, velocity: u8, rest: &mut Rest<'_>) -> NoteKey {
+        self.follow_swell(rest);
         let (key, event) = self.new_note(pitch, velocity);
         self.add_key(event, rest);
         key
@@ -1940,8 +2194,8 @@ impl Player {
         let (Some(clock), Some(pattern)) = (&self.clock, &self.pattern) else {
             return;
         };
-        let [pitch, brightness, loudness] = self.slid;
-        if pattern.slides.is_empty() && self.held & (pitch | brightness | loudness) == 0 {
+        let slid = self.slid.iter().fold(0, |all, slid| all | slid);
+        if pattern.slides.is_empty() && self.held & slid == 0 {
             return;
         }
         let tick = clock.course.tick();
@@ -2138,11 +2392,12 @@ impl Player {
                 if wait > 0 {
                     return Some(wait.min(left));
                 }
-                let is_high = tick.checked_rem_euclid(clicks.high_every) == Some(0);
-                let pitch = if is_high { clicks.high } else { clicks.low };
+                let pitch = clicks.pitch(*tick);
                 *tick = tick.saturating_add(clicks.every);
-                let key = self.start_note(pitch, CLICK_VELOCITY, rest);
-                self.add(DeviceEvent::NoteOff { key }, rest);
+                if let Some(pitch) = pitch {
+                    let key = self.start_note(pitch, CLICK_VELOCITY, rest);
+                    self.add(DeviceEvent::NoteOff { key }, rest);
+                }
                 continue;
             }
             let edge = clock.course.edge(&pattern.span);
@@ -2283,10 +2538,17 @@ impl Player {
 }
 
 impl Node for Player {
-    fn process(&mut self, _inputs: &[Stereo<'_>], output: StereoMut<'_>) {
-        let mut rest = Rest { output, done: 0 };
+    fn process(&mut self, _inputs: &[Stereo<'_>], mut output: StereoMut<'_>) {
+        let mut rest = Rest {
+            output: output.reborrow(),
+            done: 0,
+        };
         let block = rest.output.len();
+        self.block = block;
+        self.song_time.swell.begin(swell_gain(self.swell_place));
         self.queue_left = LIVE_QUEUE;
+        // This comes first, so that the note which ends a wait finds the song playing.
+        self.end_wait(&mut rest);
         // Messages go first. A note played just after Play then finds the song playing.
         self.read_messages(&mut rest);
         self.read_queue(&mut rest);
@@ -2337,6 +2599,7 @@ impl Node for Player {
         if rest.done > 0 || !self.events.events().is_empty() {
             self.render(rest.done, &mut rest);
         }
+        self.swell.apply(&self.song_time.swell, output);
         self.publish_position();
     }
 
@@ -3142,6 +3405,7 @@ mod tests {
                     }
                     DeviceEvent::Bend { .. }
                     | DeviceEvent::Wheel { .. }
+                    | DeviceEvent::Pressure { .. }
                     | DeviceEvent::MoveNote { .. } => {}
                 }
             }
@@ -3219,6 +3483,20 @@ mod tests {
             recording.notes(),
             [(36, 100, Some(110)), (38, 500, Some(510))]
         );
+    }
+
+    #[test]
+    fn pressing_a_key_that_rubs_out_presses_no_other_note() {
+        let mut recording = Recording::playing(pattern(&[], 1_000));
+        recording.controls.set_rubbing(true).unwrap();
+        recording.act(&[(1, start(38))]);
+        recording.controls.set_rubbing(false).unwrap();
+        recording.act(&[(2, start(60)), (1, LiveAction::Press(90))]);
+        let pressed = recording.events();
+        let pressed = pressed
+            .iter()
+            .filter(|(_, event)| matches!(event, DeviceEvent::MoveNote { .. }));
+        assert_eq!(pressed.count(), 0);
     }
 
     #[test]
@@ -4382,6 +4660,295 @@ mod tests {
             }
             // Some of the time the keys rub out, and are silent.
             controls.set_rubbing(i % 7 < 3).unwrap();
+            // This checks that the heap is not used.
+            run(&mut player, 240, 240);
+        }
+    }
+
+    fn press(place: u8) -> LiveAction {
+        LiveAction::Move(Movement::Pressure(place))
+    }
+
+    /// Everything about pressure: how hard, and the key of the note if it is only for one.
+    fn pressures(recording: &Recording) -> Vec<(f32, Option<u32>)> {
+        let events = recording.events().into_iter();
+        let events = events.filter_map(|(_, event)| match event {
+            DeviceEvent::Pressure { amount } => Some((amount, None)),
+            DeviceEvent::MoveNote {
+                key,
+                control: NoteControl::Pressure,
+                from,
+                to,
+                samples,
+            } => {
+                assert_eq!((from, samples), (to, 0.0));
+                Some((to, Some(key.0)))
+            }
+            _ => None,
+        });
+        events.collect()
+    }
+
+    fn actions(controls: &mut PlayerControls) -> Vec<LiveAction> {
+        let news = places(controls).into_iter();
+        news.map(|(note, _)| note.action).collect()
+    }
+
+    #[test]
+    fn pressure_goes_back_to_none_with_the_last_key() {
+        let mut recording = Recording::new(Vec::new());
+        // Without a key, nothing is pressed.
+        recording.act(&[(1, press(50)), (1, press(0))]);
+        assert_eq!(pressures(&recording), [(0.0, None)]);
+        recording.act(&[(1, start(60)), (2, start(62)), (1, press(127)), (1, UP)]);
+        assert_eq!(pressures(&recording)[1..], [(1.0, None)]);
+        recording.act(&[(2, UP)]);
+        assert_eq!(pressures(&recording)[2..], [(0.0, None)]);
+        // The recorder hears of it too.
+        let heard = actions(&mut recording.controls);
+        assert_eq!(heard[3..], [press(127), UP, UP, press(0)]);
+        // A note that only the sustain pedal holds is not pressed.
+        recording.act(&[(1, start(60)), (9, pedal(true)), (1, press(127)), (1, UP)]);
+        assert_eq!(pressures(&recording)[3..], [(1.0, None), (0.0, None)]);
+        recording.act(&[(1, press(90))]);
+        assert_eq!(pressures(&recording).len(), 5);
+    }
+
+    #[test]
+    fn a_keyboard_that_is_unplugged_presses_nothing() {
+        let mut recording = Recording::new(Vec::new());
+        recording.act(&[(1, start(60)), (12, start(61)), (1, press(100))]);
+        recording.controls.end_live(1..=9, 0).unwrap();
+        recording.block(64);
+        let all = [(100.0 / 127.0, None), (0.0, None)];
+        assert_eq!(pressures(&recording), all);
+    }
+
+    #[test]
+    fn a_pressed_key_changes_only_its_own_note() {
+        let mut recording = Recording::new(Vec::new());
+        let own = |place| LiveAction::Press(place);
+        recording.act(&[(1, start(60)), (2, start(62)), (2, own(127)), (3, own(9))]);
+        recording.act(&[(2, own(200)), (1, own(0)), (2, UP), (2, own(50))]);
+        let expected = [(1.0, Some(1)), (1.0, Some(1)), (0.0, Some(0))];
+        assert_eq!(pressures(&recording), expected);
+        // The sustain pedal goes on with the note, but not with the pressure.
+        recording.act(&[(9, pedal(true)), (1, own(127)), (1, UP)]);
+        assert_eq!(pressures(&recording)[3..], [(1.0, Some(0)), (0.0, Some(0))]);
+        assert_eq!(recording.ended(), [62]);
+    }
+
+    #[test]
+    fn the_pressure_of_a_song_is_back_after_that_of_the_keyboard() {
+        let moves = [
+            moved(100, Movement::Pressure(50)),
+            moved(900, Movement::Pressure(0)),
+        ];
+        let song = pattern(&[], 2_000).with_moves(&moves).unwrap();
+        let mut recording = Recording::playing(song);
+        recording.block(200);
+        recording.act(&[(1, start(60)), (1, press(127)), (1, UP)]);
+        recording.controls.stop().unwrap();
+        recording.block(64);
+        let at = |place: u8| (f32::from(place) / 127.0, None);
+        assert_eq!(pressures(&recording), [at(50), at(127), at(50), at(0)]);
+    }
+
+    /// Plays a steady sound of 1, whatever it is told.
+    struct Steady;
+
+    impl Device for Steady {
+        fn descriptor(&self) -> Arc<DeviceDescriptor> {
+            Arc::new(DeviceDescriptor {
+                id: "steady".into(),
+                name: "Steady".into(),
+                kind: DeviceKind::Instrument,
+                parameters: Vec::new(),
+            })
+        }
+
+        fn prepare(&mut self, _: &ProcessConfig) {}
+
+        fn process(&mut self, context: ProcessContext<'_>) {
+            context.output.left.fill(1.0);
+            context.output.right.fill(1.0);
+        }
+
+        fn reset(&mut self) {}
+
+        fn latency_samples(&self) -> u32 {
+            0
+        }
+
+        fn tail(&self) -> Tail {
+            Tail::Samples(0)
+        }
+    }
+
+    /// 20 ms.
+    const GLIDE: usize = 960;
+    const HALF: u16 = FULL_SWELL / 2;
+
+    fn volume(place: u8) -> LiveAction {
+        LiveAction::Move(Movement::Volume(place))
+    }
+
+    fn expression(place: u8) -> LiveAction {
+        LiveAction::Move(Movement::Expression(place))
+    }
+
+    /// Plays this, and checks that the level goes from one place to another from `at` on.
+    fn hear(player: &mut Player, at: usize, from: u16, to: u16) {
+        let heard = run(player, 2_000, 250);
+        let (from, to) = (swell_gain(from), swell_gain(to));
+        let expected = |i: usize| {
+            let done = ((i + 1).saturating_sub(at) as f32 / GLIDE as f32).min(1.0);
+            from + (to - from) * done
+        };
+        for (i, heard) in heard.into_iter().enumerate() {
+            let expected = expected(i);
+            assert!((heard - expected).abs() < 1e-4, "{i}: {heard} {expected}");
+        }
+    }
+
+    #[test]
+    fn the_pedals_glide_to_their_level_and_stay_there() {
+        let (mut player, mut controls) = Player::new(RATE, MAX_FRAMES, Box::new(Steady));
+        let pedals = Arc::new(Pedals::default());
+        player.follow_pedals(Arc::clone(&pedals));
+        assert!(run(&mut player, 2_000, 250).iter().all(|s| *s == 1.0));
+        let mut act = |player: &mut Player, action, from, to| {
+            controls.play_live(live(1, 0, action)).unwrap();
+            hear(player, 0, from, to);
+            hear(player, 0, to, to);
+            actions(&mut controls)
+        };
+        let swell = |place| [LiveAction::Move(Movement::Swell(place))];
+        let half = 64 * 127;
+        assert_eq!(act(&mut player, volume(64), FULL_SWELL, half), swell(half));
+        let both = 64 * 30;
+        let heard = act(&mut player, expression(30), half, both);
+        assert_eq!(heard, swell(both));
+        assert_eq!(act(&mut player, volume(0), both, 0), swell(0));
+        // A keyboard that is unplugged leaves them where they are.
+        controls.end_live(0..=9, 0).unwrap();
+        hear(&mut player, 0, 0, 0);
+        // Another instrument on the track starts there, without a glide.
+        pedals.set_volume(64);
+        let (mut player, _controls) = Player::new(RATE, MAX_FRAMES, Box::new(Steady));
+        player.follow_pedals(pedals);
+        hear(&mut player, 0, both, both);
+    }
+
+    fn swelling() -> Pattern {
+        let moves = [
+            moved(0, Movement::Swell(0)),
+            moved(4_000, Movement::Swell(HALF)),
+            moved(9_000, Movement::Swell(FULL_SWELL)),
+        ];
+        pattern(&[], 10_000).with_moves(&moves).unwrap()
+    }
+
+    #[test]
+    fn the_swells_of_a_song_play_wherever_it_starts() {
+        let (mut player, mut controls) = playing_on(Box::new(Steady), swelling());
+        hear(&mut player, 0, 0, 0);
+        hear(&mut player, 0, 0, 0);
+        hear(&mut player, 0, 0, HALF);
+        // Stopped, it stays there, because what was played may still ring.
+        controls.stop().unwrap();
+        hear(&mut player, 0, HALF, HALF);
+        // The next note is heard at the level of the pedals.
+        controls.play_live(live(1, 0, start(60))).unwrap();
+        hear(&mut player, 0, HALF, FULL_SWELL);
+        let mut play = |from: i64| {
+            let sounding = swelling().sounding_at(from * TICKS);
+            controls.play_from(from * TICKS, sounding).unwrap();
+        };
+        play(5_000);
+        hear(&mut player, 0, FULL_SWELL, HALF);
+        play(1);
+        hear(&mut player, 0, HALF, 0);
+        play(9_000);
+        // The song goes around its end, and starts from its beginning again.
+        let heard = run(&mut player, 1_960, 250);
+        assert_eq!((heard[959], heard[1_959]), (1.0, 0.0));
+    }
+
+    #[test]
+    fn a_pedal_wins_over_the_swells_of_a_song_until_it_starts_again() {
+        let (mut player, mut controls) = playing_on(Box::new(Steady), swelling());
+        hear(&mut player, 0, 0, 0);
+        controls.play_live(live(1, 0, volume(64))).unwrap();
+        hear(&mut player, 0, 0, 64 * 127);
+        hear(&mut player, 0, 64 * 127, 64 * 127);
+        controls.play_from(0, swelling().sounding_at(0)).unwrap();
+        hear(&mut player, 0, 64 * 127, 0);
+        // Stopped, the next note is heard where the pedal was left.
+        controls.stop().unwrap();
+        hear(&mut player, 0, 0, 0);
+        controls.play_live(live(1, 0, start(60))).unwrap();
+        hear(&mut player, 0, 0, 64 * 127);
+        controls.play_from(0, swelling().sounding_at(0)).unwrap();
+        hear(&mut player, 0, 64 * 127, 0);
+        // A song without any leaves the sound where the pedal is.
+        controls.set_pattern(pattern(&[], 10_000)).unwrap();
+        controls.play_from(0, Sounding::default()).unwrap();
+        hear(&mut player, 0, 0, 64 * 127);
+        // A song that gets its first one while it plays follows it from there.
+        controls.set_pattern(swelling()).unwrap();
+        hear(&mut player, 0, 64 * 127, 0);
+    }
+
+    #[test]
+    fn a_count_is_heard_at_the_level_of_the_pedals() {
+        let (mut player, mut controls) = Player::new(RATE, MAX_FRAMES, Box::new(Steady));
+        controls.set_pattern(swelling()).unwrap();
+        let sounding = swelling().sounding_at(0);
+        controls.count_in(0, sounding, 2_500 * TICKS, None).unwrap();
+        hear(&mut player, 0, FULL_SWELL, FULL_SWELL);
+        hear(&mut player, 500, FULL_SWELL, 0);
+    }
+
+    #[test]
+    fn swells_have_to_fit() {
+        for (movement, fits) in [
+            (Movement::Swell(FULL_SWELL), true),
+            (Movement::Swell(FULL_SWELL + 1), false),
+            (Movement::Pressure(127), true),
+            (Movement::Pressure(128), false),
+            (Movement::Volume(5), false),
+            (Movement::Expression(5), false),
+        ] {
+            let song = pattern(&[], 100).with_moves(&[moved(1, movement)]);
+            assert_eq!(song.is_ok(), fits, "{movement:?}");
+        }
+    }
+
+    #[test]
+    fn pressure_and_swells_never_use_the_heap() {
+        let song = pattern(&[note(60, 0, 500)], 1_000).with_moves(&[
+            moved(5, Movement::Swell(9)),
+            moved(400, Movement::Pressure(9)),
+            moved(500, Movement::Swell(FULL_SWELL)),
+        ]);
+        let (mut player, mut controls) = playing(song.unwrap());
+        let (mut queue, mut keeper) = live_queue();
+        controls.listen(keeper.lend().unwrap()).unwrap();
+        for i in 0..200_u64 {
+            for key in 0..i % 80 {
+                let place = (key % 128) as u8;
+                let own = LiveAction::Press(place);
+                let all = [
+                    start(64),
+                    UP,
+                    press(place),
+                    own,
+                    volume(place),
+                    expression(place),
+                ];
+                queue.send(live(key % 50, 0, all[(key + i) as usize % 6]));
+            }
             // This checks that the heap is not used.
             run(&mut player, 240, 240);
         }

@@ -204,6 +204,12 @@ impl NumberField {
 }
 
 impl Turn for NumberField {
+    fn step(&mut self, steps: i32) -> Option<Action> {
+        let before = self.value;
+        self.set_value(self.steps_from(before, steps.into()));
+        (self.value != before).then(|| Action::ValueChanged(self.value.into()))
+    }
+
     fn place(&self) -> f64 {
         let (min, max) = self.ends();
         // A range of a single value has no length to divide by.

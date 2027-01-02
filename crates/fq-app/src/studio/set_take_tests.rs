@@ -527,3 +527,51 @@ fn on_a_new_track_the_empty_part_makes_way_for_one_of_the_full_length() {
     assert_eq!(t.part_times(), [(0, bar_start(2))], "one undo");
     assert!(t.all_notes().is_empty());
 }
+
+#[test]
+fn the_pressure_on_a_key_is_recorded_with_its_note() {
+    let mut t = Test::set_to(1).with_no_part();
+    let mut input = FakeMidi::default();
+    let receive = t.studio.take_midi_receiver().expect("the first time");
+    input.start(receive).unwrap();
+    t.studio.midi_started(Ok(Box::new(input.clone())));
+    let source = MidiSourceId(1);
+    input.report(MidiNews::Connected(MidiSource {
+        id: source,
+        name: "Keys".into(),
+    }));
+    t.studio.update();
+    let send = |t: &mut Test, message| {
+        input.send(MidiEvent {
+            source,
+            time_nanos: fq_platform::clock::now_nanos(),
+            message,
+        });
+        t.studio.update();
+    };
+    t.shortcut('r');
+    t.wait(STEP);
+    let on = MidiMessage::NoteOn {
+        channel: 0,
+        note: 48,
+        velocity: 100,
+    };
+    send(&mut t, on);
+    t.wait(STEP);
+    let press = MidiMessage::KeyPressure {
+        channel: 0,
+        note: 48,
+        value: 70,
+    };
+    send(&mut t, press);
+    t.wait(2 * BAR);
+    assert!(!t.is_recording());
+    let song = t.studio.song();
+    let track = song.track(t.studio.tracks.chosen).unwrap();
+    let clip = track.clips().next().unwrap().1;
+    let (id, _) = clip.notes().next().unwrap();
+    let own = clip.note_moves(id).expect("its own pressure");
+    let points = own.points(fq_model::NoteMoveKind::Pressure);
+    assert_eq!(points.first().map(|point| point.1), Some(0), "{points:?}");
+    assert_eq!(points.last().map(|point| point.1), Some(70), "{points:?}");
+}

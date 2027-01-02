@@ -31,10 +31,10 @@ use crate::{
 /// movements of single notes, version 14 no timing, version 15 no key, version 16 no
 /// instruments made of many recordings, version 17 no notes that were switched off, version 18
 /// no clips of sound, version 19 no swing, version 20 no words, version 21 no locks, version 22 no
-/// dials for a whole drum kit, and version 23 no title, artist or cover. Edits that follow
-/// recovered ones go into the same file, so lines of this version can come after a first line that
-/// says an older one.
-const VERSION: u32 = 24;
+/// dials for a whole drum kit, version 23 no title, artist or cover, and version 24 no pressure or
+/// swell. Edits that follow recovered ones go into the same file, so lines of this version can come
+/// after a first line that says an older one.
+const VERSION: u32 = 25;
 
 #[derive(Serialize)]
 struct StartData<'a> {

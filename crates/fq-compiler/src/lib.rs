@@ -20,7 +20,10 @@ pub use fq_engine::meter::{Peak, Reading};
 use fq_engine::player::PatternError;
 use fq_model::{Command, LoopRange, Song, Track, TrackId};
 
-pub use band::{Band, Fault, Playback, TrackError, playback, playback_with_workers, track_notes};
+pub use band::{
+    Band, ClickPattern, Fault, Playback, TrackError, TrackPedals, playback, playback_with_workers,
+    track_notes,
+};
 pub use file::{FileLoop, FilePlay, FileStart};
 pub use moves::track_moves;
 pub use sounds::Sounds;
@@ -874,6 +877,8 @@ mod tests {
             ),
             (MoveKind::Bend, bend.collect()),
             (MoveKind::Wheel, wheel.collect()),
+            (MoveKind::Pressure, vec![(5 * step, 90), (9 * step, 0)]),
+            (MoveKind::Swell, vec![(2 * step, 9_000), (20 * step, 100)]),
         ] {
             song.apply(Command::SetMoves(clip, kind, range.clone(), moves))
                 .unwrap();
@@ -882,7 +887,8 @@ mod tests {
         let ids: Vec<_> = song.notes().map(|(id, _)| id).collect();
         for (id, kind) in ids.into_iter().zip(NoteMoveKind::ALL.into_iter().cycle()) {
             let end = *kind.values().end() / 24;
-            let points = vec![(0, 0), (step, end), (2 * step + 7, -end), (3 * step, 0)];
+            let low = (-end).max(*kind.values().start());
+            let points = vec![(0, 0), (step, end), (2 * step + 7, low), (3 * step, 0)];
             song.apply(Command::SetNoteMoves(id, kind, points)).unwrap();
         }
         song
@@ -1357,7 +1363,7 @@ mod tests {
     }
 
     /// The keys that are down, and the movement that each control was last told of.
-    type Down = HashMap<NoteKey, [Option<DeviceEvent>; 3]>;
+    type Down = HashMap<NoteKey, [Option<DeviceEvent>; NoteMoveKind::ALL.len()]>;
 
     /// Writes down which keys are down, and how they move. Silent.
     struct Follows(Arc<Mutex<Down>>);
@@ -1374,7 +1380,7 @@ mod tests {
             for event in context.events {
                 match event.event {
                     DeviceEvent::NoteOn { key, .. } => {
-                        assert_eq!(down.insert(key, [None; 3]), None);
+                        assert_eq!(down.insert(key, [None; NoteMoveKind::ALL.len()]), None);
                     }
                     DeviceEvent::NoteOff { key } => {
                         down.remove(&key).expect("each ends once");
@@ -1425,12 +1431,16 @@ mod tests {
         };
         let (mut moved, mut sounded) = (0, 0);
         for _ in 0..10_000 {
-            let kind = NoteMoveKind::ALL[below(3)];
+            let kind = NoteMoveKind::ALL[below(4)];
             let end = *kind.values().end() as usize;
+            let low = i64::from(*kind.values().start());
             let mut tick = 0;
             let points = (0..below(5)).map(|_| {
                 tick += 1 + below(TICKS_PER_SIXTEENTH as usize * 2) as i64;
-                (tick, (below(2 * end + 1) as i64 - end as i64) as i16)
+                (
+                    tick,
+                    (below(2 * end + 1) as i64 - end as i64).max(low) as i16,
+                )
             });
             let points = points.collect();
             let id = ids[below(ids.len())];

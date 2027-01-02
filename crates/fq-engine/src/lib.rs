@@ -20,4 +20,5 @@ pub mod scope;
 mod slides;
 pub mod song_time;
 pub mod spsc;
+pub mod swell;
 pub mod workers;

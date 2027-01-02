@@ -70,7 +70,7 @@ impl Shape {
 struct Content {
     times: ClipTimes,
     notes: Vec<(NoteId, Note)>,
-    moves: [Vec<(i64, i16)>; 3],
+    moves: [Vec<(i64, i16)>; MoveKind::ALL.len()],
     note_moves: Vec<(NoteId, Arc<NoteMoves>)>,
     timing: Option<Timing>,
 }

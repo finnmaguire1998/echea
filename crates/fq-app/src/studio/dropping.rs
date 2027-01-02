@@ -1048,7 +1048,7 @@ impl<O: Output> Studio<O> {
             }
             Some(Asked::Hear) if pad.is_some() => {
                 if !self.is_playing() {
-                    self.hear_pressed_pad();
+                    self.hear_pressed_pad(None);
                 }
             }
             Some(Asked::Hear) => self.hear_track(track),

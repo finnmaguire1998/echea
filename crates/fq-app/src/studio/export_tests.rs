@@ -443,3 +443,20 @@ fn a_typed_tempo_counts() {
     // Two bars at 250 beats per minute, and the end. At 120, they alone last 4 seconds.
     assert_exported(t.status(), 2);
 }
+
+#[test]
+fn a_song_played_slowly_is_exported_at_full_speed() {
+    let folder = Folder::new();
+    let mut t = start(&folder);
+    let lasts = |t: &mut Test, name: &str| {
+        t.export();
+        t.export_to(folder.join(name));
+        t.finish();
+        t.studio.status().to_owned()
+    };
+    let full = lasts(&mut t, "Full.wav");
+    t.do_it(ActionId::Speed(50));
+    assert_eq!(lasts(&mut t, "Slow.wav"), full);
+    let read = |name: &str| fs::read(folder.join(name)).unwrap();
+    assert!(read("Full.wav") == read("Slow.wav"));
+}

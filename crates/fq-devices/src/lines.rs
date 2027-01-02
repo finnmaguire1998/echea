@@ -66,20 +66,33 @@ pub struct Lines {
     pub pitch: Line,
     pub brightness: Line,
     pub loudness: Line,
+    pub pressure: Line,
 }
 
 impl Lines {
+    /// Whether the note never moved by itself. How hard its key is pressed does not count.
+    pub fn are_still(&self) -> bool {
+        let pressure = Line::default();
+        Self { pressure, ..*self } == Self::default()
+    }
+
     pub fn set(&mut self, control: NoteControl, line: Line) {
         match control {
             NoteControl::Pitch => self.pitch = line,
             NoteControl::Brightness => self.brightness = line,
             NoteControl::Loudness => self.loudness = line,
+            NoteControl::Pressure => self.pressure = line,
         }
     }
 
     /// Everything stays where it is now.
     pub fn stop(&mut self, now: u64) {
-        for line in [&mut self.pitch, &mut self.brightness, &mut self.loudness] {
+        for line in [
+            &mut self.pitch,
+            &mut self.brightness,
+            &mut self.loudness,
+            &mut self.pressure,
+        ] {
             let at = line.at(now);
             *line = Line {
                 from: at,
@@ -94,6 +107,56 @@ impl Lines {
 /// How much louder a note gets. Silent at -1, and 6 dB louder at 1.
 pub fn gain(loudness: f32) -> f32 {
     1.0 + loudness
+}
+
+/// How long a change of pressure takes.
+const PRESSURE_SECONDS: f32 = 0.02;
+
+/// Something that how hard a key is pressed does to one note. Each change glides over 20 ms, in
+/// steps of 16 samples.
+#[derive(Clone, Copy, Debug)]
+pub struct Pressed<const N: usize> {
+    now: [f32; N],
+    to: [f32; N],
+    /// How many steps are left, and how many a change takes.
+    left: u32,
+    steps: u32,
+}
+
+impl<const N: usize> Pressed<N> {
+    pub fn new(steps_per_second: f32) -> Self {
+        Self {
+            now: [0.0; N],
+            to: [0.0; N],
+            left: 0,
+            steps: ((PRESSURE_SECONDS * steps_per_second).round() as u32).max(1),
+        }
+    }
+
+    pub fn jump(&mut self, to: [f32; N]) {
+        (self.now, self.to, self.left) = (to, to, 0);
+    }
+
+    /// Starts gliding there, unless it is on its way already.
+    pub fn go_to(&mut self, to: [f32; N]) {
+        if self.to != to {
+            self.to = to;
+            self.left = self.steps;
+        }
+    }
+
+    /// Where it is in the next step.
+    pub fn next_step(&mut self) -> [f32; N] {
+        if self.left > 1 {
+            for (now, to) in self.now.iter_mut().zip(self.to) {
+                *now += (to - *now) / self.left as f32;
+            }
+            self.left -= 1;
+        } else {
+            (self.now, self.left) = (self.to, 0);
+        }
+        self.now
+    }
 }
 
 /// Goes from here towards a value, but no further than this at once.
@@ -146,6 +209,27 @@ impl KeyLines {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pressure_glides_over_20_ms_and_ends_exactly() {
+        let mut pressed = Pressed::<1>::new(3_000.0);
+        let mut steps = |to: f32, count: usize| {
+            pressed.go_to([to]);
+            (0..count)
+                .map(|_| pressed.next_step()[0])
+                .collect::<Vec<_>>()
+        };
+        let up = steps(0.9, 61);
+        assert!((up[29] - 0.45).abs() < 1e-3 && up[58] < 0.9);
+        assert_eq!(up[59..], [0.9, 0.9]);
+        // Another change begins from where it is.
+        let down = steps(0.0, 30);
+        assert!((down[29] - 0.45).abs() < 1e-3);
+        let back = steps(0.45, 60);
+        assert!(back.iter().all(|now| (now - 0.45).abs() < 1e-3));
+        pressed.jump([0.2]);
+        assert_eq!(pressed.next_step(), [0.2]);
+    }
 
     #[test]
     fn a_line_goes_straight_to_its_end_and_stays() {

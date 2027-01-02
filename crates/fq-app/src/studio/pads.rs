@@ -81,17 +81,19 @@ impl<O: Output> Studio<O> {
         done
     }
 
-    /// Shows a pad, and lets it be heard.
-    fn choose_pad(&mut self, id: PadId) {
+    /// Shows a pad, and lets it be heard, as loud as the click on it if it was one.
+    fn choose_pad(&mut self, id: PadId, click: Option<u8>) {
         self.sound_panel.choose_pad(Some(id));
         self.show_sound();
-        self.hear_pressed_pad();
+        self.hear_pressed_pad(click);
     }
 
     /// Plays the chosen pad as a press on it does.
-    pub(super) fn hear_pressed_pad(&mut self) {
+    pub(super) fn hear_pressed_pad(&mut self, click: Option<u8>) {
         // It was played by hand, so it is as loud as the keys.
-        let velocity = self.keys().velocity();
+        let keys = self.keys();
+        let click = click.filter(|_| keys.goes_by_place());
+        let velocity = click.unwrap_or_else(|| keys.velocity());
         self.hear_pad_at(velocity);
     }
 
@@ -291,7 +293,7 @@ impl<O: Output> Studio<O> {
         let id = song.new_pad_id();
         let add = Command::AddPad(track, id, Box::new(pad));
         if self.one_step(vec![add]) {
-            self.choose_pad(id);
+            self.choose_pad(id, None);
         }
     }
 
@@ -353,7 +355,7 @@ impl<O: Output> Studio<O> {
         }
         self.end_held_now();
         if self.one_step(commands) {
-            self.choose_pad(id);
+            self.choose_pad(id, None);
         }
     }
 
@@ -550,7 +552,7 @@ impl<O: Output> Studio<O> {
         let note = self.sound_panel.pad_note(place);
         let pad = self.pad_on(note);
         match asked {
-            PadAsked::Press(true) => {
+            PadAsked::Press(true, _) => {
                 if let Some(pad) = pad {
                     self.sound_panel.toggle_pad(pad);
                     self.show_sound();
@@ -560,9 +562,9 @@ impl<O: Output> Studio<O> {
                 }
                 self.free_space(event, text);
             }
-            PadAsked::Press(false) => {
+            PadAsked::Press(false, click) => {
                 if let Some(pad) = pad {
-                    self.choose_pad(pad);
+                    self.choose_pad(pad, click);
                 }
                 self.free_space(event, text);
             }

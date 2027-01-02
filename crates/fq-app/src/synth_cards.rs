@@ -18,7 +18,7 @@ use fq_ui::{
 
 use crate::{
     card::{self, Body, Card, Header, Name, SIDE, Switch},
-    control::{CELL, Cell, Control, drop_in, shown as with_unit},
+    control::{CELL, Cell, Control, drop_in, shown as with_unit, small_slider},
     effect_row::Request,
     filter_panel::{Curve, NAMED, Parts, dim_types, draw_curve, mark_type, type_row},
     label::Label,
@@ -111,7 +111,16 @@ const COLUMN: f32 = 216.0;
 /// The width of a wave beside two and three others, so that all of them fit a window.
 const NARROW_WAVE: [f32; 2] = [166.0, 154.0];
 const LOW_WAVE: f32 = 154.0;
-const LOW_NOTE: f32 = 226.0;
+const LOW_NOTE: f32 = 232.0;
+/// The width of what pressing a key harder does, and how far down its list and its amount are.
+/// It is as high as a dial.
+const PRESSED: f32 = 100.0;
+const PRESSED_LIST: f32 = 24.0;
+const PRESSED_AMOUNT: f32 = 54.0;
+/// The widths of Softness, Length, Touch, Level and Bend range in one line of a low card, which
+/// has no room to make them equal, and of the last two beside what pressing harder does.
+const LOW_DIALS: [f32; 5] = [47.0, 40.0, 41.0, 45.0, 59.0];
+const LAST_DIALS: [f32; 2] = [50.0, 62.0];
 /// On each side of the lines between the parts, and how thick those are.
 const BESIDE: [f32; 2] = [16.0, 12.0];
 const LINE: f32 = 1.0;
@@ -128,8 +137,6 @@ const LEAST_PICTURE: f32 = 56.0 + graph::WORDS;
 const TALL: f32 = TITLE + GAP + LEAST_PICTURE + 2.0 * (GAP + CELL);
 /// The level of a wave in a low card, beside the list of its shapes.
 const LOW_LEVEL: f32 = 58.0;
-/// A low picture leaves room for one dial beside it.
-const LOW_DIAL: f32 = 66.0;
 
 /// On the panels that cannot be for one wave.
 const USES_BOTH: &str = "Uses both waves together";
@@ -206,6 +213,8 @@ pub struct Core {
     pub picture: WidgetId,
     /// Softness, Length, Touch, Level and Bend range.
     pub dials: [WidgetId; 5],
+    /// What pressing a key harder changes: its name, its list and how much.
+    pub pressure: [WidgetId; 3],
 }
 
 /// A small picture of a wave's shape.
@@ -247,6 +256,19 @@ impl Widget for ShapePicture {
 fn centre(ctx: &mut LayoutCtx, id: WidgetId, max: Size, x: f32, y: f32) {
     let size = ctx.layout_child(id, max);
     ctx.place_child(id, x + (max.w - size.w) / 2.0, y);
+}
+
+/// Puts dials of these widths side by side.
+fn lay_narrow<const N: usize>(
+    ctx: &mut LayoutCtx,
+    dials: [WidgetId; N],
+    widths: [f32; N],
+    [mut x, y]: [f32; 2],
+) {
+    for (id, width) in dials.into_iter().zip(widths) {
+        centre(ctx, id, Size::new(width, CELL), x, y);
+        x += width;
+    }
 }
 
 /// Puts dials side by side, with equal room around each.
@@ -376,12 +398,23 @@ impl Core {
             shown.controls.push(control);
             cell.id()
         });
+        let changes = parameter(PRESSURE_CHANGES);
+        let (cell, control) = Cell::new(tree, card, synth::ID, changes);
+        let Cell::Menu { name, id: list } = cell else {
+            unreachable!("it is a choice");
+        };
+        shown.controls.push(control);
+        let amount = parameter(PRESSURE_AMOUNT);
+        let slider = tree.add(card, small_slider(amount));
+        shown.controls.push(Control::new(slider, amount));
+        let pressure = [name, list, slider];
         Self {
             waves,
             there: [true, true, false, false],
             title,
             picture,
             dials,
+            pressure,
         }
     }
 
@@ -409,13 +442,13 @@ impl Core {
         }
         let last = top + inside - CELL;
         let [softness, length, touch, level, bend] = self.dials;
+        let pressure_at = x + note - PRESSED;
         if is_low {
             // Its picture says what it is.
-            let picture = Size::new(note - LOW_DIAL - GAP, last - GAP - top);
+            let picture = Size::new(note - PRESSED - GAP, last - GAP - top);
             drop_in(ctx, self.picture, picture, x, top);
-            let size = Size::new(LOW_DIAL, CELL);
-            centre(ctx, bend, size, x + note - LOW_DIAL, top);
-            lay_dials(ctx, &[softness, length, touch, level], [x, last, note]);
+            self.lay_pressure(ctx, [pressure_at, top]);
+            lay_narrow(ctx, self.dials, LOW_DIALS, [x, last]);
         } else {
             drop_in(ctx, self.title, Size::new(note, TITLE), x, top);
             let first = last - GAP - CELL;
@@ -423,11 +456,24 @@ impl Core {
             let size = Size::new(note, first - GAP - picture);
             drop_in(ctx, self.picture, size, x, picture);
             lay_dials(ctx, &[softness, length, touch], [x, first, note]);
-            // Below the ones above.
-            let two = note * 2.0 / 3.0;
-            lay_dials(ctx, &[level, bend], [x + (note - two) / 2.0, last, two]);
+            lay_narrow(ctx, [level, bend], LAST_DIALS, [x, last]);
+            self.lay_pressure(ctx, [pressure_at, last]);
         }
         x + note + SIDE
+    }
+
+    /// Puts what pressing harder does in place, with its name above and how much below.
+    fn lay_pressure(&self, ctx: &mut LayoutCtx, [x, y]: [f32; 2]) {
+        let [name, list, amount] = self.pressure;
+        let natural = Size::new(f32::INFINITY, CELL);
+        for (id, max, down) in [
+            (name, natural, 0.0),
+            (list, natural, PRESSED_LIST),
+            (amount, Size::new(PRESSED - 2.0 * GAP, MENU), PRESSED_AMOUNT),
+        ] {
+            let size = ctx.layout_child(id, max);
+            ctx.place_child(id, x + (PRESSED - size.w) / 2.0, y + down);
+        }
     }
 }
 
@@ -729,6 +775,8 @@ impl SynthCards {
             SWEEP_SPEED,
         ];
         dim(&of_filter, filter);
+        let is_ignored = value(sound, PRESSURE_CHANGES) == PRESSURE_NOTHING;
+        dim(&[PRESSURE_AMOUNT], is_ignored);
         let wave = synth_panels::only_wave(Panel::Filter, sound).unwrap_or(0);
         for page in &self.pages {
             changed |= set_wave(tree, page.picture, wave);

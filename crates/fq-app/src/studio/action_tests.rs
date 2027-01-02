@@ -286,6 +286,8 @@ fn check_every_button(t: &mut Test) {
     // The card of the tour moves around the window, and does nothing to the song.
     let guide = t.studio.ids.guide;
     left_out.extend([guide.close, guide.back, guide.next, guide.other]);
+    // The list of knobs and buttons is about the links that it shows.
+    left_out.extend(t.studio.links_window.all());
     // The list before an export is about what it found, and the actions have "Check the song".
     left_out.extend(t.studio.check_window.buttons());
     left_out.extend((0..crate::check_window::MOST).map(|line| t.studio.check_window.line(line)));
@@ -324,6 +326,8 @@ fn check_every_button(t: &mut Test) {
                 .flat_map(|id| [0, 2, 7].map(|title| (*id, title))),
         );
     }
+    // The heading in the menu beside the metronome.
+    titles.push((t.studio.ids.click_menu, 5));
     for id in every_widget(&t.studio.tree) {
         let is_button = t.studio.tree.get::<Button>(id).is_some();
         let actions = if is_button || wrapped.contains(&id) {

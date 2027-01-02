@@ -116,8 +116,9 @@ impl Test {
         );
         let (notes, timing) = menu.unwrap().items().split_at(expected.len());
         assert_eq!(notes, expected);
-        // The four for Timing, then the four for a MIDI keyboard's touch.
-        assert_eq!(timing.len(), 4 + Touch::ALL.len());
+        // The four for Timing, the four for a MIDI keyboard's touch, and the four that
+        // connect its buttons and list its links.
+        assert_eq!(timing.len(), 4 + Touch::ALL.len() + 4);
         let mut actions = note_actions(folded);
         actions.retain(|action| self.roll().can(*action));
         actions
@@ -3274,14 +3275,14 @@ impl Test {
     fn timing_menu(&self) -> Vec<MenuItem> {
         let menu = self.studio.ids.note_menu;
         let items = self.studio.tree.get::<MenuButton>(menu).unwrap().items();
-        // The four for a MIDI keyboard's touch come after them.
-        let end = items.len() - Touch::ALL.len();
+        // Those for a MIDI keyboard come after them: its touch, and its knobs and buttons.
+        let end = items.len() - Touch::ALL.len() - 4;
         items[end - TIMINGS.len()..end].to_vec()
     }
 
     fn choose_timing(&mut self, strength: Option<u8>, by: By) {
         let up = TIMINGS.iter().rev().position(|other| *other == strength);
-        let up = up.unwrap() + Touch::ALL.len();
+        let up = up.unwrap() + Touch::ALL.len() + 4;
         match by {
             By::Mouse => {
                 self.click_on(self.studio.ids.note_menu);
@@ -3292,7 +3293,8 @@ impl Test {
                     point: [popup.x + 30.0, popup.y + 30.0],
                     delta: [0.0, 1_000.0],
                 });
-                let point = [popup.x + 30.0, bottom - 26.0 * (up as f32 + 0.5)];
+                // Two lines that divide the groups are below these.
+                let point = [popup.x + 30.0, bottom - 18.0 - 26.0 * (up as f32 + 0.5)];
                 self.drag(point, point);
             }
             By::Keyboard => {

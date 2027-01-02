@@ -264,7 +264,9 @@ fn in_the_smallest_window_the_menu_beside_record_has_rub_out() {
     t.studio.toggle_playing();
     t.wait(STEP);
     t.focus(t.studio.ids.record_menu);
-    for key in [Key::Enter, Key::End, Key::Enter] {
+    // It comes after the lengths, and the speeds come after it.
+    let keys = [Key::Enter, Key::Home, Key::Down, Key::Down, Key::Down];
+    for key in keys.into_iter().chain([Key::Down, Key::Down, Key::Enter]) {
         t.key(key);
     }
     assert!(t.studio.is_rubbing());

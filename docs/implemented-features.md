@@ -63,6 +63,8 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Playback starts at the cursor, or at bar 1 if there is nothing to play from there.
 - Set the tempo from 20 to 300 beats a minute, by dragging the number, using the arrow keys or typing.
 - Turn a metronome on and off, make its clicks quieter or up to twice as loud, or hear them only while you record.
+- Have the metronome click on halves, thirds or quarters of a beat, and choose which beats are strong, ordinary or silent.
+- Play the song at 90%, 75% or half speed, from the next beat, without changing its tempo. What you record fits the song at full speed, and an export is always at full speed. Not for songs with sound files on a track.
 - See the current bar, beat and step in the top bar, with the time in minutes and seconds beside it where the window has room. Point at the position to see how long the song is.
 - Go to a place: click the position, or find "Go to a bar", and type a bar such as 17 or 17.3.2, or a time such as 1:05. While the song plays it carries on from there, and Escape leaves it where it was.
 - Give the whole song a swing from the menu beside the metronome: straight, or light, medium, strong and triplet for 1/16 or 1/8 notes. It changes when notes are heard and not where they are written, and what you record is heard back as you played it.
@@ -167,6 +169,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Or give a clip a Timing: 50%, 75% or 100% of the way to the grid, or as played. Your notes stay where you played them, thin lines show where you hear them, and you can change it at any time.
 - Change how loud notes are with the bars under the grid, or with ⌘↑ and ⌘↓.
 - See and draw what the pedal and the wheels do under the grid. While the notes have nearly all the window, a menu chooses loudness, pedal, bend or wheel.
+- The same menu has "Swell", where you draw how loud the track is from silent to its full level, and "Pressure" once something is in it. Before that, "Show pressure" in Find brings it up. Drum tracks have loudness and swells. Where there is no room for the menu, Find has every lane.
 - With the pedal or a wheel showing, choose "Edit the lane with keys" from Find or the menu. ← and → move the chosen stretch, ⇧ with them changes where it ends and ⌥⇧ where it starts. ⌥ with ← or → goes to the empty place beside it and then to the next one, and on an empty place ← and → move along. Enter adds one there. ↑ and ↓ change a wheel's value a little and Page Up and Page Down a lot. On the pedal Enter removes one. On a wheel it goes inside the movement, where ← and → pick one step of it to change. Delete removes it, and Escape goes back.
 - Zoom (⌘] and ⌘[, or pinch), show the whole clip (⌘9), or give the notes nearly all the window.
 - Reshape the chosen notes with tools you can adjust while the song plays: line up, change lengths, loosen, change speed, play backwards or turn upside down.
@@ -193,17 +196,24 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - "One key plays a chord": every key plays a chord of the key, named on the on-screen keys, with three to five notes, spread out or moving smoothly from one to the next. "Show what fits next" marks the keys of the chords that often follow.
 - Play notes with the letters on your computer keyboard. Z and X change the octave, and 5 and 6 play more softly or harder.
 - Show on-screen keys and click them to play (⇧⌘K).
+- Click low on an on-screen key or drum pad to play loudly and high to play softly, or switch that off with **Loudness from where I click**.
+- Connect knobs that turn without end, which move a dial one step for each click, and choose their kind in the dial's menu.
+- Connect a keyboard's buttons to Play, Record and Loop, and see, change or remove every link in **Connected knobs and buttons**.
 - On a drum track, the keys become sixteen pads, played with 1234, QWER, ASDF and ZXCV.
 - Plug in a MIDI keyboard and play. It can be connected while the app is running, and notes respond to how hard you press.
 - Say how a keyboard's touch becomes loudness, under **MIDI keyboard** in the More menu: As played, Light touch, Heavy touch or Always the same. The app remembers the choice, and a recorded note keeps the loudness you heard.
 - Move a dial or slider with a knob on your keyboard: right-click it, choose **Connect a knob**, then turn a knob. A small dot marks it. The dial moves once the knob passes its value, so it never jumps, and one turn is one step to undo. A knob on a synth's control follows the synth track you choose. **Disconnect knob** removes the link. Links are remembered on this computer. The pedal and the modulation wheel cannot be connected.
 - Rest the pointer on a dial, slider, fader or the tempo and scroll to turn it. Fingers or a wheel moving up turn it up, Shift makes the steps finer, and scrolling again within a second is the same step to undo. A panel that was already scrolling carries on past the dials. **Scrolling turns dials** in the View menu switches it off.
 - Right-click a dial or slider to **Copy** its exact value, **Paste** it on another, or put it **Back to the usual value**. ⌘C and ⌘V do the same for the dial you last used. A value from another app can be pasted, with or without its unit.
+- Choose **Played by…** in a track's menu to give it a keyboard of its own, or one of a keyboard's channels. It then plays that track whichever is chosen, so two people can play and record two sounds at once. The choice is remembered on this computer.
 - Record what you play (⌘R). With the loop on, each time round adds to what is there. Recording where there is no clip adds one.
 - Choose beside Record to record 1, 2, 4 or 8 bars. It starts on the next bar line or after the count-in, counts down the bars, stops by itself and loops them. One undo takes it back.
+- Choose "Start when I play" beside the metronome, press Record, and the song waits. Your first note starts it and lands on the cursor. With a set number of bars to record, it lands at the start of the cursor's bar.
 - While the song plays, press Rub out and hold a key or pad to remove its notes as the playhead passes them. In a narrow window it is in the menu beside Record.
 - Hear a bar of clicks before a recording starts, or two, or none. The top bar counts the beats that are left. A note played just before the first beat is put on it.
 - Play with a sustain pedal and with pitch and modulation wheels. What they do is recorded with the notes and saved in the song.
+- Press harder on a key you hold, if your keyboard sends pressure, and the synth adds a little vibrato. "Pressure changes", on the synth's "Each note" card, makes that brightness, loudness or nothing instead, and sets how much. Recorded instruments add vibrato to sounds that hold. Keyboards that send the pressure of each key change only that key's note. It is recorded with the notes.
+- Swell a synth, sampled or drum track with an expression or volume pedal (MIDI controls 11 and 7), from silent to its full level and before its effects. It is recorded with the notes, and the volume slider does not move. The sound stays where the pedal was left until the pedal moves again, and each song starts at full.
 - Keep what you just played while Record was off, with the Keep button or ⇧⌘R. Press it again for what you played before that. Undo takes it back.
 
 ## Synth
