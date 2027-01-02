@@ -30,6 +30,8 @@ use crate::voices::{Change, PLACES, Voices};
 /// Permanent. Saved songs will use it.
 pub const ID: &str = "freequency.sampler";
 
+/// The lowest and highest that Tune goes, in semitones.
+pub(crate) const TUNE: (f32, f32) = (-24.0, 24.0);
 /// How many smaller copies `prepare` makes at most.
 const COPIES: usize = 6;
 /// Larger samples than this are damage. They could add up to infinity.
@@ -1124,7 +1126,7 @@ fn descriptor() -> DeviceDescriptor {
                 "Sound",
                 "Tune",
                 "Plays the next notes higher or lower.",
-                number("semitones", (-24.0, 24.0), 0.0, Linear, 0.0),
+                number("semitones", TUNE, 0.0, Linear, 0.0),
             ),
             describe(
                 "Sound",

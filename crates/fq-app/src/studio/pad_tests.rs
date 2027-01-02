@@ -31,7 +31,7 @@ impl Test {
         self.studio.sound_panel.board.pads[usize::from(note - KICK)]
     }
 
-    fn info(&self, note: u8) -> Option<PadInfo> {
+    pub fn info(&self, note: u8) -> Option<PadInfo> {
         let track = self.studio.song().track(self.studio.tracks.chosen)?;
         let mut pads = track.pads();
         let found = pads.find(|(_, pad)| pad.info().note == note);
@@ -724,4 +724,58 @@ fn a_pad_pressed_on_the_sound_tab_plays_as_softly_as_the_keys() {
         let (soft, plain) = (loudest(true), loudest(false));
         assert!(soft > 0.0 && soft < plain, "{soft} {plain}");
     }
+}
+
+#[test]
+fn option_click_on_a_pad_hears_it_alone_and_mutes_the_others() {
+    let mut t = rack();
+    let option = Modifiers {
+        word: true,
+        ..Modifiers::default()
+    };
+    let press = |t: &mut Test, id| {
+        let point = t.middle(id);
+        t.send(Event::PointerDown {
+            point,
+            clicks: 1,
+            modifiers: option,
+        });
+        t.send(Event::PointerUp { point });
+    };
+    t.pad_menu(KICK, Choice::Solo);
+    let kick = t.studio.sound_panel.solo.clone();
+
+    t.tap_pad(SNARE);
+    let button = t.studio.sound_panel.pad_card().solo[0];
+    press(&mut t, button);
+    assert_eq!(t.studio.sound_panel.solo.len(), 1);
+    assert_ne!(t.studio.sound_panel.solo, kick);
+    let button = t.studio.sound_panel.pad_card().solo[1];
+    press(&mut t, button);
+    assert_eq!(t.studio.sound_panel.solo, kick, "what was on comes back");
+
+    let muted = |t: &Test| {
+        let notes = t.notes_with_pads();
+        let muted = notes
+            .into_iter()
+            .filter(|note| t.info(*note).unwrap().muted);
+        muted.count()
+    };
+    let others = t.notes_with_pads().len() - 1;
+    let before = t.studio.song().clone();
+    let button = t.studio.sound_panel.pad_card().mute[0];
+    press(&mut t, button);
+    assert!(!t.info(SNARE).unwrap().muted);
+    assert_eq!(muted(&t), others);
+    t.is_one_step(&before);
+    let button = t.studio.sound_panel.pad_card().mute[0];
+    press(&mut t, button);
+    assert_eq!(muted(&t), 0);
+
+    let button = t.studio.sound_panel.pad_card().mute[0];
+    t.click_on(button);
+    t.studio.run(ActionId::ClearSolo, false, &mut t.text);
+    t.studio.run(ActionId::ClearMutes, false, &mut t.text);
+    assert!(t.studio.sound_panel.solo.is_empty());
+    assert_eq!(muted(&t), 0);
 }

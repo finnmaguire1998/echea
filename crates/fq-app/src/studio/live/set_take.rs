@@ -334,7 +334,8 @@ impl<O: Output> Studio<O> {
             .flat_map(|track| track.clips())
             .filter(|(_, clip)| {
                 let times = clip.times();
-                times.start >= window.start
+                !clip.is_locked()
+                    && times.start >= window.start
                     && times.end() <= window.end
                     && times.length < window.end - window.start
                     && clip.notes().next().is_none()

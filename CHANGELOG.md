@@ -11,6 +11,8 @@ The first version. It runs on macOS.
 - Make, open and save songs, with a starter loop to play the first time.
 - Open a recent song from the File menu or Find.
 - Fold a track's row, or make it taller to see the tune.
+- Lock a track or a clip, so that a finished take is safe from a stray drag.
+- Duplicate a track without its clips, to start another line from the same sound.
 - Every edit is kept, so the app can offer your changes back after a crash. The last 10 saves are kept too.
 - Export a whole song as a stereo WAV file, 24-bit at 48 kHz.
 - After an export, see how loud the song is and how high its highest peak is.
@@ -62,7 +64,9 @@ The first version. It runs on macOS.
 - Add a second note above or below each one, for octaves, fifths and thirds.
 - Move or copy a drum pad to a track of its own.
 - Move, swap and colour drum pads from the keyboard.
+- Change several drum pads at once, copy one pad's sound to another, and turn the whole kit with three dials.
 - A mixer with volume, pan, mute, solo and level meters.
+- Hear one track alone with Option and a click on Solo, clear every solo or mute at once, and see every effect in the song on one page.
 - See each track's effects in the Mixer, and switch, move and add them there.
 - Go to a bar or a time by typing it, and see minutes and seconds beside the bars.
 - Record a set number of bars, which then loop.

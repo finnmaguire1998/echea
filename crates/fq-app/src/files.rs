@@ -1444,6 +1444,14 @@ pub fn edits_between(from: &Song, to: &Song) -> Vec<Command> {
             let zone = Some(Box::new(zone.clone()));
             edit(&mut song, Command::SetZone(track.instrument().0, zone));
         }
+        if song.track(id).map(Track::kit) != Some(track.kit()) {
+            edit(&mut song, Command::SetKitDials(id, track.kit()));
+        }
+        // After everything else about the track. Start empty sends these through the locks,
+        // which have to stop it before a lock can come off.
+        if song.track(id).map(Track::is_locked) != Some(track.is_locked()) {
+            edit(&mut song, Command::LockTrack(id, track.is_locked()));
+        }
         let effects = track.effects().map(|(id, effect)| (id, effect.sound()));
         let pads = track.pads().flat_map(|(_, pad)| {
             let effects = pad.effects().map(|(id, effect)| (id, effect.sound()));
@@ -1828,6 +1836,8 @@ fn left_behind(parent: &Path) -> (VecDeque<Found>, Vec<String>) {
 
 #[cfg(test)]
 mod tests {
+    use fq_model::KitDials;
+
     use super::*;
     use fq_model::{
         Clip, ClipId, ClipTimes, ControlId, Key, LoopRange, MoveKind, Note, NoteId, NoteMoveKind,
@@ -2072,6 +2082,53 @@ mod tests {
         }
         assert!(shared > 100 && apart > 100, "{shared} and {apart}");
         assert!(sounds > 100, "{sounds}");
+    }
+
+    /// What the crash-recovery record is made of, when it cannot go by the edits as they were.
+    #[test]
+    fn edits_lead_between_songs_that_differ_in_locks() {
+        let plain = Song::default();
+        let (track, _) = plain.tracks().next().unwrap();
+        let (clip, _) = plain.track(track).unwrap().clips().next().unwrap();
+        let mut locked = plain.clone();
+        locked.apply(Command::LockTrack(track, true)).unwrap();
+        check(&plain, &locked);
+        check(&locked, &plain);
+        let mut both = locked.clone();
+        both.apply(Command::LockClip(clip, true)).unwrap();
+        check(&locked, &both);
+        check(&both, &locked);
+        // A locked track that only one of the songs has.
+        let mut more = both.clone();
+        let added = more.new_track_id();
+        let new = Track::new(more.new_track_info(), more.new_device_id());
+        more.apply(Command::AddTrack(added, 1, Box::new(new)))
+            .unwrap();
+        more.apply(Command::LockTrack(added, true)).unwrap();
+        check(&plain, &more);
+        check(&more, &plain);
+    }
+
+    #[test]
+    fn edits_lead_between_songs_that_differ_in_kit_dials() {
+        let mut plain = Song::default();
+        let rack = plain.new_track_id();
+        let new = Track::new(plain.new_track_info(), plain.new_device_id()).with_kind(Track::RACK);
+        plain
+            .apply(Command::AddTrack(rack, 1, Box::new(new)))
+            .unwrap();
+        let mut turned = plain.clone();
+        let dials = KitDials {
+            pitch: -3.0,
+            length: 0.5,
+            punch: 0.25,
+        };
+        turned.apply(Command::SetKitDials(rack, dials)).unwrap();
+        check(&plain, &turned);
+        check(&turned, &plain);
+        // A turned track that only one of the songs has.
+        check(&Song::default(), &turned);
+        check(&turned, &Song::default());
     }
 
     #[test]
