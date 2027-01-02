@@ -60,7 +60,7 @@ else
   cargo deny --locked check licenses bans sources & pids+=($!)
   # A separate target directory avoids waiting on cargo's build lock.
   if [ -d crates/fq-engine ]; then
-    CARGO_TARGET_DIR=target/wasm cargo build -p fq-engine -p fq-devices -p fq-compiler -p fq-time -p fq-model -p fq-dsp -p fq-format -p fq-media -p fq-maker --locked --target wasm32-unknown-unknown & pids+=($!)
+    CARGO_TARGET_DIR=target/wasm cargo build -p fq-engine -p fq-devices -p fq-compiler -p fq-time -p fq-model -p fq-dsp -p fq-format -p fq-media -p fq-maker -p fq-master --locked --target wasm32-unknown-unknown & pids+=($!)
   fi
 fi
 

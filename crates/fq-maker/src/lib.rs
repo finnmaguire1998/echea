@@ -8,7 +8,6 @@
 mod level;
 mod name;
 mod pitch;
-mod spectrum;
 
 use std::collections::BTreeMap;
 use std::ops::Range;
