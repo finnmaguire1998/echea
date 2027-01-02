@@ -2194,3 +2194,16 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod sound_name_tests {
+    use super::{FileState, name_of};
+
+    #[test]
+    fn a_clip_that_cannot_be_played_says_why_after_its_name() {
+        let words = |state| name_of("Vocal", &state);
+        assert_eq!(words(FileState::Reading), "Vocal · Reading…");
+        assert_eq!(words(FileState::Missing), "Vocal · Missing");
+        assert_eq!(words(FileState::Damaged), "Vocal · Damaged");
+    }
+}

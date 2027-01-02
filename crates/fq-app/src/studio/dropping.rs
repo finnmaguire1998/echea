@@ -163,7 +163,13 @@ impl<O: Output> Studio<O> {
     /// what they are for.
     pub(super) fn use_files(&mut self, files: &drop::Files, over: Option<Over>) {
         let media = self.files.media();
-        let (plan, why) = drop::plan(self.song(), files, over, media.is_some());
+        let (mut plan, mut why) = drop::plan(self.song(), files, over, media.is_some());
+        // The same as the label that was shown while they were dragged.
+        if matches!(plan, Plan::Clip(..) | Plan::SoundTracks(..))
+            && let Some(refusal) = self.why_too_much(&files.paths)
+        {
+            (plan, why) = (Plan::Nothing, refusal);
+        }
         if plan == Plan::Nothing {
             self.note_message = Some(why);
             return;

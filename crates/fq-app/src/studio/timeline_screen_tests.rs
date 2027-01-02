@@ -1277,3 +1277,41 @@ fn files_above_48_khz_are_refused_when_their_samples_fill_the_timeline() {
     assert_eq!(t.sound_clip_count(), 3);
     assert!(t.status().contains("30 minutes"), "{}", t.status());
 }
+
+#[test]
+fn a_drop_does_what_its_label_says_when_one_file_of_several_is_too_long() {
+    let (folder, mut t) = start();
+    let good = write(&folder.join("Vocal.wav"), &long(1));
+    let bad = folder.join("Lecture.wav");
+    fs::write(&bad, wav(8_000, &vec![0.0; 601 * 8_000])).unwrap();
+    t.studio.loader.length(&good);
+    t.studio.loader.length(&bad);
+    t.wait_for_sounds();
+    let files = [good, bad];
+    let point = t.under_all(0);
+    let label = t.sign_at(&files, point);
+    assert!(label.contains("longest that fits is 10 minutes"), "{label}");
+    t.drop_at(&files, Some(point));
+    t.wait_for_sounds();
+    assert!(t.sounds().is_empty(), "{:?}", t.sounds());
+    assert_eq!(t.status(), label);
+}
+
+#[test]
+fn the_name_is_drawn_on_a_missing_clip() {
+    let folder = Folder::new();
+    let (project, file) = saved(&folder, &wav(48_000, &long(4)));
+    fs::remove_file(project.join("media").join(&file)).unwrap();
+    let mut t = folder.start();
+    t.open(project);
+    t.wait_for_sounds();
+    let end = t.sounds()[0].1[0].1;
+    let area = t.studio.tracks.list.clip_area(&t.studio.tree, 1, 0..end);
+    let area = area.expect("the clip is in view");
+    let mut scene = Scene::default();
+    t.studio.paint(&mut scene);
+    let words = scene.items().filter(
+        |(item, _)| matches!(item, Primitive::Text { origin, .. } if area.contains(*origin)),
+    );
+    assert_eq!(words.count(), 1);
+}
