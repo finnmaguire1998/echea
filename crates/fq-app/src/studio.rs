@@ -2253,6 +2253,7 @@ impl<O: Output> Studio<O> {
             *button.expect("this widget is a button") =
                 quantise_button(can_quantise, &self.shortcuts);
         }
+        let words = self.words_hint();
         let progress = self.export.as_ref().map(Export::percent);
         let progress = progress.map(|percent| format!("Exporting: {percent}%"));
         let exported = self.exported.as_ref().map(|(text, _)| text.clone());
@@ -2298,7 +2299,6 @@ impl<O: Output> Studio<O> {
         let news = news.or(unkept).or(soloed.as_deref());
         let crowded = self.crowded_text();
         let news = news.or(crowded.as_deref());
-        let words = self.words_hint();
         let text = news.or(hidden.as_deref().filter(|_| !recording)).or(hint);
         let text = text.or(words.as_deref());
         let is_starter = text.is_none() && self.files.is_starter();
