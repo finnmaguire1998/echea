@@ -83,8 +83,16 @@
 //! [`CALM_BLOCKS`] of them in a row took less than that time. The sound is the same
 //! either way.
 //!
-//! A large song that has stopped still runs all its instruments and effects. So silent
-//! blocks count as quick, and after one the thread may work alone for twice as long.
+//! A large song that has stopped still runs all its instruments and effects, but the workers
+//! should sleep. So three things differ after a silent block. The shares in brackets are
+//! those of the app, where the time given is 20% of the time there is.
+//!
+//! - The thread may work alone for three times as long (60%). What is left is enough to call
+//!   for help and finish on time, also when Play makes a silent song loud at once.
+//! - If it does call, the next block still starts alone, unless this one took more than four
+//!   times as long (80%). So one slow block does not keep the workers awake.
+//! - Workers that help from the start only stop once the blocks take less than twice as long
+//!   (40%) with their help. More work than that could be late if the help came halfway.
 //!
 //! The thread looks at the clock between tracks and not between nodes, so it calls a
 //! little late. "No wake-up is lost" does not hold for a block that no worker was called
@@ -162,9 +170,15 @@ pub struct Alone {
     /// thread, so it must be real-time safe.
     pub clock: fn() -> u64,
     /// How long a block may take on one thread, for each of its samples. After a silent
-    /// block it is twice this.
+    /// block it is three times this, so this must be less than a third of the time there is.
     pub nanos_per_frame: f64,
 }
+
+/// How many times longer a block may take after a silent one: until the thread calls for help,
+/// until the next block has help from the start, and for such help to end.
+const SILENT_ALONE: f64 = 3.0;
+const SILENT_SLOW: f64 = 4.0;
+const SILENT_HELPED: f64 = 2.0;
 
 /// One worker's place in an engine. Dropping it stops the worker.
 pub struct WorkerHandle {
@@ -398,23 +412,23 @@ impl Pool {
         }: Alone,
     ) {
         let start = clock();
-        // Too large a number becomes the largest there is, and one that is not a number 0.
-        let patience = if self.silent { 2.0 } else { 1.0 };
-        let limit = (frames as f64 * nanos_per_frame * patience) as u64;
-        let is_over = move || clock().saturating_sub(start) > limit;
+        let is_over = move |times: f64| {
+            // Too large a number becomes the largest there is, and one that is not a number 0.
+            let limit = (frames as f64 * nanos_per_frame * times) as u64;
+            clock().saturating_sub(start) > limit
+        };
         if !self.helped {
+            let patience = if self.silent { SILENT_ALONE } else { 1.0 };
             // SAFETY: the caller promises the same.
-            unsafe { self.team.render(block, count, Some(&is_over)) };
-            self.helped = self.team.calls.load(Ordering::Relaxed);
+            unsafe { self.team.render(block, count, Some(&|| is_over(patience))) };
+            self.helped =
+                self.team.calls.load(Ordering::Relaxed) && (!self.silent || is_over(SILENT_SLOW));
             return;
         }
         // SAFETY: as above.
         unsafe { self.team.render(block, count, None) };
-        self.calm = if is_over() && !self.silent {
-            0
-        } else {
-            self.calm + 1
-        };
+        let patience = if self.silent { SILENT_HELPED } else { 1.0 };
+        self.calm = if is_over(patience) { 0 } else { self.calm + 1 };
         if self.calm >= CALM_BLOCKS {
             self.calm = 0;
             self.helped = false;
@@ -1564,7 +1578,7 @@ mod tests {
                 let level = if self.1.load(Ordering::Relaxed) {
                     0.5
                 } else {
-                    1e-6
+                    1e-7
                 };
                 out.both(|out| out.fill(level));
             }
@@ -1573,43 +1587,55 @@ mod tests {
         let (handle, _worker) = WorkerHandle::for_this_thread();
         let (mut engine, mut control) = Engine::with_workers(64, vec![handle]);
         engine.set_alone(ALONE);
+        // Ten nodes that each take this long. The thread looks at the clock before each one.
         let (time, playing) = (
-            Arc::new(AtomicU64::new(500)),
+            Arc::new(AtomicU64::new(100)),
             Arc::new(AtomicBool::new(true)),
         );
-        fan(&mut control, 3, |_| {
+        fan(&mut control, 10, |_| {
             Box::new(Plays(time.clone(), playing.clone()))
         });
         let mut out = [0.0; 64];
-        // Two of these take 1,000, and a block may take 640. So it calls before the third.
+        // Whether the last block called for help, and whether the next has it from the start.
+        let mut block = |each| {
+            time.store(each, Ordering::Relaxed);
+            render(&mut engine, &mut out);
+            let pool = engine.pool().unwrap();
+            (pool.team.calls.load(Ordering::Relaxed), pool.helped)
+        };
+        // A block may take 640, and this takes 1,000.
         for _ in 0..2 * CALM_BLOCKS {
-            render(&mut engine, &mut out);
-            assert!(engine.pool().unwrap().helped);
+            assert_eq!(block(100), (true, true));
         }
-        // Once it is silent it may take 1,280.
+        // Once it is silent, blocks with help may take 1,280 before the thread works alone.
         playing.store(false, Ordering::Relaxed);
-        for _ in 0..=CALM_BLOCKS {
-            render(&mut engine, &mut out);
+        for _ in 0..2 * CALM_BLOCKS {
+            assert_eq!(block(130), (true, true));
         }
-        for _ in 0..3 {
-            assert!(!engine.pool().unwrap().helped);
-            render(&mut engine, &mut out);
+        for _ in 1..CALM_BLOCKS {
+            assert_eq!(block(120), (true, true));
         }
-        // Heard again, it calls again after one block.
-        playing.store(true, Ordering::Relaxed);
-        for _ in 0..2 {
-            render(&mut engine, &mut out);
-        }
-        assert!(engine.pool().unwrap().helped);
-        // Silence that needs more than that has help, apart from one block now and then.
-        playing.store(false, Ordering::Relaxed);
-        time.store(700, Ordering::Relaxed);
-        let mut without = 0;
+        assert_eq!(block(120), (true, false));
+        // Alone, they may take 1,920. Workers stay asleep for as long as the silence lasts.
         for _ in 0..3 * CALM_BLOCKS {
-            render(&mut engine, &mut out);
-            without += u32::from(!engine.pool().unwrap().helped);
+            assert_eq!(block(190), (false, false));
         }
-        assert!((1..=3).contains(&without), "{without} blocks without help");
+        // One that takes longer gets help, and the next still starts alone.
+        assert_eq!(block(220), (true, false));
+        assert_eq!(block(190), (false, false));
+        // Over 2,560 is slow enough to have help from then on.
+        assert_eq!(block(270), (true, true));
+        for _ in 0..2 * CALM_BLOCKS {
+            assert_eq!(block(220), (true, true));
+        }
+        for _ in 0..CALM_BLOCKS {
+            block(0);
+        }
+        assert_eq!(block(190), (false, false));
+        // Heard again, it has help from the third block at the latest.
+        playing.store(true, Ordering::Relaxed);
+        block(190);
+        assert_eq!(block(190), (true, true));
     }
 
     #[test]
