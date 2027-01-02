@@ -7,7 +7,7 @@ use fq_devices::{
     drum_kit,
     effect_presets::effect_presets,
 };
-use fq_model::{Chain, ControlId, DeviceId, Effect, Track, TrackId};
+use fq_model::{Chain, Clip, ClipTimes, ControlId, DeviceId, Effect, Note, NoteId, Track, TrackId};
 use fq_ui::{menu::MenuButton, tree::Key};
 
 use super::{file_tests::Folder, tests::Test, *};
@@ -300,6 +300,42 @@ fn listen_changes_what_is_heard_and_nothing_else() {
     assert_eq!(listened(&c), None);
     c.frames(10);
     assert!(c.t.listen(4_800) < 1.5 * quiet);
+}
+
+#[test]
+fn hear_what_sets_it_off_plays_only_that() {
+    let folder = Folder::new();
+    let mut c = With::in_app(folder.start());
+    // Another track plays a long note. The compressor's own track is silent.
+    let song = c.t.studio.song();
+    let id = song.new_track_id();
+    let note = Note {
+        pitch: 60,
+        velocity: 127,
+        start: 0,
+        length: song.loop_length(),
+    };
+    let clip = Clip::new(ClipTimes::new(0, song.loop_length()))
+        .with_notes([(NoteId::new(song.new_note_id().number()), note)]);
+    let track = Track::new(song.new_track_info(), song.new_device_id());
+    let track = Box::new(track.with_clip(song.new_clip_id(), clip));
+    c.t.studio.apply(Command::AddTrack(id, 1, track));
+    c.t.studio.history.end_step();
+    c.t.studio.show_sound();
+    c.look();
+    c.t.key(Key::Space);
+    c.frames(10);
+    assert!(c.t.listen(4_800) > 0.01);
+    c.press(c.parts().listen);
+    assert_eq!(listened(&c), Some(c.id));
+    c.frames(10);
+    // The other track fades out.
+    c.t.listen(4_800);
+    let heard = c.t.listen(4_800);
+    assert!(heard < 0.001, "{heard}");
+    c.press(c.parts().listen);
+    c.frames(10);
+    assert!(c.t.listen(4_800) > 0.01);
 }
 
 #[test]

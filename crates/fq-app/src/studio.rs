@@ -1550,6 +1550,7 @@ impl<O: Output> Studio<O> {
                     effect,
                     control: ControlId(compressor::LISTEN.0),
                     value: 1.0,
+                    alone: true,
                 };
                 // Pressed again, it stops.
                 let next = (self.sound.listening() != Some(listen)).then_some(listen);

@@ -179,6 +179,9 @@ pub struct Listen {
     pub effect: DeviceId,
     pub control: ControlId,
     pub value: f32,
+    /// Nothing else is heard meanwhile: no other track, and no other pad if the effect is on
+    /// one.
+    pub alone: bool,
 }
 
 pub struct Sound<O> {
@@ -776,11 +779,23 @@ impl<O: Output> Sound<O> {
             effect,
             control,
             value,
+            ..
         } = self.listening()?;
         let mut heard = song.clone();
         // A song with no room for another value plays as it is.
         let _ = heard.apply(Command::SetControl(effect, control, Some(value)));
         Some(heard)
+    }
+
+    /// The tracks and pads to solo: those that were chosen, unless Listen plays one alone.
+    fn soloed(&self, song: &Song) -> (BTreeSet<TrackId>, BTreeSet<PadId>) {
+        let alone = self.listen.filter(|(_, listen)| listen.alone);
+        let Some((track, listen)) = alone else {
+            return (self.solo.clone(), self.solo_pads.clone());
+        };
+        let pads = song.track(track).into_iter().flat_map(|track| track.pads());
+        let pads = pads.filter(|(_, pad)| pad.effects().any(|(id, _)| id == listen.effect));
+        ([track].into(), pads.map(|(id, _)| id).collect())
     }
 
     /// Plays one short note.
@@ -1388,7 +1403,10 @@ impl<O: Output> Sound<O> {
         }
         if self.link.as_ref().is_some_and(|link| link.unsent) {
             let heard = self.heard_instead(song);
+            let (solo, solo_pads) = self.soloed(song);
             if let Some(link) = &mut self.link {
+                link.band.set_solo(solo);
+                link.band.set_solo_pads(solo_pads);
                 if std::mem::take(&mut link.another_song) {
                     link.band.start_another_song();
                 }
