@@ -96,7 +96,8 @@ impl PianoRoll {
     /// pointer starts. A step where a note is already gets none.
     fn run_notes(&self, run: &Run, free: bool) -> (Vec<(NoteId, Note)>, i64) {
         let mut taken = Taken::default();
-        for (_, note) in self.reachable() {
+        // Every note, as a part that grows shows those that were past its end.
+        for (_, note) in &self.notes {
             taken.add(note);
         }
         let mut steps: Vec<_> = run.rows.iter().map(|(step, row)| (*step, *row)).collect();

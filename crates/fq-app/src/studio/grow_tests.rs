@@ -55,6 +55,11 @@ fn dragging_back_or_escape_keeps_the_length() {
         }
         t.up(t.at(60, 29 * STEP));
         assert!(*t.studio.song() == before, "escape: {escape}");
+        assert_ne!(t.status(), "Part grows to 3 bars.");
+        // The next drag says it again.
+        t.down(t.at(60, 29 * STEP));
+        t.to(t.at(60, 35 * STEP));
+        assert_eq!(t.status(), "Part grows to 3 bars.");
     }
 }
 

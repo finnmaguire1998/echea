@@ -1326,12 +1326,14 @@ impl PianoRoll {
             return true;
         }
         if let Some(step) = self.step_drag.take() {
+            self.end_growth(true);
             self.go_back(step.before);
             return true;
         }
         let Some(drag) = self.drag.take() else {
             return false;
         };
+        self.end_growth(true);
         self.go_back(drag.before);
         true
     }

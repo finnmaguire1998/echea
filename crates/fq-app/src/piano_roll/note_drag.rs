@@ -67,8 +67,10 @@ impl PianoRoll {
         self.finish_lane();
         self.finish_steps();
         let Some(drag) = self.drag.take() else {
+            self.end_growth(false);
             return;
         };
+        self.end_growth(false);
         if !self.has_room(&drag.commands) {
             return self.go_back(drag.before);
         }

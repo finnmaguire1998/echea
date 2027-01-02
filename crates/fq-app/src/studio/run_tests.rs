@@ -1,6 +1,7 @@
 //! Painting a run of notes with Option and Draw.
 
-use fq_time::{TICKS_PER_SIXTEENTH as STEP, grid::GridSize};
+use fq_model::{ClipTimes, Command};
+use fq_time::{TICKS_PER_SIXTEENTH as STEP, bar_start, grid::GridSize};
 use fq_ui::tree::Modifiers;
 
 use super::{tests::Test, *};
@@ -74,6 +75,27 @@ fn a_note_in_the_way_stays_as_it_was() {
     let mut expected = run(60, 0..=1);
     expected.push(long);
     expected.extend(run(60, 5..=6));
+    assert_eq!(t.ticks(), expected);
+}
+
+#[test]
+fn a_run_past_the_end_keeps_a_note_that_was_not_shown() {
+    let hidden = (60, 20 * STEP, 21 * STEP + 100);
+    let mut t = drawing(&[hidden]);
+    let id = t.studio.tracks.clip.unwrap();
+    let times = ClipTimes::new(0, bar_start(1));
+    t.studio
+        .apply(Command::ChangeClip(id, TrackId::new(0), times));
+    t.studio.history.end_step();
+    t.studio.layout(t.size, &mut t.text);
+    // Zooming out shows the bar past the end.
+    for _ in 0..4 {
+        t.shortcut('[');
+    }
+    t.drag_with(t.at(60, 14 * STEP + 100), t.at(60, 24 * STEP + 100), OPTION);
+    let mut expected = run(60, 14..=19);
+    expected.push(hidden);
+    expected.extend(run(60, 22..=24));
     assert_eq!(t.ticks(), expected);
 }
 

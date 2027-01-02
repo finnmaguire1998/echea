@@ -681,6 +681,22 @@ fn notes_line_up_with_dotted_grids_on_both_sides_of_a_bar() {
 }
 
 #[test]
+fn the_arrow_keys_stop_on_the_bar_line_of_a_dotted_grid() {
+    for size in GridSize::ALL.into_iter().filter(|size| is_dotted(*size)) {
+        let mut t = Test::new();
+        t.choose_grid(size);
+        let bar = size.index(16 * STEP);
+        let [last, first] = [bar - 1, bar].map(|line| size.line(line));
+        t.drag(t.at(60, last + 100), t.at(60, first - 100));
+        t.shortcut('a');
+        t.key(Key::Right);
+        assert_eq!(t.ticks()[0].1, first, "{}", size.name());
+        t.key(Key::Left);
+        assert_eq!(t.ticks()[0].1, last, "{}", size.name());
+    }
+}
+
+#[test]
 fn the_lines_follow_the_grid() {
     let mut t = Test::new();
     let lines = |t: &Test| {

@@ -16,7 +16,17 @@ impl PianoRoll {
         };
         let fine = fine && !self.shows_steps();
         let free = fine || !self.snap && !self.shows_steps();
-        let by = direction * if fine { SHORTEST } else { self.grid.ticks() };
+        let from = if stretch { note.end() } else { note.start };
+        let on_line = self.grid.line(self.grid.index(from)) == from;
+        let by = if fine {
+            direction * SHORTEST
+        } else if !free && on_line {
+            // The next line, which on a dotted grid can be nearer than a step.
+            let line = self.grid.index(from) + direction;
+            self.grid.line(line) - from
+        } else {
+            direction * self.grid.ticks()
+        };
         let placed = if stretch {
             self.stretch(&group, (id, note), Edge::End, by, free)
         } else {

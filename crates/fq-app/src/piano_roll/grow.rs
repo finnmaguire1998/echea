@@ -115,6 +115,14 @@ impl PianoRoll {
         })
     }
 
+    /// A drag is over, so the next one says what it does afresh. One that was given up takes
+    /// its words away.
+    pub(super) fn end_growth(&mut self, given_up: bool) {
+        if self.growth_label.take().is_some() && given_up {
+            self.message = Some(String::new());
+        }
+    }
+
     /// Says what a drag does to the part's length, with the pointer this far along, and
     /// makes room to see where it is going.
     pub(super) fn follow_growth(&mut self, at: f64, end: i64) {
