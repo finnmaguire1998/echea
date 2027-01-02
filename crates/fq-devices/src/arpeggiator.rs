@@ -3,8 +3,8 @@
 //! It changes notes and makes no sound, so it goes before an instrument. See
 //! [`note_stage`](fq_engine::note_stage).
 //!
-//! While the song plays, every step is on its grid. Otherwise the first step comes with the
-//! first key, and the others follow from there.
+//! While the song plays, every step is on its grid, and swings as written notes do. Otherwise
+//! the first step comes with the first key, and the others follow from there.
 
 use std::sync::Arc;
 
@@ -16,6 +16,7 @@ use fq_engine::device::{
 use fq_engine::note_stage::own_key;
 
 use crate::effect::Controls;
+use crate::swing::Swing;
 
 /// Permanent, because songs store it.
 pub const ID: &str = "freequency.arpeggiator";
@@ -223,6 +224,22 @@ impl FreeRun {
     }
 }
 
+/// Keeps a step from playing twice when the swing moves it. Places are in quarter notes.
+#[derive(Clone, Copy)]
+struct Played {
+    /// Where the last step would be without swing. Before every step if there is none.
+    step: f64,
+    /// Where the song was at the end of the last call.
+    until: f64,
+}
+
+impl Played {
+    const NOTHING: Self = Self {
+        step: f64::NEG_INFINITY,
+        until: f64::NEG_INFINITY,
+    };
+}
+
 /// An arpeggiator: it plays the notes of a chord one after another.
 pub struct Arpeggiator {
     controls: Controls<5>,
@@ -232,6 +249,8 @@ pub struct Arpeggiator {
     step: usize,
     sounding: Option<Sounding>,
     free: Option<FreeRun>,
+    swing: Swing,
+    played: Played,
     /// For the next note.
     next_key: u32,
 }
@@ -261,6 +280,8 @@ impl Arpeggiator {
             step: 0,
             sounding: None,
             free: None,
+            swing: Swing::STRAIGHT,
+            played: Played::NOTHING,
             next_key: 0,
         }
     }
@@ -311,6 +332,7 @@ impl Arpeggiator {
             }
             DeviceEvent::Cut => {
                 self.chord.clear();
+                self.played = Played::NOTHING;
                 self.end_without_keys(frame, sent);
             }
             DeviceEvent::SetParameter { id, value } => {
@@ -320,7 +342,7 @@ impl Arpeggiator {
                     self.end_without_keys(frame, sent);
                 }
             }
-            DeviceEvent::Swing { .. } => {}
+            DeviceEvent::Swing { .. } => self.swing = Swing::of(event).unwrap_or(self.swing),
             // These go straight to the instrument.
             DeviceEvent::Bend { .. } | DeviceEvent::Wheel { .. } | DeviceEvent::MoveNote { .. } => {
             }
@@ -370,19 +392,49 @@ impl Arpeggiator {
             self.sounding = Some(Sounding { key, left });
         }
     }
+
+    /// With swing, the note that has just begun at this place ends where swing puts its end.
+    fn swing_end(&mut self, place: f64, frame: usize, settings: &Settings, song: &Transport) {
+        if let Some(note) = &mut self.sounding
+            // Otherwise there was no room, and this is the note before.
+            && note.left > 0
+            && !self.swing.is_straight()
+        {
+            let end = place + settings.length * settings.quarters;
+            let end = sample_of(end, &self.swing, settings, song) as usize;
+            note.left = end.saturating_sub(frame).max(1);
+        }
+    }
+}
+
+/// How many samples after the start of the call something at this place on the even grid is
+/// heard. The place is in quarter notes.
+fn sample_of(place: f64, swing: &Swing, settings: &Settings, transport: &Transport) -> f64 {
+    let per_quarter = settings.samples / settings.quarters;
+    let now = transport.position * per_quarter;
+    (swing.heard(place) * per_quarter - now + 0.5 + ROUNDING).floor()
 }
 
 /// How many samples after the start of the call the first step on the song's grid is that is
-/// not before `from`.
-fn next_on_grid(settings: &Settings, transport: &Transport, from: usize) -> usize {
+/// not before `from`, and its place on the even grid.
+fn next_on_grid(
+    settings: &Settings,
+    (swing, played): (&Swing, &Played),
+    transport: &Transport,
+    from: usize,
+) -> (usize, f64) {
     let per_quarter = settings.samples / settings.quarters;
     let now = transport.position * per_quarter;
-    let sample_of = |line: f64| {
-        let quarters = line * settings.quarters;
-        (quarters * per_quarter - now + 0.5 + ROUNDING).floor()
-    };
+    let sample_of = |line: f64| sample_of(line * settings.quarters, swing, settings, transport);
     let from = from as f64;
-    let mut line = ((now + from) / settings.samples).floor() - 1.0;
+    let mut line = if swing.is_straight() {
+        ((now + from) / settings.samples).floor() - 1.0
+    } else {
+        let written = swing.written((now + from) / per_quarter);
+        // Swing that has just grown can put steps that have played ahead again.
+        let after = ((played.step + ROUNDING) / settings.quarters).floor() + 1.0;
+        ((written / settings.quarters).floor() - 1.0).max(after)
+    };
     // Two lines may be too early, and rounding can add another.
     for _ in 0..4 {
         if sample_of(line) >= from && line >= 0.0 {
@@ -391,7 +443,7 @@ fn next_on_grid(settings: &Settings, transport: &Transport, from: usize) -> usiz
         line += 1.0;
     }
     // Saturates, and is never negative.
-    sample_of(line).max(from) as usize
+    (sample_of(line).max(from) as usize, line * settings.quarters)
 }
 
 impl Default for Arpeggiator {
@@ -416,6 +468,12 @@ impl Device for Arpeggiator {
         let mut done = 0;
         // Where the last step was, so that none plays twice.
         let mut from = 0;
+        let quarters_per_sample = transport.bpm / (60.0 * self.sample_rate);
+        // The song jumps back at the end of the loop, and then the same steps play again.
+        if !transport.playing || transport.position + quarters_per_sample < self.played.until {
+            self.played = Played::NOTHING;
+        }
+        self.played.until = transport.position + frames as f64 * quarters_per_sample;
         loop {
             // First what happens on this sample, then the end of a note, and then a step.
             while let Some(event) = events.next_if(|event| event.frame <= done) {
@@ -432,11 +490,17 @@ impl Device for Arpeggiator {
             if self.chord.count > 0 {
                 if transport.playing {
                     self.free = None;
-                    let mut next = next_on_grid(&settings, &transport, from.max(done));
+                    let swing = self.swing;
+                    let grid = (&swing, &self.played);
+                    let (mut next, place) =
+                        next_on_grid(&settings, grid, &transport, from.max(done));
                     if next == done {
                         self.play(&settings, done, sent);
+                        self.played.step = place;
+                        self.swing_end(place, done, &settings, &transport);
                         from = done + 1;
-                        next = next_on_grid(&settings, &transport, from);
+                        let grid = (&swing, &self.played);
+                        (next, _) = next_on_grid(&settings, grid, &transport, from);
                     }
                     wait = next.saturating_sub(done);
                 } else {
@@ -479,6 +543,7 @@ impl Device for Arpeggiator {
     fn reset(&mut self) {
         self.chord.clear();
         (self.step, self.sounding, self.free) = (0, None, None);
+        self.played = Played::NOTHING;
     }
 
     fn latency_samples(&self) -> u32 {

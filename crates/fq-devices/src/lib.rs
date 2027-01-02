@@ -30,6 +30,7 @@ pub mod silent;
 pub mod smear;
 pub mod soften_s;
 pub mod sound_track;
+mod swing;
 pub mod synth;
 pub mod tone;
 pub mod utility;
