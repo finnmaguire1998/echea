@@ -5,7 +5,7 @@
 //! those bars. So the loop going round never moves a note.
 
 use fq_engine::player::{LiveAction, LiveKey, LiveNote, Place};
-use fq_model::{Command, LoopRange, TrackId};
+use fq_model::{Command, LoopRange, MoveKind, TrackId};
 use fq_platform::clock::now_nanos;
 use fq_time::{TICKS_PER_SIXTEENTH, bar_at, bar_start};
 
@@ -326,6 +326,27 @@ impl<O: Output> Studio<O> {
             return;
         };
         let window = take.start..take.start + take.length;
+        // An empty part that is shorter than the take, such as the one a new track starts
+        // with, makes way for one of the take's own length.
+        let clips = self.history.song().track(note.track);
+        let empty: Vec<_> = clips
+            .into_iter()
+            .flat_map(|track| track.clips())
+            .filter(|(_, clip)| {
+                let times = clip.times();
+                times.start >= window.start
+                    && times.end() <= window.end
+                    && times.length < window.end - window.start
+                    && clip.notes().next().is_none()
+                    && MoveKind::ALL
+                        .iter()
+                        .all(|kind| clip.moves(*kind).next().is_none())
+            })
+            .map(|(id, _)| Command::RemoveClip(id))
+            .collect();
+        if !empty.is_empty() && self.apply_recorded(pass, &empty).is_err() {
+            return;
+        }
         let song = self.history.song();
         let Some((clip, commands)) = recorder::take_clip(song, note, window) else {
             return;

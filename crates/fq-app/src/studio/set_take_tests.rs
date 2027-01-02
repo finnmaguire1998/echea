@@ -415,15 +415,21 @@ fn a_take_that_ends_under_a_held_pointer_still_has_its_whole_part() {
 #[test]
 fn a_jump_while_it_records_ends_the_take() {
     let mut t = Test::set_to(2).with_no_part();
+    let before = t.loop_now();
+    t.studio.apply(Command::SetLoop(whole(3)));
+    t.studio.history.end_step();
+    let before = LoopRange {
+        length: whole(3).length,
+        ..before
+    };
     t.shortcut('r');
     t.wait(STEP);
     t.tap('a');
-    let before = t.loop_now();
     t.studio.move_cursor(bar_start(1));
     assert!(!t.is_recording());
     t.wait(STEP);
     assert_eq!(t.all_notes().len(), 1);
-    assert_ne!(before, whole(1));
+    assert_eq!(t.loop_now(), before, "the loop is as it was");
 }
 
 #[test]
@@ -501,4 +507,23 @@ fn a_note_played_just_before_the_end_is_kept_however_late_the_studio_looks() {
     t.wait(STEP);
     assert_eq!(t.all_notes().len(), 1);
     assert!(!t.studio.live.can_keep());
+}
+
+#[test]
+fn on_a_new_track_the_empty_part_makes_way_for_one_of_the_full_length() {
+    let mut t = Test::set_to(4);
+    assert_eq!(t.part_times(), [(0, bar_start(2))], "what a new song has");
+    t.shortcut('r');
+    // Held from late in the second bar into the third.
+    t.wait(28 * STEP);
+    t.play('a');
+    t.wait(8 * STEP);
+    t.lift('a');
+    t.wait(2 * BAR);
+    assert!(!t.is_recording());
+    assert_eq!(t.part_times(), [(0, bar_start(4))]);
+    assert_eq!(t.in_steps(), [(28, 8)]);
+    t.shortcut('z');
+    assert_eq!(t.part_times(), [(0, bar_start(2))], "one undo");
+    assert!(t.all_notes().is_empty());
 }
