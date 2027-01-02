@@ -29,7 +29,7 @@ const DEEPEST: usize = 8;
 const MOST_FILES: usize = 2000;
 
 pub const NO_ROOM: &str = "There is no room for it. An instrument holds up to 256 recordings, \
-                           and no more sound than Echea can.";
+                           and 30 minutes of sound.";
 
 /// What the thread has to say about one drop, in this order: how many files there are, then
 /// each of them, then that it is done.

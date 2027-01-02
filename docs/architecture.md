@@ -129,7 +129,7 @@ Parameters declare range, unit, curve and smoothing once. The app's controls rea
 
 ## Media
 
-`media` can read a whole sound file into memory, up to 5 minutes long at 48 kHz, or 10 minutes for the timeline. The app does this on a background thread of its own, `fq-loader`, for sounds that someone drops or chooses and for those of a song that opens. A recorded instrument keeps its sounds as 16-bit samples, which take about a quarter of the memory, and is silent until all of them are ready. Sounds of the timeline stay in memory as long as the song uses them, so that no slow disk can cause a gap. 16-bit files stay 16-bit, which halves the memory and changes no sample. An **overview** holds the lowest and highest sample of each short stretch, at several sizes, for drawing waveforms. The rest is planned:
+`media` can read a whole sound file into memory, up to 5 minutes long, or 10 minutes for the timeline, at any sample rate. The app does this on a background thread of its own, `fq-loader`, for sounds that someone drops or chooses and for those of a song that opens. A recorded instrument keeps its sounds as 16-bit samples, which take about a quarter of the memory, and is silent until all of them are ready. Sounds of the timeline stay in memory as long as the song uses them, so that no slow disk can cause a gap. 16-bit files stay 16-bit, which halves the memory and changes no sample. An **overview** holds the lowest and highest sample of each short stretch, at several sizes, for drawing waveforms. The rest is planned:
 
 - Long files stream from disk with read-ahead.
 - Time-stretch runs in the background and is cached, with a cheaper live version while dragging.
