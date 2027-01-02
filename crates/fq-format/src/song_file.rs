@@ -6,10 +6,10 @@ use std::{
 };
 
 use fq_model::{
-    Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, EditError, Effect, Key, LoopRange,
-    MoveKind, Note, NoteId, NoteMoveKind, NoteMoves, Pad, PadId, PadInfo, PresetId, Recorded,
-    Recording, Scale, Song, Sound, SoundClip, SoundFile, SoundTimes, Swing, Timing, Track, TrackId,
-    TrackInfo, WordLine, Zone, words::Splice,
+    Chain, Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, EditError, Effect, Key,
+    LoopRange, MoveKind, Note, NoteId, NoteMoveKind, NoteMoves, Pad, PadId, PadInfo, PresetId,
+    Recorded, Recording, Scale, Song, Sound, SoundClip, SoundFile, SoundTimes, Swing, Timing,
+    Track, TrackId, TrackInfo, WordLine, Zone, words::Splice,
 };
 use fq_time::{Tempo, bar_at, bar_start, grid::GridSize};
 use serde::{Deserialize, Serialize};
@@ -33,8 +33,9 @@ const FORMAT: &str = "freequency";
 /// version 12 notes could not move by themselves. In version 13 every clip was heard as it was
 /// played. In version 14 songs had no key. Version 15 had no instruments made of many
 /// recordings. In version 16 no note could be switched off. Version 17 had no sound tracks.
-/// Version 18 had no swing, and version 19 no words.
-const VERSION: u32 = 20;
+/// Version 18 had no swing, and version 19 no words. Version 20 had no effects on the whole
+/// song.
+const VERSION: u32 = 21;
 /// Ids stay below this, because every JSON reader keeps such numbers exact.
 pub const LARGEST_ID: u64 = 1 << 53;
 /// A song whose ids have come this far must get new ones before anyone adds to
@@ -78,6 +79,13 @@ struct SongData {
     /// and come before the tracks, so that a file cut short is more likely to have them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     words: Vec<WordData>,
+    /// The effects on the whole song, in the order that the sound travels. Left out while it
+    /// has none. They are there from version 21 on, before the tracks, as the words are.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    main_effects: Vec<MainEffectData>,
+    /// The sound passes all of them, to compare. Left out while it does not.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    main_effects_off: bool,
     /// The rows of the live grid. Always empty for now.
     scenes: [(); 0],
     tracks: Vec<TrackData>,
@@ -270,6 +278,15 @@ pub struct EffectData {
     on: bool,
     preset: Option<u32>,
     controls: BTreeMap<u32, f32>,
+}
+
+/// An effect on the whole song. The first name tells it apart from that of a track, in a
+/// file that is damaged.
+#[derive(Debug, Serialize)]
+struct MainEffectData {
+    whole_song: bool,
+    #[serde(flatten)]
+    effect: EffectData,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -1031,6 +1048,13 @@ pub fn write(song: &Song, identity: &Identity) -> String {
             .collect(),
         words: song.words().iter().map(WordData::new).collect(),
         swing: SwingData::new(song.swing()),
+        main_effects: (song.main_effects())
+            .map(|(id, effect)| MainEffectData {
+                whole_song: true,
+                effect: EffectData::new(id, effect),
+            })
+            .collect(),
+        main_effects_off: !song.main_effects_on(),
         scenes: [],
         tracks: song
             .tracks()
@@ -1077,6 +1101,11 @@ pub fn read(bytes: &[u8]) -> Result<Loaded, Unreadable> {
     }
     reader.swing = value.get("swing").map(SwingData::deserialize);
     let list = |name| value.get(name).and_then(Value::as_array);
+    let main = value.get("main_effects").and_then(Value::as_array);
+    for effect in main.into_iter().flatten() {
+        reader.add_main_effect(effect);
+    }
+    reader.main_effects_off = value.get("main_effects_off") == Some(&Value::Bool(true));
     let tracks = list("tracks").filter(|_| version != Some(1.0));
     match (tracks, list("notes")) {
         (Some(tracks), _) => {
@@ -1264,6 +1293,10 @@ fn salvage(text: &str) -> Result<Loaded, Unreadable> {
                 Device::Effect
             };
             device = Some((kind, fields));
+        } else if let Some(fields) = before(object, "\"controls\":")
+            && object.contains("\"whole_song\":")
+        {
+            device = Some((Device::MainEffect, fields));
         } else if let Some(fields) = before(object, "\"controls\":") {
             // Effects come between the instrument and the lane, and only they can be off.
             let is_effect = object.contains("\"on\":") || (waits_for_lane && !waits_for_instrument);
@@ -1313,6 +1346,7 @@ fn salvage(text: &str) -> Result<Loaded, Unreadable> {
         let end = swing.find('}').map_or(0, |end| end + 1);
         serde_json::from_str(&swing[..end])
     });
+    reader.main_effects_off = text.contains("\"main_effects_off\": true");
     let volume = number("\"main_volume_db\"");
     Ok(reader.finish(identity, number("\"tempo\""), volume))
 }
@@ -1322,6 +1356,7 @@ fn salvage(text: &str) -> Result<Loaded, Unreadable> {
 enum Device {
     Instrument,
     Effect,
+    MainEffect,
 }
 
 fn starts_with_notes(text: &str) -> bool {
@@ -1488,7 +1523,13 @@ pub fn with_low_ids(song: &Song) -> Song {
         }),
     ];
     let rest = tracks.map(|(id, track)| Command::AddTrack(id, usize::MAX, Box::new(track)));
-    for command in whole.into_iter().chain(rest) {
+    let rest: Vec<_> = rest.collect();
+    let main = song.main_effects().map(|(_, effect)| {
+        Command::AddEffect(Chain::Main, device(), usize::MAX, Box::new(effect.clone()))
+    });
+    let main: Vec<_> = main.collect();
+    let on = Command::SwitchMainEffects(song.main_effects_on());
+    for command in whole.into_iter().chain(rest).chain(main).chain([on]) {
         low.apply(command).expect("only the ids are different");
     }
     low
@@ -1807,6 +1848,12 @@ struct ReadPad {
 /// Builds a song from a file, and remembers what was wrong with it.
 #[derive(Default)]
 struct Reader {
+    /// The effects on the whole song, which join it after the tracks.
+    main_effects: Vec<(Option<DeviceId>, Effect)>,
+    /// How many of them the file had so far.
+    main_effect_count: usize,
+    /// The sound passes them all.
+    main_effects_off: bool,
     words: Vec<WordLine>,
     /// A line of the words could not be read.
     unread_word: bool,
@@ -2189,15 +2236,28 @@ impl Reader {
             instrument.is_some_and(|(used, ..)| *used == Some(id)) || taken(&pad.effects)
         };
         song.is_some_and(|song| song.sound(id).is_some())
+            || taken(&self.main_effects)
             || self.pads.iter().any(in_pad)
             || self.instrument.as_ref().is_some_and(|i| i.id == Some(id))
             || taken(&self.effects)
+    }
+
+    /// Reads the next effect on the whole song. Without a type, it is skipped.
+    fn add_main_effect(&mut self, value: &Value) {
+        self.main_effect_count += 1;
+        let number = self.main_effect_count;
+        if number <= Track::MOST_EFFECTS
+            && let Some(effect) = self.read_effect(value, number, "the whole song")
+        {
+            self.main_effects.push(effect);
+        }
     }
 
     fn add_device(&mut self, kind: Device, value: &Value) {
         match kind {
             Device::Instrument => self.set_instrument(value),
             Device::Effect => self.add_effect(value),
+            Device::MainEffect => self.add_main_effect(value),
         }
     }
 
@@ -2225,11 +2285,28 @@ impl Reader {
             // The end of the track says how many there were.
             return;
         }
+        let Some(read) = self.read_effect(value, number, &name) else {
+            return;
+        };
+        match self.pads.last_mut().filter(|_| self.in_pad) {
+            Some(pad) => pad.effects.push(read),
+            None => self.effects.push(read),
+        }
+    }
+
+    /// An effect as the file has it, without an id if that cannot be used. `None` if it has
+    /// no type.
+    fn read_effect(
+        &mut self,
+        value: &Value,
+        number: usize,
+        name: &str,
+    ) -> Option<(Option<DeviceId>, Effect)> {
         let Some(kind) = kind_of(value) else {
             self.problems.push(format!(
                 "Effect {number} of {name} could not be read, so it was skipped."
             ));
-            return;
+            return None;
         };
         let mut bad = Vec::new();
         let on = value.get("on").and_then(Value::as_bool);
@@ -2252,10 +2329,7 @@ impl Reader {
                 "Effect {number} of {name} had a damaged number, so it has a new one."
             ));
         }
-        match self.pads.last_mut().filter(|_| self.in_pad) {
-            Some(pad) => pad.effects.push((id, effect)),
-            None => self.effects.push((id, effect)),
-        }
+        Some((id, effect))
     }
 
     /// Reads what a person can change about the next pad of the track that was started. Its
@@ -2534,6 +2608,7 @@ impl Reader {
         });
         let ids = effects
             .iter()
+            .chain(&self.main_effects)
             .filter_map(|(id, _)| *id)
             .chain(instrument.id)
             .chain(in_pads);
@@ -2985,6 +3060,23 @@ impl Reader {
                 }
             }
         }
+        let main = std::mem::take(&mut self.main_effects);
+        let skipped = self.main_effect_count.saturating_sub(Track::MOST_EFFECTS);
+        if skipped > 0 {
+            loaded.problems.push(format!(
+                "The whole song has too many effects, so the last {skipped} were skipped."
+            ));
+        }
+        for (id, effect) in main {
+            let id = id.unwrap_or_else(|| song.new_device_id());
+            // The end, so they stay in order. A new id is not in use.
+            let add = Command::AddEffect(Chain::Main, id, usize::MAX, Box::new(effect));
+            if song.apply(add).is_err() {
+                let problem = "An effect on the whole song was skipped, because it is damaged.";
+                loaded.problems.push(problem.into());
+            }
+        }
+        let _ = song.apply(Command::SwitchMainEffects(!self.main_effects_off));
         let words = Splice {
             at: 0,
             remove: 0,
@@ -3030,5 +3122,73 @@ impl Reader {
             }
         }
         loaded
+    }
+}
+
+#[cfg(test)]
+mod main_effect_tests {
+    use fq_model::{Chain, Command, ControlId, DeviceId, Effect, Song};
+
+    use super::*;
+
+    /// A song with two effects on the whole of it, which are off together.
+    fn song() -> (Song, [DeviceId; 2]) {
+        let mut song = Song::default();
+        let ids = ["freequency.filter", "org.example.later"].map(|kind| {
+            let id = song.new_device_id();
+            let effect = Box::new(Effect::new(kind));
+            song.apply(Command::AddEffect(Chain::Main, id, usize::MAX, effect))
+                .unwrap();
+            id
+        });
+        let set = Command::SetControl(ids[0], ControlId(1), Some(0.25));
+        song.apply(set).unwrap();
+        song.apply(Command::SwitchEffect(ids[1], false)).unwrap();
+        song.apply(Command::SwitchMainEffects(false)).unwrap();
+        (song, ids)
+    }
+
+    fn write_and_read(song: &Song) -> Loaded {
+        read(write(song, &Identity::new(std::time::UNIX_EPOCH)).as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn effects_on_the_whole_song_are_kept() {
+        let (song, _) = song();
+        let loaded = write_and_read(&song);
+        assert_eq!(loaded.problems, Vec::<String>::new());
+        assert_eq!(loaded.song, song);
+        assert!(
+            !write(&Song::default(), &Identity::new(std::time::UNIX_EPOCH))
+                .contains("main_effects")
+        );
+    }
+
+    /// An older app says that the song is newer, and does not open it and lose them.
+    #[test]
+    fn the_version_says_that_older_apps_cannot_keep_them() {
+        let (song, _) = song();
+        assert!(write(&song, &Identity::new(std::time::UNIX_EPOCH)).contains("\"version\": 21"));
+    }
+
+    #[test]
+    fn a_file_that_was_cut_short_keeps_them_and_has_no_other_track() {
+        let (song, ids) = song();
+        let text = write(&song, &Identity::new(std::time::UNIX_EPOCH));
+        let cut = &text[..text.find("\"tracks\"").unwrap()];
+        let loaded = read(cut.as_bytes()).unwrap();
+        let kept: Vec<_> = loaded.song.main_effects().map(|(id, _)| id).collect();
+        assert_eq!(kept, ids);
+        assert!(!loaded.song.main_effects_on());
+        assert_eq!(loaded.song.tracks().count(), 1);
+        assert_eq!(loaded.song.tracks().next().unwrap().1.effects().count(), 0);
+    }
+
+    #[test]
+    fn low_ids_keep_them() {
+        let (song, _) = song();
+        let low = with_low_ids(&song);
+        assert_eq!(low.main_effects().count(), 2);
+        assert!(!low.main_effects_on());
     }
 }

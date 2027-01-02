@@ -84,7 +84,7 @@ fn the_file_can_be_read_and_compared() {
     let text = fs::read_to_string(path.join("project.json")).unwrap();
     let expected = r#"{
   "format": "freequency",
-  "version": 20,
+  "version": 21,
   "song_id": "ID",
   "created": 1798571825,
   "made_from": null,
@@ -905,8 +905,8 @@ fn a_project_cut_short_still_gives_its_whole_notes() {
 
 #[test]
 fn a_newer_project_is_refused_and_left_alone() {
-    for version in ["21", "999999999999999999999999", "20.5"] {
-        let newer = text().replacen(r#""version": 20"#, &format!(r#""version": {version}"#), 1);
+    for version in ["22", "999999999999999999999999", "21.5"] {
+        let newer = text().replacen(r#""version": 21"#, &format!(r#""version": {version}"#), 1);
         // Even if the rest cannot be understood.
         for text in [newer.clone(), newer.replace("\"notes\": [", "\"notes\": <")] {
             let error = open_text(&text).err().unwrap();
@@ -3265,7 +3265,7 @@ fn a_project_from_before_song_ids_still_opens() {
     drop(project);
     let text = fs::read_to_string(path.join("project.json")).unwrap();
     let lines = format!(
-        "\"version\": 20,\n  \"song_id\": \"{}\",\n  \"created\": null,\n  \"made_from\": null,",
+        "\"version\": 21,\n  \"song_id\": \"{}\",\n  \"created\": null,\n  \"made_from\": null,",
         identity.id
     );
     let text = text.replace(",\n        \"zones\": []", "");

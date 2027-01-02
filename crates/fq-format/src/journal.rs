@@ -84,6 +84,8 @@ enum Line {
     Tempo(f64),
     Swing(SwingData),
     MainVolume(f32),
+    /// Whether the sound goes through the effects on the whole song.
+    SwitchMainEffects(bool),
     AddTrack {
         at: usize,
         track: TrackData,
@@ -150,6 +152,9 @@ enum Line {
         track: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pad: Option<u64>,
+        /// On the whole song, and so on no track or pad.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        whole_song: bool,
         at: usize,
         effect: EffectData,
     },
@@ -205,6 +210,7 @@ impl Line {
             Self::Tempo(bpm) => Command::SetTempo(Tempo::new(bpm)?),
             Self::Swing(swing) => Command::SetSwing(swing.swing()?),
             Self::MainVolume(volume_db) => Command::SetMainVolume(volume_db),
+            Self::SwitchMainEffects(on) => Command::SwitchMainEffects(on),
             Self::AddTrack { at, track } => {
                 let (id, track) = track.parts(new)?;
                 Command::AddTrack(id, at, Box::new(track))
@@ -284,8 +290,10 @@ impl Line {
                 pad,
                 at,
                 effect,
+                whole_song,
             } => {
                 let chain = match (track, pad) {
+                    (None, None) if whole_song => Chain::Main,
                     (Some(track), None) => Chain::Track(TrackId::new(track)),
                     (None, Some(pad)) => Chain::Pad(PadId::new(pad)),
                     _ => return None,
@@ -445,15 +453,17 @@ fn line(edit: &Command) -> Line {
             remove: splice.remove,
             insert: splice.insert.iter().map(WordData::new).collect(),
         },
+        Command::SwitchMainEffects(on) => Line::SwitchMainEffects(*on),
         Command::AddEffect(chain, id, at, effect) => Line::AddEffect {
             track: match chain {
                 Chain::Track(track) => Some(track.number()),
-                Chain::Pad(_) => None,
+                Chain::Pad(_) | Chain::Main => None,
             },
             pad: match chain {
                 Chain::Pad(pad) => Some(pad.number()),
-                Chain::Track(_) => None,
+                Chain::Track(_) | Chain::Main => None,
             },
+            whole_song: *chain == Chain::Main,
             at: *at,
             effect: EffectData::new(*id, effect),
         },
