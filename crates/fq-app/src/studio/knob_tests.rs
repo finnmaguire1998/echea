@@ -162,8 +162,11 @@ fn a_knob_is_connected_from_a_dials_menu_and_disconnected_there() {
     let main = Target::MainVolume;
     let at = midi.middle(&main);
     midi.right_click(at);
-    assert_eq!(midi.menu_names(), ["Connect a knob"]);
-    midi.t.key(Key::Down);
+    assert_eq!(
+        midi.menu_names(),
+        ["Copy", "Back to the usual value", "Connect a knob"]
+    );
+    midi.t.key(Key::End);
     midi.t.key(Key::Enter);
     assert!(midi.t.studio.from_keyboard.prompt().is_some());
     midi.turn(20);
@@ -178,8 +181,16 @@ fn a_knob_is_connected_from_a_dials_menu_and_disconnected_there() {
     midi.t.key(Key::Escape);
     let at = midi.middle(&main);
     midi.right_click(at);
-    assert_eq!(midi.menu_names(), ["Connect a knob", "Disconnect knob"]);
-    midi.t.key(Key::Up);
+    assert_eq!(
+        midi.menu_names(),
+        [
+            "Copy",
+            "Back to the usual value",
+            "Connect a knob",
+            "Disconnect knob"
+        ]
+    );
+    midi.t.key(Key::End);
     midi.t.key(Key::Enter);
     assert!(!midi.t.studio.is_knob_linked(&main));
     let before = midi.main_volume();

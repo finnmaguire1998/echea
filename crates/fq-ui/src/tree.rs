@@ -19,6 +19,7 @@ use crate::{
     look::Theme,
     motion::Movements,
     turn::Turn,
+    wheel::{ScrollKind, ScrollSource, Scrolling},
 };
 
 /// Identifies a widget within its tree.
@@ -238,6 +239,8 @@ pub struct Outcome {
     pub actions: Vec<(WidgetId, Action)>,
     /// A widget used the event, so it must not also run a global shortcut.
     pub used: bool,
+    /// Scrolling turned this control, so its action is part of one turn.
+    pub turned: Option<WidgetId>,
     /// Something looks different, so draw again.
     pub redraw: bool,
     /// A field finished its composition by itself, for example because of a
@@ -267,6 +270,10 @@ pub trait Widget: Any {
     /// can be turned.
     fn turn(&mut self) -> Option<&mut dyn Turn> {
         None
+    }
+    /// Whether the box of help says that scrolling turns it, while scrolling does.
+    fn mentions_scrolling(&self) -> bool {
+        false
     }
     /// Whether keys type into this widget, so that Space must reach it.
     fn takes_text(&self) -> bool {
@@ -365,6 +372,9 @@ pub struct Tree {
     /// Drawing changes these, although it changes no widget.
     movements: RefCell<Movements>,
     help: HelpBox,
+    scrolling: Scrolling,
+    /// The time of the input, if it is not the real time.
+    clock: Option<Instant>,
 }
 
 const ROOT: WidgetId = WidgetId(0);
@@ -394,6 +404,8 @@ impl Tree {
             now: Instant::now(),
             movements: RefCell::default(),
             help: HelpBox::default(),
+            scrolling: Scrolling::default(),
+            clock: None,
         };
         tree.push(None, Box::new(root));
         tree
@@ -836,7 +848,94 @@ impl Tree {
         if self.popup.is_some() || self.is_dragging() {
             return None;
         }
-        self.widget(self.hovered?).help()
+        let widget = self.widget(self.hovered?);
+        let mut help = widget.help()?;
+        if self.scrolling.on && widget.mentions_scrolling() {
+            let about = format!("{} Scroll to turn it.", help.about);
+            help.about = about.trim_start().to_owned().into();
+        }
+        Some(help)
+    }
+
+    /// Whether scrolling over a dial, a slider or a number turns it. It does not unless
+    /// this says so.
+    pub fn set_scroll_turns(&mut self, on: bool) {
+        self.scrolling.on = on;
+    }
+
+    /// Where the scrolling that comes next is from.
+    pub fn set_scroll_source(&mut self, source: ScrollSource) {
+        self.scrolling.source = source;
+    }
+
+    /// The time of the input that comes next, in place of the real time.
+    pub fn set_clock(&mut self, now: Instant) {
+        self.clock = Some(now);
+    }
+
+    fn clock(&self) -> Instant {
+        self.clock.unwrap_or_else(Instant::now)
+    }
+
+    /// Turns what is scrolled over, if this scrolling is for that. Returns whether it was,
+    /// so that nothing else must scroll.
+    fn scroll_turns(
+        &mut self,
+        target: Option<WidgetId>,
+        delta: [f32; 2],
+        outcome: &mut Outcome,
+    ) -> bool {
+        // Fingers that touch without moving yet say nothing.
+        if delta == [0.0; 2] {
+            return false;
+        }
+        let now = self.clock();
+        if self.scrolling.begins(now) {
+            let free = self.popup.is_none() && !self.is_dragging();
+            let claimed = target
+                .filter(|id| free && self.scrolling.claims(*id, delta, now))
+                .and_then(|id| {
+                    let control = self.turn(id).filter(|control| control.can_turn())?;
+                    Some((id, control.place()))
+                });
+            self.scrolling.start(claimed, now);
+        }
+        let Some((id, place)) = self.scrolling.turning(now) else {
+            return false;
+        };
+        let up = self.scrolling.upward(delta);
+        let source = self.scrolling.source;
+        outcome.used = true;
+        // It may have gone, such as when a key changes what shows.
+        if !self.is_shown(id) {
+            return true;
+        }
+        let Some(control) = self.turn(id) else {
+            return true;
+        };
+        let (action, wanted) = match source.kind {
+            ScrollKind::Wheel if up != 0.0 => {
+                let action = control.notch(up > 0.0, source.fine);
+                (action, control.place())
+            }
+            ScrollKind::Fingers => {
+                // Carries on from where it was asked to be, so that small moves add up,
+                // unless something else has moved it.
+                let wanted = place.asked(control.place()) + source.part(up);
+                let wanted = wanted.clamp(0.0, 1.0);
+                (control.turn_to(wanted), wanted)
+            }
+            // A glide never turns anything.
+            _ => return true,
+        };
+        let left = control.place();
+        self.scrolling.left(wanted, left);
+        if let Some(action) = action {
+            outcome.actions.push((id, action));
+            outcome.turned = Some(id);
+            outcome.redraw = true;
+        }
+        true
     }
 
     /// Says something short beside a widget for 3 seconds, or until the next key or click.
@@ -955,6 +1054,7 @@ impl Tree {
         }
         match event {
             Event::PointerDown { .. } | Event::SecondaryDown { .. } | Event::KeyDown { .. } => {
+                self.scrolling.interrupt();
                 outcome.redraw |= self.help.close(self.hovered) | self.help.forget_result();
             }
             Event::Scroll { .. } | Event::Zoom { .. } => {
@@ -968,6 +1068,8 @@ impl Tree {
                 let hit = self.hit_test(point);
                 outcome.redraw |= self.hovered != hit;
                 self.hovered = hit;
+                let now = self.clock();
+                self.scrolling.pointed(hit, point, now);
                 self.send(self.captured.or(hit), event, services, &mut outcome);
             }
             Event::PointerLeave => {
@@ -1002,8 +1104,14 @@ impl Tree {
                 self.cancel_pointer(services, &mut outcome);
                 self.tell_popup(told, event, services, &mut outcome);
             }
-            Event::Scroll { point, .. } | Event::Zoom { point, .. } => {
+            Event::Scroll { point, delta } => {
                 // During a drag, only what is dragged knows if it may move.
+                let target = self.captured.or_else(|| self.hit_test(point));
+                if !self.scroll_turns(target, delta, &mut outcome) {
+                    self.send(target, event, services, &mut outcome);
+                }
+            }
+            Event::Zoom { point, .. } => {
                 let target = self.captured.or_else(|| self.hit_test(point));
                 self.send(target, event, services, &mut outcome);
             }
