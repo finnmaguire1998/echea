@@ -165,3 +165,34 @@ fn another_instrument_waits_until_the_files_have_been_read() {
     assert_eq!(app.shown.screen.instrument.len(), 2);
     assert!(app.shown.screen.can(Choice::NewInstrument));
 }
+
+#[test]
+fn of_two_takes_of_a_note_echea_gets_the_one_chosen_here_first() {
+    let mut app = App::new("takes");
+    let short = app.files.write("C4 a.wav", &wav(&sine(60, 0.5)));
+    let mut long = sine(60, 0.5);
+    long.extend_from_within(..);
+    let long = app.files.write("C4 b.wav", &wav(&long));
+    app.shown.drop(&[short, long]);
+    let rows = app.shown.screen.instrument.rows();
+    let takes: Vec<_> = rows
+        .iter()
+        .map(|row| (row.item.id, row.cut.frames()))
+        .collect();
+    assert_eq!(takes.len(), 2);
+    let longer = *takes.iter().max_by_key(|take| take.1).unwrap();
+    let shorter = *takes.iter().min_by_key(|take| take.1).unwrap();
+
+    app.type_name("Takes");
+    for (id, other) in [(longer.0, shorter.0), (shorter.0, longer.0)] {
+        app.shown.screen.pick(other);
+        app.shown.screen.pick(id);
+        app.press_add();
+        let song = app.shown.screen.instrument.song();
+        let maker = song.recordings().next().unwrap().sound.frames;
+        let added = pack::installed(&app.library.path());
+        let echea = added[0].instruments[0].zones[0].frames;
+        let chosen = if id == longer.0 { longer.1 } else { shorter.1 };
+        assert_eq!((maker, echea), (chosen, chosen));
+    }
+}

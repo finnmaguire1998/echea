@@ -72,7 +72,7 @@ impl<O: Output> Studio<O> {
 
     /// Another app may have added, changed or removed instruments.
     pub(super) fn look_for_new_instruments(&mut self) {
-        // One that is being copied is looked up again when it is done.
+        // While one is being copied, this waits for the next time the window comes forward.
         if self.coming.is_none() && self.packs.look_again() {
             self.show_new_instruments();
             if self.shell().is_packs_open() {

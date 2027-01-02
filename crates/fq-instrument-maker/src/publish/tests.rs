@@ -101,7 +101,7 @@ fn a_note_sounds_the_same_in_echea_sample_for_sample() {
     let folder = Folder::new("publish-same");
     let instrument = instrument();
     add(&folder.path(), "my-1", "Neat upright", &instrument).unwrap();
-    let here = rendered(instrument.song(None), instrument.sounds());
+    let here = rendered(instrument.song(), instrument.sounds());
     let (song, sounds) = as_echea_has_it(&folder.path(), "my-1");
     let there = rendered(song, sounds);
     assert!(here.iter().any(|sample| *sample != 0.0));

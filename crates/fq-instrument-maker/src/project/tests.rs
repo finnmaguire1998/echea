@@ -10,6 +10,7 @@ fn saved(files: &[&str]) -> Saved {
         soft: None,
         sure: true,
         tuning: -3.0,
+        picked: 0,
         gain_db: 1.5,
         start: 10,
         end: 900,

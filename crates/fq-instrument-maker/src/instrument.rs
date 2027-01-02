@@ -2,6 +2,7 @@
 //! the undo history. It also says what Echea would play for them.
 
 use std::{
+    cmp::Reverse,
     collections::BTreeSet,
     mem::{Discriminant, discriminant},
     sync::{
@@ -170,6 +171,8 @@ pub struct Edit {
     pub tuning: f32,
     /// How much louder it plays, in dB.
     pub gain_db: f32,
+    /// Of several at one key and strength, the one with the highest plays.
+    pub picked: u64,
 }
 
 /// One change to one recording.
@@ -533,20 +536,45 @@ impl Instrument {
     }
 
     /// The rows in the order that the engine gets them. Of several at one key and strength it
-    /// plays the first, so the chosen one comes first.
-    fn in_playing_order(&self, chosen: Option<u64>) -> impl Iterator<Item = &Row> {
-        let first = self.rows.iter().filter(move |r| Some(r.item.id) == chosen);
-        first.chain(self.rows.iter().filter(move |r| Some(r.item.id) != chosen))
+    /// plays the first, so the one chosen last comes first.
+    pub fn playing_rows(&self) -> impl Iterator<Item = &Row> {
+        let mut rows: Vec<&Row> = self.rows.iter().collect();
+        rows.sort_by_key(|r| (r.placed.key, r.placed.soft, Reverse(r.edit.picked)));
+        rows.into_iter()
+    }
+
+    /// Makes this the one that plays of those at its key and strength. It is kept, but is
+    /// not a step that can be undone.
+    pub fn prefer(&mut self, id: u64) {
+        let Some(row) = self.row(id) else { return };
+        let (key, soft) = (row.placed.key, row.placed.soft);
+        let first = self
+            .playing_rows()
+            .find(|r| r.placed.key == key && r.placed.soft == soft)
+            .map(|r| (r.item.id, r.edit.picked));
+        let Some((first, highest)) = first else {
+            return;
+        };
+        if first == id {
+            return;
+        }
+        let picked = highest + 1;
+        if let Some(entry) = self.items.iter_mut().find(|e| e.item.id == id) {
+            entry.edit.picked = picked;
+        }
+        if let Some(row) = self.rows.iter_mut().find(|r| r.item.id == id) {
+            row.edit.picked = picked;
+        }
     }
 
     /// A song with one track that plays this instrument as Echea does.
-    pub fn song(&self, chosen: Option<u64>) -> Song {
+    pub fn song(&self) -> Song {
         let mut song = Song::default();
         let Some(track) = song.tracks().next().map(|(id, _)| id) else {
             return song;
         };
         let recordings: Vec<_> = self
-            .in_playing_order(chosen)
+            .playing_rows()
             .map(|row @ Row { item, placed, .. }| Recording {
                 sound: SoundFile {
                     file: row.cut.file(),
@@ -592,10 +620,9 @@ impl Instrument {
         sounds
     }
 
-    /// The rows as the engine gets them, for asking it which one a note plays.
-    fn engine_view(&self) -> Vec<sample::Recording> {
-        self.rows
-            .iter()
+    /// These as the engine gets them, for asking it which one a note plays.
+    fn engine_view(rows: &[&Row]) -> Vec<sample::Recording> {
+        rows.iter()
             .map(|row| sample::Recording {
                 sound: row.cut.sound.clone(),
                 key: row.placed.key,
@@ -608,24 +635,16 @@ impl Instrument {
             .collect()
     }
 
-    /// Which recordings these notes play, each given by its pitch and velocity. `chosen` is as
-    /// for [`song`](Self::song).
-    pub fn played_by(&self, notes: &[(u8, u8)], chosen: Option<u64>) -> BTreeSet<u64> {
+    /// Which recordings these notes play, each given by its pitch and velocity.
+    pub fn played_by(&self, notes: &[(u8, u8)]) -> BTreeSet<u64> {
         if notes.is_empty() {
             return BTreeSet::new();
         }
-        let rows: Vec<&Row> = self.in_playing_order(chosen).collect();
-        let all: Vec<_> = self.engine_view();
-        let order: Vec<_> = rows
-            .iter()
-            .filter_map(|row| {
-                let place = self.rows.iter().position(|r| r.item.id == row.item.id)?;
-                all.get(place).cloned()
-            })
-            .collect();
+        let rows: Vec<&Row> = self.playing_rows().collect();
+        let all = Self::engine_view(&rows);
         notes
             .iter()
-            .filter_map(|&(pitch, velocity)| recorded::chosen(&order, pitch, velocity))
+            .filter_map(|&(pitch, velocity)| recorded::chosen(&all, pitch, velocity))
             .filter_map(|place| rows.get(place).map(|row| row.item.id))
             .collect()
     }
@@ -633,7 +652,7 @@ impl Instrument {
     /// The keys that play each row, in the order of [`rows`](Self::rows). `None` for one that
     /// no key plays.
     pub fn spans(&self) -> Vec<Option<Span>> {
-        let all = self.engine_view();
+        let all = Self::engine_view(&self.rows.iter().collect::<Vec<_>>());
         let mut spans: Vec<Option<Span>> = vec![None; all.len()];
         for velocity in [LOUD, SOFT] {
             for pitch in 0..=127 {

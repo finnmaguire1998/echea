@@ -679,13 +679,13 @@ impl Screen {
         if self.publishing.is_some() || self.restoring {
             return false;
         }
-        // In the order that they show, which is the order that both apps play them in.
+        // In the order that the engine gets them here too.
         let publication = Publication::new(
             library,
             &project.id,
             &self.name,
             &self.group,
-            self.instrument.rows().iter(),
+            self.instrument.playing_rows(),
         );
         match publication {
             Ok(publication) => {
@@ -952,7 +952,11 @@ impl Screen {
     }
 
     fn give_player(&mut self) {
-        let song = self.instrument.song(self.chosen);
+        // Of several at one key and strength, the chosen one plays, here and in Echea.
+        if let Some(id) = self.chosen {
+            self.instrument.prefer(id);
+        }
+        let song = self.instrument.song();
         self.player.set_instrument(song, self.instrument.sounds());
     }
 
@@ -1101,6 +1105,8 @@ impl Screen {
             Ok(Some(saved)) => {
                 self.name.clone_from(&saved.name);
                 self.group.clone_from(&saved.group);
+                // Before anything can be dropped, so that a new copy is not taken for an old one.
+                project.clear_unused(&saved);
                 self.restoring = !saved.recordings.is_empty();
                 if self.restoring {
                     let kept = saved.recordings.clone();
@@ -1141,15 +1147,11 @@ impl Screen {
 
     /// The recordings that were kept have been read.
     fn put_back(&mut self, restored: Vec<(Arc<Item>, Kept)>, lost: Vec<Kept>) {
-        let whole = lost.is_empty();
         let entries = restored
             .into_iter()
             .map(|(item, kept)| Entry::kept(item, kept.edit(), (kept.start, kept.end)));
         self.instrument.restore(entries.collect());
         (self.lost, self.restoring) = (lost, false);
-        if whole && let (Some(project), Some(saved)) = (&self.project, &self.saved) {
-            project.clear_unused(saved);
-        }
         self.changed();
     }
 
@@ -1282,7 +1284,7 @@ impl Screen {
         let lit = notes
             .iter()
             .fold(0, |lit, (pitch, _)| lit | 1 << (pitch & 127));
-        let playing = self.instrument.played_by(&notes, self.chosen);
+        let playing = self.instrument.played_by(&notes);
         let keys = self.tree.get_mut::<Keys>(self.ids.keys);
         let mut changed = keys.is_some_and(|keys| keys.light(lit));
         if let Some(map) = self.tree.get_mut::<Map>(self.ids.map) {

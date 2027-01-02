@@ -106,20 +106,27 @@ fn recordings_of_one_key_and_strength_share_its_keys() {
 #[test]
 fn the_song_holds_what_echea_holds_and_the_chosen_one_plays_first() {
     let mut instrument = Instrument::default();
-    assert_eq!(instrument.song(None).recordings().count(), 0);
+    assert_eq!(instrument.song().recordings().count(), 0);
     instrument.add(vec![
         item(1, "C4.wav", 60, 0.5),
         item(2, "C4 again.wav", 60, 0.5),
     ]);
-    let order = |chosen| {
-        let song = instrument.song(chosen);
+    let order = |instrument: &Instrument| {
+        let song = instrument.song();
         let names: Vec<_> = song.recordings().map(|r| r.sound.name.clone()).collect();
         names
     };
-    assert_eq!(order(None), ["C4.wav", "C4 again.wav"]);
-    assert_eq!(order(Some(2)), ["C4 again.wav", "C4.wav"]);
+    assert_eq!(order(&instrument), ["C4.wav", "C4 again.wav"]);
+    instrument.prefer(2);
+    assert_eq!(order(&instrument), ["C4 again.wav", "C4.wav"]);
+    instrument.prefer(1);
+    assert_eq!(order(&instrument), ["C4.wav", "C4 again.wav"]);
+    // Choosing is not a step of its own to undo.
+    assert!(instrument.undo());
+    assert!(!instrument.can_undo());
+    assert!(instrument.redo());
     let sounds = instrument.sounds();
-    let song = instrument.song(None);
+    let song = instrument.song();
     for recording in song.recordings() {
         assert!(sounds.recording(&recording.sound.file, None).is_some());
     }
@@ -133,16 +140,16 @@ fn a_note_says_which_recording_plays_it() {
         item(2, "C4 soft.wav", 60, 0.05),
         item(3, "C4 again.wav", 60, 0.5),
     ]);
-    let played = |notes: &[(u8, u8)], chosen| instrument.played_by(notes, chosen);
-    assert_eq!(played(&[(60, LOUD)], None), [1].into());
-    assert_eq!(played(&[(60, LOUD)], Some(3)), [3].into());
-    assert_eq!(played(&[(62, SOFT)], None), [2].into());
-    assert_eq!(played(&[], None), [].into());
+    assert_eq!(instrument.played_by(&[(60, LOUD)]), [1].into());
+    assert_eq!(instrument.played_by(&[(62, SOFT)]), [2].into());
+    assert_eq!(instrument.played_by(&[]), [].into());
+    instrument.prefer(3);
+    assert_eq!(instrument.played_by(&[(60, LOUD)]), [3].into());
 }
 
 /// What Echea would be given for each row.
 fn played(instrument: &Instrument) -> Vec<(u8, bool, f32, f32, u64)> {
-    let song = instrument.song(None);
+    let song = instrument.song();
     song.recordings()
         .map(|r| (r.key, r.soft, r.cents, r.gain_db, r.sound.frames))
         .collect()
@@ -217,7 +224,7 @@ fn cutting_the_ends_off_shortens_what_is_played_and_undo_puts_it_back() {
     assert!(instrument.change(1, Change::Trim(1_000, 9_000)));
     assert_eq!(played(&instrument)[0].4, 8_000);
     let file = instrument
-        .song(None)
+        .song()
         .recordings()
         .next()
         .unwrap()

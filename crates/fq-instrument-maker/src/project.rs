@@ -49,6 +49,8 @@ pub struct Kept {
     pub tuning: f32,
     #[serde(default)]
     pub gain_db: f32,
+    #[serde(default)]
+    pub picked: u64,
     pub start: u64,
     pub end: u64,
 }
@@ -66,6 +68,7 @@ impl Kept {
             sure: edit.sure,
             tuning: edit.tuning,
             gain_db: edit.gain_db,
+            picked: edit.picked,
             start: cut.start,
             end: cut.end,
         })
@@ -78,6 +81,7 @@ impl Kept {
                 soft: self.soft,
             },
             sure: self.sure,
+            picked: self.picked,
             tuning: finite(self.tuning),
             gain_db: finite(self.gain_db),
         }

@@ -230,6 +230,7 @@ fn changing_a_note_that_sounds_makes_no_click() {
         shown.screen.update(Instant::now());
         sound.extend(render(4));
     }
+    assert!(sound.iter().any(|sample| sample.abs() > 0.01), "silence");
     // A tone of half level never moves further than this from one sample to the next.
     let most = sound
         .windows(2)

@@ -42,7 +42,7 @@ impl Shown {
 
 /// What Echea would be given.
 fn played(screen: &Screen) -> Vec<(u8, bool, f32, f32, u64)> {
-    let song = screen.instrument.song(None);
+    let song = screen.instrument.song();
     song.recordings()
         .map(|r| (r.key, r.soft, r.cents, r.gain_db, r.sound.frames))
         .collect()
@@ -105,4 +105,32 @@ fn a_copy_that_cannot_be_read_is_not_forgotten() {
     shown.a_second_later();
     assert_eq!(project.load().unwrap().unwrap().recordings.len(), 2);
     assert!(project.sounds().join(&kept[0].file).exists());
+}
+
+#[test]
+fn files_dropped_while_the_instrument_is_still_being_read_are_kept() {
+    let app = Folder::new("keep-race-app");
+    let files = Folder::new("keep-race-files");
+    let first = files.write("C4.wav", &wav(&sine(60, 0.5)));
+    let mut shown = open(&app.path());
+    shown.drop(&[first]);
+    shown.a_second_later();
+    drop(shown);
+
+    let mut screen = Screen::new(Some(&app.path()), Box::new(Pretend::default()));
+    screen.drop_files(&[files.write("E4.wav", &wav(&sine(64, 0.5)))]);
+    // Long enough for both to be read before the window hears of either.
+    std::thread::sleep(Duration::from_millis(500));
+    let mut shown = Shown {
+        screen,
+        text: TextSystem::default(),
+        size: FIRST,
+    };
+    shown.wait();
+    shown.a_second_later();
+    drop(shown);
+
+    let shown = open(&app.path());
+    assert_eq!(shown.screen.instrument.len(), 2);
+    assert!(shown.screen.lost.is_empty(), "{:?}", shown.screen.lost);
 }
