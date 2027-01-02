@@ -473,8 +473,14 @@ impl<O: Output> Studio<O> {
             self.files_failed(&batch.failed);
             // As before any other edit that is not about the notes.
             self.keep_reshape();
+            // On the timeline it is all or nothing, as the label says of files that have
+            // been read when they are let go.
+            let none_go_in = matches!(batch.plan, Plan::Clip(..) | Plan::SoundTracks(..))
+                && !batch.failed.is_empty();
             self.note_message = if media.is_none() {
                 Some(drop::NOWHERE.into())
+            } else if none_go_in {
+                batch.refused.first().cloned()
             } else {
                 let refused = refused_text(&batch);
                 let is_long = matches!(

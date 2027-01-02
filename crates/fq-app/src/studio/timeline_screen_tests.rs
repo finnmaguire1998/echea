@@ -350,17 +350,19 @@ fn a_clip_moves_to_another_sound_track_with_the_arrow_keys() {
 fn the_edges_of_a_clip_do_not_react_and_split_is_greyed() {
     let folder = Folder::new();
     let mut t = Test::with_clip(&folder, 10);
-    let before = t.sounds();
-    let end = before[0].1[0].1;
+    let (start, end) = t.sounds()[0].1[0];
+    // From its right edge it moves as it would from the middle, and keeps its length.
     let [x, y] = t.over(1, end);
-    t.drag([x - 3.0, y], [x + 60.0, y]);
-    let after = t.sounds();
-    let length = |sounds: &[(String, Vec<(i64, i64)>)]| sounds[0].1[0].1 - sounds[0].1[0].0;
-    assert_eq!(
-        length(&after),
-        length(&before),
-        "it moved, but kept its length"
-    );
+    t.drag([x - 3.0, y], [x + 120.0, y]);
+    let (moved, moved_end) = t.sounds()[0].1[0];
+    assert!(moved > start, "{moved}");
+    assert_eq!(moved_end - moved, end - start);
+    // And from its left edge.
+    let [x, y] = t.over(1, moved);
+    t.drag([x + 3.0, y], [x - 120.0, y]);
+    let (back, back_end) = t.sounds()[0].1[0];
+    assert!(back < moved, "{back}");
+    assert_eq!(back_end - back, end - start);
     assert_eq!(
         t.reason(ActionId::SplitClips),
         Some("A clip of sound cannot be split yet.")
@@ -458,10 +460,14 @@ fn a_clip_is_as_long_as_its_sound_at_any_tempo_and_zoom() {
             let area = area.expect("the clip is in view");
             let mut scene = Scene::default();
             t.studio.paint(&mut scene);
-            // The clip's box, as it is drawn. The timeline stops 12 points short at its right edge.
+            // The clip's box, as it is drawn: a point short of its end, to leave a gap. The
+            // timeline stops 12 points short at its right edge, where a long one is cut off.
+            let strip = t.studio.tree.rect(t.studio.ids.song);
+            let cut_off = area.x + area.w > strip.x + strip.w - 13.0;
+            let allowed = if cut_off { -1.0..=13.0 } else { 0.0..=2.0 };
             let is_box = |r: Rect| {
                 let short = area.x + area.w - (r.x + r.w);
-                r.h >= 30.0 && (r.x - area.x).abs() <= 1.0 && (-1.0..=13.0).contains(&short)
+                r.h >= 30.0 && (r.x - area.x).abs() <= 1.0 && allowed.contains(&short)
             };
             let quads: Vec<_> = scene
                 .items()
@@ -1376,4 +1382,21 @@ fn the_label_says_when_a_file_is_still_being_read() {
     t.wait_for_sounds();
     let label = t.sign_at(from_ref(&file), point);
     assert!(!label.contains("Reading"), "{label}");
+}
+
+#[test]
+fn files_not_yet_read_when_they_are_let_go_are_refused_as_read_ones_are() {
+    let (folder, mut t) = start();
+    let good = write(&folder.join("Vocal.wav"), &long(1));
+    let bad = folder.join("Lecture.wav");
+    fs::write(&bad, wav(8_000, &vec![0.0; 601 * 8_000])).unwrap();
+    let point = t.under_all(0);
+    t.drop_at(&[good, bad], Some(point));
+    t.wait_for_sounds();
+    assert!(t.sounds().is_empty(), "{:?}", t.sounds());
+    assert!(
+        t.status().contains("longest that fits is 10 minutes"),
+        "{}",
+        t.status()
+    );
 }
