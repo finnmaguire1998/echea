@@ -729,7 +729,9 @@ fn open_page(address: &'static str) {
             .status();
     };
     // If no thread can start, nothing opens.
-    let _ = thread::Builder::new().name("fq-open-page".into()).spawn(open);
+    let _ = thread::Builder::new()
+        .name("fq-open-page".into())
+        .spawn(open);
 }
 
 /// Other systems cannot open a page yet.

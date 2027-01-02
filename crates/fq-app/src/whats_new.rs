@@ -214,7 +214,12 @@ impl Widget for NewsCard {
         };
         let mut y = PADDING;
         put(heading, PADDING, y, inside - ICON_BUTTON_WIDTH - GAP);
-        put(close, width - PADDING - ICON_BUTTON_WIDTH, y, ICON_BUTTON_WIDTH);
+        put(
+            close,
+            width - PADDING - ICON_BUTTON_WIDTH,
+            y,
+            ICON_BUTTON_WIDTH,
+        );
         for line in lines.chunks_exact(2) {
             y += ROW + GAP;
             put(line[0], PADDING, y, inside - SHOW_WIDTH - GAP);

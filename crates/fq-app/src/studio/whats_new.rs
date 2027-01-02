@@ -158,7 +158,12 @@ impl<O: Output> Studio<O> {
         if !matches!(action, Action::Pressed) {
             return true;
         }
-        let line = self.news.card.lines.iter().position(|line| line.button == id);
+        let line = self
+            .news
+            .card
+            .lines
+            .iter()
+            .position(|line| line.button == id);
         if id == self.news.card.all {
             self.news.link = Some(EVERY_CHANGE);
         } else if id == self.news.card.close {

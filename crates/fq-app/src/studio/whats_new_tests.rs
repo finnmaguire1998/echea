@@ -73,7 +73,10 @@ fn a_new_version_shows_the_card_once() {
     assert_eq!(folder.remembered().as_deref(), Some(NEWS.version));
     let heading = t.studio.news.card.heading_text(&t.studio.tree);
     assert_eq!(heading, format!("New in {}", NEWS.version));
-    assert!(!t.is_visible(t.studio.news.card.all), "the link is for Help");
+    assert!(
+        !t.is_visible(t.studio.news.card.all),
+        "the link is for Help"
+    );
     t.quit();
     drop(t);
     let mut t = folder.open_new_version();
@@ -88,7 +91,10 @@ fn an_older_remembered_version_counts_as_new_and_skipped_ones_say_only_the_newes
     let mut t = folder.open_new_version();
     assert!(t.has_card());
     for (line, entry) in NEWS.lines.iter().enumerate() {
-        assert_eq!(t.studio.news.card.line_text(&t.studio.tree, line), entry.words);
+        assert_eq!(
+            t.studio.news.card.line_text(&t.studio.tree, line),
+            entry.words
+        );
     }
 }
 
@@ -317,7 +323,10 @@ fn it_fits_the_smallest_window() {
         assert!(t.has_card());
         let card = t.studio.tree.rect(t.studio.news.card.id);
         assert!(card.x >= 0.0 && card.y >= 0.0, "{card:?}");
-        assert!(card.x + card.w <= size.0 && card.y + card.h <= size.1, "{card:?}");
+        assert!(
+            card.x + card.w <= size.0 && card.y + card.h <= size.1,
+            "{card:?}"
+        );
         for id in t.studio.tree.children(t.studio.news.card.id).to_vec() {
             let inner = t.studio.tree.rect(id);
             assert!(t.is_visible(id) || t.is_words(id), "{inner:?}");
