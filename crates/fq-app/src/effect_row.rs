@@ -5,7 +5,7 @@
 use fq_devices::{
     arpeggiator, compressor, crush, drive, echo,
     effect_presets::{EffectPreset, effect_presets},
-    filter, reverb, tone, utility,
+    filter, limiter, reverb, tone, utility,
 };
 use fq_engine::device::{Device, DeviceDescriptor, DeviceKind, ParameterDescriptor};
 use fq_model::{Command, ControlId, DeviceId, Effect, PresetId, Sound, Track};
@@ -22,6 +22,7 @@ use crate::{
     filter_panel::{self, Parts},
     label::Label,
     level::Level,
+    limiter_panel,
     pictures::Picture,
     sound_history::HistoryPicture,
     sound_panel::Shown,
@@ -36,7 +37,7 @@ pub const SONG_FULL: &str = "A song can have 128 Echoes and Reverbs.";
 const UNKNOWN_SETTING: &str = "Unknown setting";
 
 /// What "+ Effect" has, in its order: the name and type of each effect.
-pub const EFFECTS: [(&str, &str); 8] = [
+pub const EFFECTS: [(&str, &str); 9] = [
     ("Echo", echo::ID),
     ("Filter", filter::ID),
     ("Utility", utility::ID),
@@ -45,6 +46,7 @@ pub const EFFECTS: [(&str, &str); 8] = [
     ("Crush", crush::ID),
     ("Drive", drive::ID),
     ("Compressor", compressor::ID),
+    ("Limiter", limiter::ID),
 ];
 
 /// What can be done with an effect. An effect's menu has these, in this order.
@@ -227,6 +229,8 @@ pub struct EffectCard {
     pub panel: Option<Parts>,
     /// A compressor's picture and buttons.
     pub compressor: Option<compressor_panel::Parts>,
+    /// A limiter's picture.
+    pub limiter: Option<limiter_panel::Parts>,
     /// The effect is on.
     pub on: bool,
 }
@@ -259,6 +263,7 @@ impl EffectCard {
         let mut shown = Shown::default();
         let mut panel = None;
         let mut compressor = None;
+        let mut limiter = None;
         let body = match (device, description) {
             (Some(device), Some(description)) => {
                 let parts = Parts::new(tree, card, device, description, &mut shown);
@@ -269,6 +274,11 @@ impl EffectCard {
                 let parts = compressor_panel::Parts::new(tree, card, device, &mut shown);
                 compressor = Some(parts.clone());
                 Body::Compressor(Box::new(parts))
+            }
+            (Some(device), None) if &*device.id == limiter::ID => {
+                let parts = limiter_panel::Parts::new(tree, card, device, &mut shown);
+                limiter = Some(parts.clone());
+                Body::Limiter(Box::new(parts))
             }
             (Some(device), None) => {
                 let picture = match &*device.id {
@@ -327,6 +337,7 @@ impl EffectCard {
             shown,
             panel,
             compressor,
+            limiter,
             on: true,
         }
     }
@@ -422,17 +433,34 @@ impl EffectCard {
         if let Some(parts) = &self.compressor {
             changed |= parts.show(tree, &self.shown, effect.sound(), color);
         }
+        if let Some(parts) = &self.limiter {
+            changed |= parts.show(tree, &self.shown, effect.sound(), color);
+        }
         changed
     }
 
     /// Empties the picture of what was heard, if it has one. Returns whether that is a change.
     pub fn forget_picture(&mut self, tree: &mut Tree) -> bool {
-        let Some(parts) = &mut self.compressor else {
+        let Some(id) = self.picture() else {
             return false;
         };
-        let picture = tree.get_mut::<HistoryPicture>(parts.picture);
+        let picture = tree.get_mut::<HistoryPicture>(id);
         let had = picture.expect("this widget is the picture").clear();
-        parts.follow_picture(tree) || had
+        self.follow_picture(tree) || had
+    }
+
+    /// The picture of the last four seconds, if the card has one.
+    pub fn picture(&self) -> Option<WidgetId> {
+        let compressor = self.compressor.as_ref().map(|parts| parts.picture);
+        compressor.or_else(|| self.limiter.as_ref().map(|parts| parts.picture))
+    }
+
+    /// Makes what depends on the picture agree with it. Returns whether that is a change.
+    pub fn follow_picture(&mut self, tree: &mut Tree) -> bool {
+        let compressor = self.compressor.as_mut();
+        let changed = compressor.is_some_and(|parts| parts.follow_picture(tree));
+        let limiter = self.limiter.as_ref();
+        changed | limiter.is_some_and(|parts| parts.follow_picture(tree))
     }
 
     /// How many items of the menu come before [`Choice::ALL`].
@@ -442,8 +470,8 @@ impl EffectCard {
 
     /// Where the keyboard starts in this card.
     pub fn first(&self) -> Option<WidgetId> {
-        if let Some(parts) = &self.compressor {
-            return Some(parts.picture);
+        if let Some(picture) = self.picture() {
+            return Some(picture);
         }
         match &self.panel {
             Some(panel) => panel.first(),
@@ -498,6 +526,15 @@ impl EffectCard {
             value.map_or(parameter.default_value(), |(_, value)| *value)
         };
         if let Some(parts) = &self.compressor {
+            let shown = (&self.shown, sound);
+            let edit = parts.respond(id, action, shown, effect, |id| {
+                self.shown.parameter(id).map(usual)
+            });
+            if let Some(edit) = edit {
+                return vec![edit];
+            }
+        }
+        if let Some(parts) = &self.limiter {
             let shown = (&self.shown, sound);
             let edit = parts.respond(id, action, shown, effect, |id| {
                 self.shown.parameter(id).map(usual)

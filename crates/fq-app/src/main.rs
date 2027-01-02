@@ -33,6 +33,7 @@ mod keys;
 mod knobs;
 mod label;
 mod level;
+mod limiter_panel;
 mod loader;
 mod loop_name;
 mod loudness;

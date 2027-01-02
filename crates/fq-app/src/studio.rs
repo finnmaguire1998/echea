@@ -3047,6 +3047,8 @@ mod layout_tests;
 #[cfg(test)]
 mod length_tests;
 #[cfg(test)]
+mod limiter_tests;
+#[cfg(test)]
 mod live_tests;
 #[cfg(test)]
 mod loop_tests;

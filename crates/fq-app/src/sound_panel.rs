@@ -17,7 +17,7 @@ use fq_devices::{
     controls::WAVE_1,
     crush, drive,
     drum_kit::{self, PLACES},
-    echo, filter,
+    echo, filter, limiter,
     presets::{self, Preset},
     reverb, sampler, tone, utility,
 };
@@ -73,7 +73,7 @@ const SHAPE_EACH_NOTE: &str = "Shape each note";
 const EFFECTS_TITLE: &str = "Effects";
 const ALREADY_ADDED: &str = "Already added";
 /// The effects in that list, in its order.
-const PANEL_EFFECTS: [&str; 8] = [
+const PANEL_EFFECTS: [&str; 9] = [
     echo::ID,
     tone::ID,
     filter::ID,
@@ -82,6 +82,7 @@ const PANEL_EFFECTS: [&str; 8] = [
     crush::ID,
     drive::ID,
     compressor::ID,
+    limiter::ID,
 ];
 const TURN: &str = "Turn into pads";
 
@@ -1086,19 +1087,19 @@ impl SoundPanel {
             let card = &mut self.effects[*place];
             let Some(effect) = card.effect else { continue };
             changed |= meter_of(tree, card.meter).hear(take(Some(effect)), now);
-            let Some(parts) = &mut card.compressor else {
+            let Some(picture) = card.picture() else {
                 continue;
             };
             // Asked for even while the picture stands still, so that nothing old is left.
             let reading = read(effect);
             let is_heard = card.on && (playing || meter_of(tree, card.meter).is_up());
-            let picture = tree.get_mut::<HistoryPicture>(parts.picture);
+            let picture = tree.get_mut::<HistoryPicture>(picture);
             let picture = picture.expect("this widget is the picture");
             match reading.filter(|_| is_heard) {
                 Some(reading) => changed |= picture.hear(reading, now),
                 None => picture.history.pause(),
             }
-            changed |= parts.follow_picture(tree);
+            changed |= card.follow_picture(tree);
         }
         changed
     }
@@ -2083,6 +2084,12 @@ impl SoundPanel {
         self.effects[self.row[place]].compressor.clone().unwrap()
     }
 
+    /// The widgets of the limiter at this place.
+    #[cfg(test)]
+    pub fn limiter(&self, place: usize) -> crate::limiter_panel::Parts {
+        self.effects[self.row[place]].limiter.clone().unwrap()
+    }
+
     /// Each picture of the effect at this place, and what the keyboard moves in it.
     #[cfg(test)]
     pub fn point_keys(&self, place: usize) -> Vec<(WidgetId, Vec<WidgetId>)> {
@@ -2349,8 +2356,12 @@ mod tests {
             self
         }
 
-        fn with_compressor(mut self) -> Self {
-            let effect = Box::new(Effect::new(compressor::ID));
+        fn with_compressor(self) -> Self {
+            self.with_effect(compressor::ID)
+        }
+
+        fn with_effect(mut self, kind: &str) -> Self {
+            let effect = Box::new(Effect::new(kind));
             let add =
                 Command::AddEffect(Chain::Track(TrackId::new(0)), DeviceId::new(99), 0, effect);
             self.song.apply(add).unwrap();
@@ -2395,6 +2406,11 @@ mod tests {
                 }
                 Body::Compressor(parts) => {
                     ids.extend([parts.words, parts.picture, parts.listen, parts.matching]);
+                    let cells = parts.cells.iter();
+                    ids.extend(cells.flat_map(|(name, id)| name.iter().chain([id]).copied()));
+                }
+                Body::Limiter(parts) => {
+                    ids.extend([parts.words, parts.picture]);
                     let cells = parts.cells.iter();
                     ids.extend(cells.flat_map(|(name, id)| name.iter().chain([id]).copied()));
                 }
@@ -2731,10 +2747,13 @@ mod tests {
                     (2, Some(1), 0),
                     (8, Some(2), 2),
                     (1, None, 0),
+                    (9, None, 0),
                 ] {
-                    // The last is a compressor, and not an echo.
+                    // The last two are a compressor and a limiter, and not echoes.
                     let mut test = Test::with(size, kind);
-                    test = if count == 1 {
+                    test = if count == 9 {
+                        test.with_effect(limiter::ID)
+                    } else if count == 1 {
                         test.with_compressor()
                     } else {
                         test.with_echoes(count)
@@ -2805,10 +2824,15 @@ mod tests {
     fn no_word_is_cut() {
         for size in [SMALL, LARGE] {
             let kinds = [Track::SYNTH, drum_kit::ID, "org.example.other"];
-            for (kind, effects) in kinds.iter().flat_map(|k| [0, 2, 8, 1, 3].map(|e| (*k, e))) {
+            for (kind, effects) in kinds
+                .iter()
+                .flat_map(|k| [0, 2, 8, 1, 3, 4].map(|e| (*k, e)))
+            {
                 let mut test = Test::with(Size::new(16_000.0, size.h), kind);
-                // 3 is a compressor, and not three echoes.
-                test = if effects == 3 {
+                // 3 is a compressor and 4 a limiter, and not that many echoes.
+                test = if effects == 4 {
+                    test.with_effect(limiter::ID)
+                } else if effects == 3 {
                     test.with_compressor()
                 } else {
                     test.with_echoes(effects)
@@ -2843,8 +2867,16 @@ mod tests {
                         count += 1;
                     }
                 }
-                // A compressor is one effect.
-                assert!(count > 2 + 10 * if effects == 3 { 1 } else { effects });
+                // A compressor and a limiter are one effect each.
+                assert!(
+                    count
+                        > 2 + 10
+                            * if effects > 2 && effects < 8 {
+                                1
+                            } else {
+                                effects
+                            }
+                );
             }
         }
     }

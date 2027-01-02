@@ -9,7 +9,7 @@ use crate::auto_grid::Auto;
 use fq_devices::{
     arpeggiator, compressor, crush, drive,
     drum::DrumKind,
-    drum_kit, echo, filter, one_drum,
+    drum_kit, echo, filter, limiter, one_drum,
     presets::{Category, KITS, PRESETS, PresetId},
     reverb, tone, utility,
 };
@@ -404,6 +404,7 @@ pub fn all() -> Vec<ActionId> {
         AddEffect(crush::ID),
         AddEffect(drive::ID),
         AddEffect(compressor::ID),
+        AddEffect(limiter::ID),
         AddEffect(arpeggiator::ID),
         PasteEffect,
         ShowInstrument,
@@ -565,6 +566,7 @@ impl ActionId {
             Self::AddEffect(kind) if kind == crush::ID => "effects.add_crush",
             Self::AddEffect(kind) if kind == drive::ID => "effects.add_drive",
             Self::AddEffect(kind) if kind == compressor::ID => "effects.add_compressor",
+            Self::AddEffect(kind) if kind == limiter::ID => "effects.add_limiter",
             // It needs a permanent id of its own here.
             Self::AddEffect(kind) if kind == arpeggiator::ID => "effects.add_arpeggiator",
             Self::AddEffect(_) => return None,
@@ -869,6 +871,9 @@ impl ActionId {
             }
             Self::AddEffect(kind) if kind == compressor::ID => {
                 "squash punch glue even loud dynamics fx"
+            }
+            Self::AddEffect(kind) if kind == limiter::ID => {
+                "loud louder maximise peak ceiling master dynamics fx"
             }
             Self::AddEffect(kind) if kind == arpeggiator::ID => "arp arpeggio chord notes synth",
             Self::AddEffect(_) => "new delay fx",
@@ -1604,6 +1609,7 @@ mod tests {
             "effects.add_crush",
             "effects.add_drive",
             "effects.add_compressor",
+            "effects.add_limiter",
             "effects.add_arpeggiator",
             "effects.paste",
             "effects.show_instrument",
