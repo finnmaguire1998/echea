@@ -307,7 +307,7 @@ summary{list-style:none}summary::-webkit-details-marker{display:none}
 {sitemap.map((group, g) => (
 <div class="group">
 <button type="button" tabindex="0" class:list={['top', { here: group.links.some((link) => link.path === page) || (group.name === 'Help' && page.startsWith('help/')) }]} aria-expanded="false" aria-controls={`menu-${g}`}>{group.name}<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.500 5 6.500 8 3.500"/></svg></button>
-<div class="panel" id={`menu-${g}`}>
+<div class="panel" id={`menu-${g}`} style={`--n:${group.columns.length}`}>
 <div class="cols">
 {group.columns.map(([heading, links], c) => (
 <div class="col" style={`--c:var(--t${(g + c) % 5})`}><p>{heading}</p><ul>

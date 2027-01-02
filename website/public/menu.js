@@ -5,7 +5,8 @@ const groups=[...header.querySelectorAll('.group')];
 const tops=groups.map(g=>g.querySelector('.top')),panels=groups.map(g=>g.querySelector('.panel'));
 const phone=matchMedia('(max-width: 600px)'),mouse=matchMedia('(hover: hover) and (min-width: 601px)');
 let shown=-1,wait,hovered=false;
-const fit=()=>{if(shown<0||phone.matches)return;const h=panels[shown].offsetHeight+'px';sheet.style.height=h;header.style.setProperty('--h',h)};
+const fit=()=>{if(shown<0||phone.matches)return;const {offsetWidth:w,offsetHeight:h}=panels[shown];sheet.style.width=w+'px';sheet.style.height=h+'px';
+  header.style.setProperty('--w',w+'px');header.style.setProperty('--h',h+'px')};
 // Shows one menu, or none for -1.
 const show=to=>{clearTimeout(wait);
   if(to===shown)return;
@@ -15,7 +16,7 @@ const show=to=>{clearTimeout(wait);
     const next=panels[to];next.classList.add('still');next.style.setProperty('--from',to<from?-1:1);next.offsetWidth;next.classList.remove('still')}
   else if(to>=0)panels[to].style.setProperty('--from',0);
   panels.forEach((p,i)=>{p.classList.toggle('on',i===to);p.inert=i!==to;tops[i].setAttribute('aria-expanded',i===to)});
-  // Opening from nothing, the sheet is already the right height. Between menus, it glides to it.
+  // Opening from nothing, the sheet is already the right size. Between menus, it glides to it.
   if(from<0){header.classList.add('still');fit();header.offsetWidth;header.classList.remove('still')}else fit();
   sheet.classList.toggle('on',to>=0);header.classList.toggle('showing',to>=0&&!phone.matches)};
 panels.forEach(p=>p.inert=true);

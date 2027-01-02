@@ -333,6 +333,30 @@ test('on a computer the menus share one sheet, which follows the mouse and chang
   await expect(sheet).toBeHidden();
 });
 
+test('an open menu floats clear of the header, with no lines in it, as wide as its columns', async ({ page }) => {
+  test.skip(phone(page), 'on a phone the menus are lists in a page of their own');
+  await page.evaluate(() => scrollTo(0, 200));
+  await expect(page.locator('header')).toHaveClass(/scrolled/);
+  const sheet = page.locator('header .sheet');
+  for (const group of await page.locator('header .group').all()) {
+    await group.locator('.top').press('Enter');
+    const panel = await group.locator('.panel').boundingBox();
+    const behind = await sheet.boundingBox();
+    expect(behind.width).toBeCloseTo(panel.width, 0);
+    expect(behind.y).toBeGreaterThanOrEqual((await page.locator('header').boundingBox()).height + 4);
+    // No empty column: the last one ends near the edge.
+    const last = await group.locator('.col').last().boundingBox();
+    expect(behind.x + behind.width - (last.x + last.width)).toBeLessThan(24);
+    // The header's line fades out, so this waits for it.
+    await expect.poll(() => page.evaluate(() => getComputedStyle(document.querySelector('header'), '::before').boxShadow)).toBe('none');
+    const lines = await group.locator('.panel *').evaluateAll((all) => all.filter((one) => {
+      const style = getComputedStyle(one);
+      return ['Top', 'Left', 'Bottom'].some((side) => style[`border${side}Style`] !== 'none' && parseFloat(style[`border${side}Width`]) > 0);
+    }).length);
+    expect(lines).toBe(0);
+  }
+});
+
 test('a menu moves only where movement is wanted', async ({ page }) => {
   if (phone(page)) await page.getByRole('button', { name: 'Menu' }).click();
   const group = page.locator('header .group').first();
