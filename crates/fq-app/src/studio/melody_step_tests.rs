@@ -1,5 +1,6 @@
 //! Writes a melody by clicking steps, with only the rows that are used in sight.
 
+use crate::actions::KeyChoice;
 use fq_model::Note;
 use fq_time::{TICKS_PER_SIXTEENTH as STEP, grid::GridSize};
 use fq_ui::tree::Modifiers;
@@ -52,6 +53,15 @@ impl Test {
     fn rows_shown(&self) -> Vec<u8> {
         let roll = self.studio.tree.get::<PianoRoll>(self.studio.ids.roll);
         roll.unwrap().pitches_shown()
+    }
+
+    fn escape(&mut self) {
+        self.key(Key::Escape);
+    }
+
+    fn choose_c_major_and_keep(&mut self) {
+        self.perform(ActionId::Key(KeyChoice::Root(0)));
+        self.perform(ActionId::Key(KeyChoice::Keep));
     }
 
     fn melody_notes(&self) -> Vec<(u8, i64, i64)> {
@@ -310,4 +320,98 @@ fn the_hint_under_a_melody_speaks_of_notes() {
     t.perform(ActionId::Rows(true));
     t.tap_box(E3, 2);
     assert!(t.status().contains("add or remove notes"), "{}", t.status());
+}
+
+#[test]
+fn enter_switches_a_long_note_back_on_and_never_cuts_it() {
+    let mut t = Test::melody(&[(C3, 0, 4)]);
+    t.perform(ActionId::Rows(true));
+    t.steps_on();
+    t.perform(ActionId::Note(NoteAction::ChooseAll));
+    t.perform(ActionId::Note(NoteAction::SwitchOff));
+    t.escape();
+    // To the third step of the note, on the only row.
+    for key in [Key::Home, Key::Right, Key::Right, Key::Enter] {
+        t.key(key);
+    }
+    assert_eq!(t.melody_notes(), [(C3, 0, 4)]);
+}
+
+#[test]
+fn enter_on_a_row_outside_the_key_cuts_no_long_note() {
+    // C sharp is not in C major, so a note asked for on its row lands beside it.
+    let notes = [(C3, 0, 4), (C3 + 2, 0, 4), (C3 + 1, 8, 1)];
+    let mut t = Test::melody(&notes);
+    t.choose_c_major_and_keep();
+    t.perform(ActionId::Rows(true));
+    t.steps_on();
+    // To the second step of the lowest row but one.
+    for key in [
+        Key::Home,
+        Key::Right,
+        Key::Down,
+        Key::Down,
+        Key::Up,
+        Key::Enter,
+    ] {
+        t.key(key);
+    }
+    let mut now = t.melody_notes();
+    now.sort_unstable();
+    let mut before = notes;
+    before.sort_unstable();
+    assert_eq!(now, before);
+}
+
+#[test]
+fn up_goes_to_the_next_row_in_sight_when_notes_are_kept_in_key() {
+    let mut t = Test::melody(&[(C3, 0, 1), (G3, 4, 1)]);
+    t.choose_c_major_and_keep();
+    t.perform(ActionId::Rows(true));
+    t.tap_box(C3, 0);
+    t.command_up();
+    assert_eq!(t.melody_notes(), [(G3, 0, 1), (G3, 4, 1)]);
+}
+
+#[test]
+fn a_copy_that_is_dragged_is_not_said_to_have_moved() {
+    let mut t = Test::melody(&[(C3, 0, 1), (G3, 4, 1)]);
+    t.perform(ActionId::Rows(true));
+    let option = Modifiers {
+        word: true,
+        ..Modifiers::default()
+    };
+    let (from, to) = (t.box_middle(C3, 0), t.box_middle(G3, 0));
+    t.send(Event::PointerDown {
+        point: from,
+        clicks: 1,
+        modifiers: option,
+    });
+    t.send(Event::PointerMove { point: to });
+    t.send(Event::PointerUp { point: to });
+    assert_eq!(t.melody_notes().len(), 3);
+    assert!(!t.status().starts_with("Moved"), "{}", t.status());
+}
+
+#[test]
+fn a_note_past_the_end_of_the_part_has_no_row() {
+    let mut t = Test::melody(&[(C3, 0, 1), (G3, 40, 1)]);
+    t.perform(ActionId::Rows(true));
+    assert_eq!(t.rows_shown(), [C3]);
+}
+
+#[test]
+fn a_click_on_a_row_outside_the_key_cuts_no_long_note() {
+    let notes = [(C3, 0, 4), (C3 + 2, 0, 4), (C3 + 1, 8, 1)];
+    let mut t = Test::melody(&notes);
+    t.choose_c_major_and_keep();
+    t.perform(ActionId::Rows(true));
+    t.steps_on();
+    t.tap_box(C3 + 1, 1);
+    let mut now = t.melody_notes();
+    now.sort_unstable();
+    let mut before = notes;
+    before.sort_unstable();
+    assert_eq!(now, before);
+    assert!(t.status().contains("longer than a step"), "{}", t.status());
 }

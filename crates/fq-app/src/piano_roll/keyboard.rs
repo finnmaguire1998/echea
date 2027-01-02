@@ -53,6 +53,10 @@ impl PianoRoll {
     /// whether it means anything here.
     pub fn command_arrow(&mut self, key: Key, shift: bool) -> bool {
         let is_sideways = matches!(key, Key::Left | Key::Right);
+        if is_sideways && self.lane_place().is_some() && !self.is_dragging() {
+            self.lane_sideways(key == Key::Right, shift, false, true);
+            return true;
+        }
         if !is_sideways || self.chosen.is_empty() || self.is_dragging() {
             return false;
         }
@@ -135,8 +139,9 @@ impl PianoRoll {
             return;
         };
         let placed = match self.keeping() {
-            // One step of the key, for every note or for none.
-            Some(key) if rows.abs() == 1 => {
+            // One step of the key, for every note or for none. Where only the rows in use
+            // show, the arrows go from row to row instead.
+            Some(key) if rows.abs() == 1 && !self.shows_used() => {
                 let step = |(id, note): &(NoteId, Note)| {
                     let pitch = key.step(note.pitch, rows < 0)?;
                     Some((*id, Note { pitch, ..*note }))
@@ -150,7 +155,13 @@ impl PianoRoll {
                 }
                 placed
             }
-            _ => self.shift(&group, note.pitch, rows, 0),
+            _ => {
+                let mut placed = self.shift(&group, note.pitch, rows, 0);
+                if self.shows_used() {
+                    self.put_in_key(&mut placed, &group, rows < 0);
+                }
+                placed
+            }
         };
         let placed: Vec<(NoteId, Note)> = placed;
         self.put_and_hear(&placed, id, note.pitch);
@@ -227,8 +238,10 @@ impl PianoRoll {
                     self.reveal_keyboard();
                     return true;
                 }
-                let hits = self.hits_in(self.pitch, step).map(|(id, _)| id);
-                let hits: Vec<_> = hits.filter(|_| self.shows_steps()).collect();
+                // With steps, a long note that is off is switched on, as it is by a click.
+                let hits = self.shows_steps().then(|| self.in_step(self.pitch, step));
+                let hits = hits.unwrap_or_default().into_iter().map(|(id, _)| id);
+                let hits: Vec<_> = hits.collect();
                 if !hits.is_empty() && hits.iter().all(|id| !self.is_on(*id)) {
                     // A hollow box comes back on, as it does from a click.
                     let on = hits.into_iter().map(|id| Command::SwitchNote(id, true));

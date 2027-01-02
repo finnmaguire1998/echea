@@ -60,7 +60,7 @@ impl Test {
         [cell.x + steps * cell.w, area.y + down * area.h]
     }
 
-    fn drag_in_lane(&mut self, from: (f32, f32), to: (f32, f32)) {
+    pub(super) fn drag_in_lane(&mut self, from: (f32, f32), to: (f32, f32)) {
         let (from, to) = (self.in_lane(from.0, from.1), self.in_lane(to.0, to.1));
         self.drag(from, to);
     }

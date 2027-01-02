@@ -58,7 +58,13 @@ impl PianoRoll {
             self.message = Some(FULL.into());
             return;
         }
-        let note = self.new_hit(self.kept(self.pitch), step);
+        let pitch = self.kept(self.pitch);
+        // The note may land on another row, which must not lose a longer note either.
+        if self.covering(pitch, step).is_some() {
+            self.message = Some(LONGER.into());
+            return;
+        }
+        let note = self.new_hit(pitch, step);
         self.pitch = note.pitch;
         let commands = self.place_notes(&[(self.new_id, note)]);
         self.commands.extend(commands);
@@ -124,6 +130,11 @@ impl PianoRoll {
         }
         if hits.is_empty() {
             pitch = self.kept(pitch);
+            if self.covering(pitch, step).is_some() {
+                (self.pitch, self.tick) = (pitch, step * self.grid.ticks());
+                self.message = Some(LONGER.into());
+                return;
+            }
             if self.spare == 0 {
                 self.message = Some(FULL.into());
                 return;

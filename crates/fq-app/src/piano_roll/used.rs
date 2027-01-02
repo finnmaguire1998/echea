@@ -40,7 +40,8 @@ impl PianoRoll {
 
     /// The rows that show while only those in use do.
     pub(super) fn used_rows(&mut self) -> Rows {
-        for (_, note) in &self.notes {
+        // A note past the end of the part is not heard, so it gets no row.
+        for (_, note) in self.notes.iter().filter(|(_, n)| n.start < self.length) {
             self.kept_rows |= 1 << note.pitch.min(MIDI_MAX);
         }
         if self.kept_rows == 0 {
