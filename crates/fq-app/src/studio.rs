@@ -1451,7 +1451,7 @@ impl<O: Output> Studio<O> {
                     value: 1.0,
                 };
                 // Pressed again, it stops.
-                let next = Some(listen).filter(|_| self.sound.listening() != Some(listen));
+                let next = (self.sound.listening() != Some(listen)).then_some(listen);
                 self.sound.listen_to(next, self.history.song());
                 self.show_sound();
             }
