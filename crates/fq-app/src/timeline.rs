@@ -142,6 +142,8 @@ pub struct Timeline {
     /// How loud each track is, and was.
     loudness: Loudness,
     drag: Option<Drag>,
+    /// A clip drawn with other times, while someone changes its part elsewhere.
+    preview: Option<(ClipId, ClipTimes)>,
     clip_drag: Option<ClipDrag>,
     /// The last press was on an empty place, or a key left the cursor there, so keys act there
     /// and not on the chosen clip.
@@ -255,6 +257,7 @@ impl Timeline {
             head: Head::default(),
             loudness: Loudness::default(),
             drag: None,
+            preview: None,
             clip_drag: None,
             pointed_empty: false,
             scrolled_at: None,
@@ -408,6 +411,10 @@ impl Timeline {
     /// Takes what people have asked for since the last call.
     pub fn take_asked(&mut self) -> Vec<Asked> {
         std::mem::take(&mut self.asked)
+    }
+
+    pub fn set_preview(&mut self, preview: Option<(ClipId, ClipTimes)>) {
+        self.preview = preview;
     }
 
     pub fn cursor(&self) -> i64 {
@@ -1373,7 +1380,8 @@ impl Timeline {
                 (look.fill, look.marks) = (rest(look.fill), rest(look.marks));
                 look.repeats = rest(look.repeats);
             }
-            if gone.contains(&id) {
+            let previewed = self.preview.is_some_and(|(other, _)| other == id);
+            if gone.contains(&id) || previewed {
                 look.fill = fq_gfx::Color::TRANSPARENT;
                 look.edge = None;
                 look.marks = fq_gfx::Color::TRANSPARENT;
@@ -1386,6 +1394,14 @@ impl Timeline {
             self.shade(theme, row, id).filter(|_| !gone.contains(&id))
         };
         row.lane.paint(&view, look, shade, scene);
+        if let Some((id, times)) = self.preview
+            && let Some(at) = row.ids.iter().position(|other| *other == id)
+        {
+            let looks = Self::clip_look(theme, row, self.is_chosen(id));
+            let shade = self.shade(theme, row, id);
+            row.lane
+                .paint_moved(at, lane_times(times), &view, looks, shade, scene);
+        }
         for (id, _, times) in landings.iter().filter(|(_, at, _)| *at == place) {
             for (at, under) in row.times.iter().enumerate() {
                 let from = under.start.max(times.start);

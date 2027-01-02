@@ -14,7 +14,7 @@ use fq_devices::{
     reverb, tone, utility,
 };
 use fq_model::Scale;
-use fq_model::{DeviceId, Track as SongTrack, TrackId};
+use fq_model::{DeviceId, TimeEdit, Track as SongTrack, TrackId};
 use fq_time::grid::GridSize;
 use fq_ui::{
     look::{self, Theme},
@@ -201,6 +201,8 @@ pub enum ActionId {
     LoopClip,
     /// Play the chosen clips, or the loop, once and stop.
     PlayOnce,
+    /// Change what is inside the chosen clip's part, or what of it repeats.
+    Part(PartEdit),
     /// Move or resize the loop.
     LoopEdit(LoopEdit),
     DeleteClip,
@@ -270,6 +272,72 @@ pub enum ActionId {
     Pad(PadChoice),
     /// Move the pad that shows one pad over, or swap the two.
     MovePad(Way),
+}
+
+/// A change inside a part.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum PartEdit {
+    Time(TimeEdit),
+    /// The repeat becomes the bars around the chosen notes.
+    RepeatNotes,
+    StartEarlier,
+    StartLater,
+    RepeatEarlier,
+    RepeatLater,
+}
+
+impl PartEdit {
+    pub const ALL: [Self; 9] = [
+        Self::Time(TimeEdit::Insert),
+        Self::Time(TimeEdit::Remove),
+        Self::Time(TimeEdit::Repeat),
+        Self::Time(TimeEdit::Keep),
+        Self::RepeatNotes,
+        Self::StartEarlier,
+        Self::StartLater,
+        Self::RepeatEarlier,
+        Self::RepeatLater,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Time(TimeEdit::Insert) => "Add empty space here",
+            Self::Time(TimeEdit::Remove) => "Take out this time",
+            Self::Time(TimeEdit::Repeat) => "Repeat this time",
+            Self::Time(TimeEdit::Keep) => "Keep only this",
+            Self::RepeatNotes => "Set the repeat to the chosen notes",
+            Self::StartEarlier => "Start the clip earlier",
+            Self::StartLater => "Start the clip later",
+            Self::RepeatEarlier => "Move the repeat earlier",
+            Self::RepeatLater => "Move the repeat later",
+        }
+    }
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::Time(TimeEdit::Insert) => "clip.add_space",
+            Self::Time(TimeEdit::Remove) => "clip.take_out_time",
+            Self::Time(TimeEdit::Repeat) => "clip.repeat_time",
+            Self::Time(TimeEdit::Keep) => "clip.keep_time",
+            Self::RepeatNotes => "clip.repeat_notes",
+            Self::StartEarlier => "clip.start_earlier",
+            Self::StartLater => "clip.start_later",
+            Self::RepeatEarlier => "clip.repeat_earlier",
+            Self::RepeatLater => "clip.repeat_later",
+        }
+    }
+
+    fn words(self) -> &'static str {
+        match self {
+            Self::Time(TimeEdit::Insert) => "insert bar part gap silence longer",
+            Self::Time(TimeEdit::Remove) => "delete cut remove bar part shorter",
+            Self::Time(TimeEdit::Repeat) => "duplicate copy bar part",
+            Self::Time(TimeEdit::Keep) => "crop trim bar part",
+            Self::RepeatNotes => "loop part selection",
+            Self::StartEarlier | Self::StartLater => "offset marker slip part",
+            Self::RepeatEarlier | Self::RepeatLater => "loop part brace move",
+        }
+    }
 }
 
 /// Every action that is the same in every song, in the order to list them.
@@ -381,6 +449,7 @@ pub fn all() -> Vec<ActionId> {
     all.extend(part_length::BARS.map(PartLength));
     all.push(PartLengthOther);
     all.push(DoublePart);
+    all.extend(PartEdit::ALL.map(Part));
     all.extend([
         AddTrack(SongTrack::SYNTH),
         AddTrack(drum_kit::ID),
@@ -620,6 +689,7 @@ impl ActionId {
             Self::PartLength(bars) => return Some(format!("clip.bars_{bars}")),
             Self::PartLengthOther => "clip.length",
             Self::DoublePart => "clip.double",
+            Self::Part(edit) => edit.id(),
             Self::Preset(id) => return Some(format!("sound.{}", id.0)),
         };
         Some(id.into())
@@ -700,6 +770,7 @@ impl ActionId {
             | Self::PartLength(_)
             | Self::PartLengthOther
             | Self::DoublePart
+            | Self::Part(_)
             | Self::Reshape(_) => "Notes",
             Self::AddDrum(_) | Self::Pad(_) | Self::MovePad(_) => "Drum pads",
             Self::AddTrack(_)
@@ -844,6 +915,7 @@ impl ActionId {
                 "bars part clip loop longer shorter repeat"
             }
             Self::DoublePart => "copy repeat twice bars longer part",
+            Self::Part(edit) => edit.words(),
             Self::AddTrack(_) => "new instrument",
             Self::AddSound => "import sample audio wav load new track",
             Self::ReplaceSound => "change swap sample audio wav load",
@@ -1586,6 +1658,15 @@ mod tests {
             "clip.bars_16",
             "clip.length",
             "clip.double",
+            "clip.add_space",
+            "clip.take_out_time",
+            "clip.repeat_time",
+            "clip.keep_time",
+            "clip.repeat_notes",
+            "clip.start_earlier",
+            "clip.start_later",
+            "clip.repeat_earlier",
+            "clip.repeat_later",
             "track.add_synth",
             "track.add_drums",
             "track.add_sound",

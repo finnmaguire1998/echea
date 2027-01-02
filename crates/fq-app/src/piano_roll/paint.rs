@@ -79,7 +79,8 @@ impl PianoRoll {
                 origin: [
                     self.x(grid, bar_start(*bar)) + 4.0,
                     // Above the bar that stretches notes.
-                    roll.y + (NUMBERS - stretch::STRIP - number.height()) / 2.0,
+                    roll.y
+                        + (NUMBERS + ruler::REPEAT_STRIP - stretch::STRIP - number.height()) / 2.0,
                 ],
                 color: theme.faint_text(),
             });

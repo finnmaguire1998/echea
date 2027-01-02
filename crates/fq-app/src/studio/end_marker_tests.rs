@@ -138,16 +138,16 @@ fn escape_during_the_drag_leaves_everything_as_it_was() {
 }
 
 #[test]
-fn a_part_that_starts_elsewhere_has_no_marker() {
+fn a_part_that_starts_elsewhere_has_a_marker_too() {
     let mut t = Test::new();
     let new = ClipTimes {
         offset: TICKS_PER_SIXTEENTH,
         ..times(&t)
     };
     set_times(&mut t, new);
-    let before = t.studio.song().clone();
     drag_to(&mut t, bar_start(4), NONE);
-    assert_eq!(*t.studio.song(), before);
+    assert_eq!(times(&t).loop_length, bar_start(4));
+    assert_eq!(times(&t).offset, TICKS_PER_SIXTEENTH);
 }
 
 #[test]

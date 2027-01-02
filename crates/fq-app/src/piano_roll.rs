@@ -22,8 +22,8 @@ use fq_devices::drum_kit::{self, PLACES};
 use fq_gfx::{Color, Primitive, Rect, Scene, TextLayout, TextSystem};
 use fq_model::Key as SongKey;
 use fq_model::{
-    Clip, ClipId, Command, ControlId, MIDI_MAX, MoveKind, Note, NoteId, NoteMoveKind, NoteMoves,
-    Song, Track, TrackId, quantised, quantised_among,
+    Clip, ClipId, ClipTimes, Command, ControlId, MIDI_MAX, MoveKind, Note, NoteId, NoteMoveKind,
+    NoteMoves, Song, Track, TrackId, quantised, quantised_among,
 };
 use fq_time::{TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH, bar_at, bar_start, grid::GridSize};
 pub use fq_ui::piano::{is_black, name};
@@ -40,7 +40,6 @@ use fq_ui::{
 use crate::{
     move_lane::{self, Lane},
     note_edits::{self, Copies, Edge, Moving},
-    part_length,
     reshape::patterns,
     steps::{self, Change},
     velocity,
@@ -56,6 +55,7 @@ mod note_drag;
 mod paint;
 mod part_end;
 mod rows;
+mod ruler;
 mod step_drag;
 mod stretch;
 #[cfg(test)]
@@ -373,6 +373,12 @@ pub struct PianoRoll {
     /// Whether the length of the part can be dragged.
     resizable: bool,
     end_drag: Option<EndDrag>,
+    /// The times of the clip, and a drag on the ruler above the notes.
+    times: Option<ClipTimes>,
+    ruler: Option<ruler::RulerDrag>,
+    new_times: Option<ClipTimes>,
+    chosen_time: Option<Range<i64>>,
+    pointed_time: Option<ruler::PointedTime>,
     /// The length that the part was dragged to.
     new_length: Option<i64>,
     /// The numbers of the bars in sight, with each bar counted from 0.
@@ -590,6 +596,11 @@ impl PianoRoll {
             pad_names: Vec::new(),
             resizable: false,
             end_drag: None,
+            times: None,
+            ruler: None,
+            new_times: None,
+            chosen_time: None,
+            pointed_time: None,
             new_length: None,
             numbers: Vec::new(),
             shows_lane: false,
@@ -631,6 +642,7 @@ impl PianoRoll {
         }
         self.cancel_drag();
         self.lane_place = None;
+        self.chosen_time = None;
         let new = View {
             rows: self.rows,
             steps: true,
@@ -776,7 +788,16 @@ impl PianoRoll {
         self.new_id = song.new_note_id();
         // Without a clip there is no room for notes.
         self.spare = self.clip.map_or(0, |id| song.room_in(id));
-        self.resizable = clip.is_some_and(|clip| part_length::can_change(clip.times()));
+        self.resizable = clip.is_some();
+        let times = clip.map(Clip::times);
+        if times != self.times {
+            // What it would do may no longer be right.
+            self.ruler = None;
+        }
+        self.times = times;
+        if self.chosen_time.as_ref().is_some_and(|t| t.end > length) {
+            self.chosen_time = None;
+        }
         self.spare_moves = self.clip.map_or(0, |id| song.spare_note_moves(id));
         self.set_length(length);
         if !self.chosen.is_empty() {
@@ -1241,6 +1262,7 @@ impl PianoRoll {
     pub fn is_dragging(&self) -> bool {
         self.drag.is_some()
             || self.end_drag.is_some()
+            || self.ruler.is_some()
             || self.step_drag.is_some()
             || self.choice_box.is_some()
             || self.loudness.is_some()
@@ -1266,6 +1288,10 @@ impl PianoRoll {
     /// Puts everything back as it was before the drag. Returns whether there was one.
     fn cancel_drag(&mut self) -> bool {
         if self.end_drag.take().is_some() {
+            self.fit_content();
+            return true;
+        }
+        if self.ruler.take().is_some() {
             self.fit_content();
             return true;
         }

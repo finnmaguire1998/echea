@@ -58,6 +58,8 @@ impl Widget for PianoRoll {
                     self.drag_to(ctx.size(), point);
                 } else if self.end_drag.is_some() {
                     self.drag_end(ctx.size(), point);
+                } else if self.ruler.is_some() {
+                    self.drag_ruler(ctx.size(), point);
                 } else if self.step_drag.is_some() {
                     self.drag_steps(ctx.size(), point);
                 } else if self.choice_box.is_some() {
@@ -79,6 +81,14 @@ impl Widget for PianoRoll {
                 drag.free = modifiers.command;
                 let point = [drag.point, 0.0];
                 self.drag_end(ctx.size(), point);
+            }
+            Event::ModifiersChanged(modifiers) if self.ruler.is_some() => {
+                let Some(drag) = &mut self.ruler else {
+                    return Handled::No;
+                };
+                drag.free = modifiers.command;
+                let point = [drag.point, 0.0];
+                self.drag_ruler(ctx.size(), point);
             }
             Event::ModifiersChanged(modifiers) if self.lane_drag.is_some() => {
                 let Some(held) = &mut self.lane_drag else {
@@ -113,6 +123,7 @@ impl Widget for PianoRoll {
                     return Handled::No;
                 }
             }
+            Event::SecondaryDown { point, .. } if self.point_out_time(ctx.size(), point) => {}
             Event::SecondaryDown { point, .. } if self.shows_steps() => {
                 let step = self.step_at(ctx.size(), point);
                 let hits: Vec<_> = step.map_or(Vec::new(), |(pitch, step)| {
@@ -174,7 +185,7 @@ impl Widget for PianoRoll {
             Event::KeyDown {
                 key: Key::Escape, ..
             } => {
-                if !self.cancel_drag() {
+                if !self.cancel_drag() && self.chosen_time.take().is_none() {
                     return Handled::No;
                 }
             }
@@ -254,6 +265,7 @@ impl Widget for PianoRoll {
             .filter(|_| ctx.hovered() || self.drag.is_some());
         self.paint_names(roll, [keyboard, pointer], theme, scene);
         self.paint_numbers(roll, theme, scene);
+        self.paint_repeat(roll, theme, scene);
         // Under the end of the part, so that its flag stays in sight.
         self.paint_handles(roll, theme, scene);
         self.paint_end(roll, ctx.hovered(), theme, scene);
@@ -297,6 +309,7 @@ impl Widget for PianoRoll {
         } else {
             self.paint_notes(grid, outline, theme, scene);
         }
+        self.paint_time(roll, theme, scene);
         if let Some(choice) = self.choice_box.as_ref().filter(|choice| choice.drawn) {
             self.paint_box(grid, choice, theme, scene);
         }
@@ -366,7 +379,11 @@ impl Widget for PianoRoll {
             return self.held_shape();
         }
         let roll = size.area();
-        if self.handle_at(roll, point).is_some()
+        let ruler = self.ruler_at(roll, point);
+        if ruler == Some(ruler::Hold::Repeat) && !self.is_on_end(roll, point) {
+            PointerShape::Grab
+        } else if self.handle_at(roll, point).is_some()
+            || matches!(ruler, Some(ruler::Hold::Start | ruler::Hold::RepeatStart))
             || self.is_on_end(roll, point)
             || self.is_on_side(size, point)
         {

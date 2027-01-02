@@ -809,8 +809,9 @@ const OTHERS: [(usize, &[&str], &str, &str); 7] = [
     ),
     (
         4,
-        // Not "room": a sound, Smoky Room, has it in its name and comes first.
-        &["Add a reverb", "space", "ambience"],
+        // Not "room": a sound, Smoky Room, has it in its name and comes first. Nor "space":
+        // "Add empty space here" has it in its name.
+        &["Add a reverb", "ambience"],
         "Reverb",
         "freequency.reverb",
     ),

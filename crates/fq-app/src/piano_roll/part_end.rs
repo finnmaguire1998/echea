@@ -8,9 +8,19 @@ impl PianoRoll {
         self.new_length.take()
     }
 
+    /// The length that a drag of the end would give, while it lasts.
+    pub fn dragged_end(&self) -> Option<i64> {
+        let drag = self.end_drag.as_ref().filter(|drag| drag.moved)?;
+        (drag.now != self.length).then_some(drag.now)
+    }
+
     /// Where the end of the part is drawn.
     pub(super) fn end_shown(&self) -> i64 {
-        self.end_drag.as_ref().map_or(self.length, |drag| drag.now)
+        if let Some(drag) = &self.end_drag {
+            return drag.now;
+        }
+        self.dragged_times()
+            .map_or(self.length, |times| times.content_end())
     }
 
     /// Whether a press here would take hold of the end of the part.

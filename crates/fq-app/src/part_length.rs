@@ -63,10 +63,14 @@ pub fn parse(typed: &str) -> Option<i64> {
     (sixteenths > 0).then(|| sixteenths * TICKS_PER_SIXTEENTH)
 }
 
-/// Whether the length of this clip's part can be changed. The app cannot yet make one
-/// whose part does not start at its beginning, but a file can have one.
-pub fn can_change(times: ClipTimes) -> bool {
-    times.offset == 0 && times.loop_start == 0
+/// The times with a part this long. It begins where it did, if that is still in the
+/// content, and otherwise where the repeat does. The song refuses one that is not allowed.
+fn repeating(mut times: ClipTimes, part: i64) -> ClipTimes {
+    times.loop_length = part;
+    if times.offset >= times.content_end() {
+        times.offset = times.loop_start;
+    }
+    times
 }
 
 /// Whether a clip starts and ends where the loop does, so that its length goes with it.
@@ -80,7 +84,7 @@ pub fn set_length(song: &Song, clip: ClipId, part: i64) -> Vec<Command> {
     let Some(times) = song.clip(clip).map(|clip| clip.times()) else {
         return Vec::new();
     };
-    if !can_change(times) || part < TICKS_PER_SIXTEENTH {
+    if part < TICKS_PER_SIXTEENTH {
         return Vec::new();
     }
     let range = song.loop_range();
@@ -103,10 +107,10 @@ pub fn set_length(song: &Song, clip: ClipId, part: i64) -> Vec<Command> {
         let length = longest.unwrap_or(part);
         for &(id, track, old) in together {
             let mut new = old;
-            new.length = length;
             if id == clip {
-                new.loop_length = part;
+                new = repeating(old, part);
             }
+            new.length = length;
             if new != old {
                 commands.push(Command::ChangeClip(id, track, new));
             }
@@ -115,12 +119,11 @@ pub fn set_length(song: &Song, clip: ClipId, part: i64) -> Vec<Command> {
             commands.push(Command::SetLoop(LoopRange { length, ..range }));
         }
     } else if let Some(&(id, track, old)) = clips.iter().find(|(id, ..)| *id == clip) {
-        let mut new = old;
+        let mut new = repeating(old, part);
         // One that plays its part once stays that way. One that repeats keeps its place.
-        if old.length <= old.loop_length {
-            new.length = part;
+        if old.length <= old.content_end() - old.offset {
+            new.length = (new.content_end() - new.offset).max(TICKS_PER_SIXTEENTH);
         }
-        new.loop_length = part;
         if new != old {
             commands.push(Command::ChangeClip(id, track, new));
         }
@@ -133,9 +136,6 @@ pub fn cannot_double(song: &Song, clip: ClipId) -> Option<&'static str> {
     const LONGEST: &str = "The song cannot be any longer.";
     let found = song.clip(clip)?;
     let times = found.times();
-    if !can_change(times) {
-        return Some("This clip starts partway through its notes.");
-    }
     let part = times.loop_length;
     if times.start + 2 * part > Song::LONGEST {
         return Some(LONGEST);
@@ -160,7 +160,9 @@ pub fn cannot_double(song: &Song, clip: ClipId) -> Option<&'static str> {
             .filter(|(_, note)| (from..to).contains(&note.start))
             .count()
     };
-    let notes = song.notes().count() - starts(part, 2 * part) + starts(0, part);
+    let from = times.loop_start;
+    let notes =
+        song.notes().count() - starts(from + part, from + 2 * part) + starts(from, from + part);
     (notes > Song::MOST_NOTES).then_some("The song cannot hold any more notes.")
 }
 
@@ -173,25 +175,29 @@ pub fn double(song: &Song, id: ClipId) -> Vec<Command> {
     if cannot_double(song, id).is_some() {
         return Vec::new();
     }
-    let part = clip.times().loop_length;
+    let (from, part) = (clip.times().loop_start, clip.times().loop_length);
+    let end = from + part;
     let mut commands = set_length(song, id, 2 * part);
     // Only what starts in the part is heard in it, and no longer than to its end.
-    let heard: Vec<_> = clip.notes().filter(|(_, note)| note.start < part).collect();
+    let heard: Vec<_> = clip
+        .notes()
+        .filter(|(_, note)| (from..end).contains(&note.start))
+        .collect();
     let hidden = clip
         .notes()
-        .filter(|(_, note)| (part..2 * part).contains(&note.start));
+        .filter(|(_, note)| (end..end + part).contains(&note.start));
     commands.extend(hidden.map(|(note, _)| Command::RemoveNote(note)));
     let first = song.new_note_id().number();
     let mut cut = Vec::new();
     for &(note_id, mut note) in &heard {
-        if note.end() > part {
-            note.length = part - note.start;
+        if note.end() > end {
+            note.length = end - note.start;
             cut.push(Command::ChangeNote(note_id, note));
         }
     }
     commands.extend(cut);
     for (number, &(note_id, mut note)) in (first..).zip(&heard) {
-        note.length = note.length.min(part - note.start);
+        note.length = note.length.min(end - note.start);
         note.start += part;
         let new = NoteId::new(number);
         commands.push(match clip.note_moves(note_id) {
@@ -201,13 +207,13 @@ pub fn double(song: &Song, id: ClipId) -> Vec<Command> {
     }
     commands.extend(MoveKind::ALL.into_iter().map(|kind| {
         // Each control starts the new half as it starts the part.
-        let start = (part, clip.move_at(kind, 0));
+        let start = (end, clip.move_at(kind, from));
         let later = clip
             .moves(kind)
-            .filter(|(tick, _)| (1..part).contains(tick));
+            .filter(|(tick, _)| (from + 1..end).contains(tick));
         let later = later.map(|(tick, value)| (tick + part, value));
         let moves = std::iter::once(start).chain(later).collect();
-        Command::SetMoves(id, kind, part..2 * part, moves)
+        Command::SetMoves(id, kind, end..end + part, moves)
     }));
     commands
 }
@@ -315,7 +321,7 @@ mod tests {
     }
 
     #[test]
-    fn nothing_changes_for_the_same_length_or_a_part_that_starts_elsewhere() {
+    fn a_part_that_starts_elsewhere_still_changes_its_length() {
         let mut one = song(&[(0, 2, 2)]);
         assert_eq!(set_length(&one, clips(&one)[0], bar_start(2)), []);
         let id = clips(&one)[0];
@@ -323,7 +329,14 @@ mod tests {
         let mut times = ClipTimes::new(0, bar_start(2));
         times.offset = bar_start(1);
         one.apply(Command::ChangeClip(id, track, times)).unwrap();
-        assert_eq!(set_length(&one, id, bar_start(4)), []);
+        // It plays once from its second bar, and goes on doing that.
+        times.length = bar_start(1);
+        one.apply(Command::ChangeClip(id, track, times)).unwrap();
+        for command in set_length(&one, id, bar_start(4)) {
+            one.apply(command).unwrap();
+        }
+        let after = one.clip(id).unwrap().times();
+        assert_eq!((after.offset, after.length), (bar_start(1), bar_start(3)));
     }
 
     #[test]

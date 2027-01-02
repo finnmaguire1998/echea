@@ -101,6 +101,36 @@ impl ClipTimes {
         edges.allowed(shortest).then_some(edges)
     }
 
+    /// Slides the content inside the clip, later in the song for a positive `by`, while the
+    /// edges stay. What leaves one side comes back from the loop at the other.
+    pub fn slipped(&self, by: i64) -> Option<Self> {
+        let slipped = Self {
+            offset: self.in_content(self.offset.checked_sub(by)?)?,
+            ..*self
+        };
+        slipped.are_allowed().then_some(slipped)
+    }
+
+    /// Another part of the content repeats. The clip begins where it did, if that is still
+    /// in the content, and otherwise where the repeat does. `None` if that is not allowed.
+    pub fn with_repeat(&self, loop_start: i64, loop_length: i64) -> Option<Self> {
+        let mut times = Self {
+            loop_start,
+            loop_length,
+            ..*self
+        };
+        if times.offset >= times.content_end() {
+            times.offset = loop_start;
+        }
+        times.are_allowed().then_some(times)
+    }
+
+    /// The clip begins at this place of the content. `None` outside it.
+    pub fn starting_at(&self, offset: i64) -> Option<Self> {
+        let moved = Self { offset, ..*self };
+        moved.are_allowed().then_some(moved)
+    }
+
     /// Brings a place that is outside the content into its loop.
     fn in_content(&self, place: i64) -> Option<i64> {
         if (0..self.content_end()).contains(&place) {
@@ -436,6 +466,31 @@ mod tests {
                 assert_eq!(new, old, "{times:?} {start} {end}");
             }
         }
+    }
+
+    #[test]
+    fn content_slides_inside_a_clip_and_back() {
+        let times = ClipTimes::new(4 * STEP, 8 * STEP);
+        let later = times.slipped(2 * STEP).unwrap();
+        assert_eq!((later.start, later.length), (times.start, times.length));
+        assert_eq!(later.content_at(6 * STEP), Some(0));
+        assert_eq!(later.content_at(4 * STEP), Some(6 * STEP));
+        assert_eq!(later.slipped(-2 * STEP), Some(times));
+    }
+
+    #[test]
+    fn a_repeat_and_a_start_can_be_anywhere_in_the_content() {
+        let times = ClipTimes::new(0, 8 * STEP);
+        let beat = times.with_repeat(2 * STEP, 4 * STEP).unwrap();
+        assert_eq!((beat.offset, beat.content_end()), (0, 6 * STEP));
+        let from = beat.starting_at(4 * STEP).unwrap();
+        assert_eq!(from.content_at(0), Some(4 * STEP));
+        assert_eq!(from.content_at(2 * STEP), Some(2 * STEP));
+        assert_eq!(beat.starting_at(6 * STEP), None);
+        // Where it started is gone, so it starts with the repeat.
+        let short = from.with_repeat(0, 2 * STEP).unwrap();
+        assert_eq!(short.offset, 0);
+        assert_eq!(times.with_repeat(0, STEP - 1), None);
     }
 
     #[test]

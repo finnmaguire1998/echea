@@ -8,7 +8,7 @@ use std::ops::Range;
 use crate::{Clip, ClipId, ClipTimes, Command, MoveKind, Note, NoteId, Song};
 
 /// What to do with a stretch of time in a part.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum TimeEdit {
     /// Empty time goes in where the stretch starts, as long as the stretch.
     Insert,

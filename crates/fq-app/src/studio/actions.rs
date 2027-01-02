@@ -536,6 +536,7 @@ impl<O: Output> Studio<O> {
             }
             ActionId::PartLengthOther => "Length: other…",
             ActionId::DoublePart => "Double the clip",
+            ActionId::Part(edit) => edit.name(),
             ActionId::AddTrack(kind) if kind == drum_kit::ID => "Add a drum track",
             ActionId::AddTrack(kind) if kind == Track::SYNTH => "Add a synth track",
             ActionId::AddTrack(_) => "Add a track",
@@ -686,6 +687,7 @@ impl<O: Output> Studio<O> {
             ActionId::Key(KeyChoice::Part) => (self.tracks.clip.is_some(), CHOOSE_CLIP),
             ActionId::LoopClip | ActionId::DeleteClip => (self.tracks.clip.is_some(), CHOOSE_CLIP),
             ActionId::LoopEdit(edit) => return self.why_not_loop(edit),
+            ActionId::Part(edit) => return self.why_not_part_edit(edit),
             ActionId::DoublePart => {
                 let why = match self.tracks.clip.filter(|_| self.chosen_times().is_some()) {
                     None => Some(CHOOSE_CLIP),
@@ -697,10 +699,7 @@ impl<O: Output> Studio<O> {
             ActionId::PartLength(_) | ActionId::PartLengthOther => match self.chosen_times() {
                 None => (false, CHOOSE_CLIP),
                 _ if self.live.is_recording() => (false, "Stop recording first."),
-                Some(times) => (
-                    part_length::can_change(times),
-                    "This clip starts partway through its notes.",
-                ),
+                Some(_) => (true, ""),
             },
             ActionId::WindowZoomIn => (self.zoom.can_go_closer(), self.zoom.why_not_closer()),
             ActionId::WindowZoomOut => {
@@ -1426,6 +1425,10 @@ impl<O: Output> Studio<O> {
                 }
             }
             ActionId::PartLengthOther => self.start_typing_length(text),
+            ActionId::Part(edit) => {
+                self.cancel_drag(text);
+                self.edit_part(edit);
+            }
             ActionId::DoublePart => {
                 self.cancel_drag(text);
                 if let Some(clip) = self.tracks.clip {

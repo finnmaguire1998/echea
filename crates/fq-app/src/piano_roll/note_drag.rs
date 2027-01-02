@@ -53,6 +53,9 @@ impl PianoRoll {
 
     /// Asks for what the drag has shown.
     pub(super) fn finish_drag(&mut self) {
+        if self.finish_ruler() {
+            return;
+        }
         if let Some(drag) = self.end_drag.take() {
             self.fit_content();
             if drag.now != self.length {
@@ -216,6 +219,11 @@ impl PianoRoll {
             }
             return;
         }
+        let on_ruler = self.ruler_at(size.area(), point);
+        // The bar's other end and the flag come before the end of the part.
+        if let Some(hold @ (ruler::Hold::Start | ruler::Hold::RepeatStart)) = on_ruler {
+            return self.press_ruler(size, hold, point, held.command);
+        }
         let by_side = !held.shift && self.is_on_side(size, point);
         if by_side || self.is_on_end(size.area(), point) {
             self.end_drag = Some(EndDrag {
@@ -229,6 +237,9 @@ impl PianoRoll {
                 scrolled_at: None,
             });
             return;
+        }
+        if let Some(hold) = on_ruler {
+            return self.press_ruler(size, hold, point, held.command);
         }
         if !grid.contains(point) {
             self.press_bar(size.area(), point);

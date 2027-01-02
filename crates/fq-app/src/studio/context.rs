@@ -11,6 +11,7 @@ use fq_ui::{
 };
 
 use super::*;
+use crate::actions::PartEdit;
 use crate::{
     effect_row::{self, Request as AskedOfRow},
     instruments::{Item as Sound, Request as AskedOfPanel},
@@ -47,6 +48,8 @@ pub(super) enum Subject {
         target: Target,
         place: Option<usize>,
     },
+    /// The bar numbers above the notes.
+    Time,
     Notes {
         clip: ClipId,
         ids: Vec<NoteId>,
@@ -64,6 +67,7 @@ enum Does {
     Split,
     Loop,
     PlayOnce,
+    Part(PartEdit),
     AddClip,
     PasteHere,
     AddTrack(&'static str),
@@ -218,6 +222,7 @@ impl<O: Output> Studio<O> {
             .clicked
             .take()
             .or_else(|| self.clicked_note())
+            .or_else(|| self.roll().take_pointed_time().map(|_| Subject::Time))
             .or_else(|| {
                 self.instruments
                     .take_pointed(&mut self.tree)
@@ -317,6 +322,13 @@ impl<O: Output> Studio<O> {
     fn context_items(&mut self, subject: &Subject) -> (Vec<MenuItem>, Vec<Does>) {
         let mut menu = Items::default();
         match *subject {
+            Subject::Time => {
+                for edit in PartEdit::ALL.into_iter().take(4) {
+                    let can = self.why_not_part_edit(edit).is_none();
+                    let action = Some(ActionId::Part(edit));
+                    menu.add(edit.name(), Does::Part(edit), action, can);
+                }
+            }
             Subject::Clips { under, at, .. } => {
                 let split = self.split_place(under, at).is_some();
                 menu.add("Open notes", Does::OpenNotes, None, true);
@@ -498,7 +510,7 @@ impl<O: Output> Studio<O> {
         };
         if let Subject::Knob { widget, .. } = subject {
             self.focus(widget, text);
-        } else if matches!(subject, Subject::Notes { .. }) {
+        } else if matches!(subject, Subject::Notes { .. } | Subject::Time) {
             self.focus(self.ids.roll, text);
         } else if matches!(subject, Subject::Sound(_)) && self.context.by_key {
             self.focus(self.instruments.sound_list(), text);
@@ -514,6 +526,11 @@ impl<O: Output> Studio<O> {
     /// Nothing happens if what the menu was about has gone.
     fn do_for_context(&mut self, subject: Subject, does: Does, text: &mut TextSystem) {
         match subject {
+            Subject::Time => {
+                if let Does::Part(edit) = does {
+                    self.run(ActionId::Part(edit), false, text);
+                }
+            }
             Subject::Clips { under, mut ids, at } => {
                 let chosen = self.tracks.list.timeline().selection();
                 if chosen.contains(&under) {
