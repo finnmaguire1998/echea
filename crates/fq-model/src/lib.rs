@@ -14,6 +14,7 @@ mod clip;
 mod effect;
 mod find_key;
 mod history;
+mod input;
 mod key;
 mod moves;
 mod note_moves;
@@ -45,6 +46,7 @@ pub use clip::{Clip, ClipId, ClipTimes, LoopRange, Pass};
 pub use effect::Effect;
 pub use find_key::{LikelyKey, likely_keys};
 pub use history::{History, StepId};
+pub use input::{Channels, InputSettings, KnownInput, Listen};
 pub use key::{Key, Scale, sharp_name};
 pub use moves::MoveKind;
 pub use note_moves::{NoteMoveKind, NoteMoves};
@@ -198,6 +200,8 @@ pub enum Command {
     /// Plays another version of a track. The one that played waits as it is.
     SwitchVersion(TrackId, VersionId),
     RenameVersion(TrackId, VersionId, String),
+    /// Changes what a sound track listens to, and how it records.
+    SetInput(TrackId, Box<InputSettings>),
 }
 
 /// Why a command was refused. The song has not changed.
@@ -297,6 +301,8 @@ pub enum EditError {
     BadVersion,
     /// The track already has [`Track::MOST_VERSIONS`].
     TooManyVersions,
+    /// An input's id, name or channel is not allowed.
+    BadInput,
 }
 
 impl fmt::Display for EditError {
@@ -348,6 +354,7 @@ impl fmt::Display for EditError {
             Self::LastVersion => "the version that plays cannot be removed",
             Self::BadVersion => "a version cannot have that name",
             Self::TooManyVersions => "the track has no room for more versions",
+            Self::BadInput => "a track cannot listen to that",
         })
     }
 }
@@ -686,6 +693,7 @@ impl Song {
             Command::RemoveVersion(track, id) => self.remove_version(track, id)?,
             Command::SwitchVersion(track, id) => self.switch_version(track, id)?,
             Command::RenameVersion(track, id, name) => self.rename_version(track, id, name)?,
+            Command::SetInput(track, input) => self.set_input(track, *input)?,
             Command::AddTrack(id, place, track) => {
                 self.add_track(id, place, *track)?;
                 Command::RemoveTrack(id)
@@ -953,6 +961,7 @@ impl Song {
             return Err(EditError::BadDevice);
         }
         track.check_kind()?;
+        track.check_input()?;
         for (_, effect) in &track.effects {
             effect.check()?;
         }
@@ -2197,7 +2206,16 @@ pub(crate) mod tests {
         };
         let versions: Vec<_> = track.versions().map(|(id, _)| id).collect();
         let version = versions[below(versions.len() as u64) as usize];
-        match below(64) {
+        match below(65) {
+            64 => {
+                let input = InputSettings {
+                    // Some are refused.
+                    channels: Channels::Mono(below(3) as u32 * 512),
+                    armed: below(2) == 0,
+                    ..InputSettings::default()
+                };
+                Command::SetInput(sound_track, Box::new(input))
+            }
             59 | 60 => {
                 let name = ["Louder", ""][usize::from(below(5) == 0)];
                 let mut new = Version::new(name);

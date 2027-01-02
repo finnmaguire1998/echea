@@ -6,10 +6,11 @@ use std::{
 };
 
 use fq_model::{
-    Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, EditError, Effect, Key, LoopRange,
-    MoveKind, Note, NoteId, NoteMoveKind, NoteMoves, Pad, PadId, PadInfo, PresetId, Recorded,
-    Recording, Scale, Song, Sound, SoundClip, SoundFile, SoundTimes, Swing, Timing, Track, TrackId,
-    TrackInfo, Version, VersionId, WordLine, Zone, words::Splice,
+    Channels, Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, EditError, Effect,
+    InputSettings, Key, KnownInput, Listen, LoopRange, MoveKind, Note, NoteId, NoteMoveKind,
+    NoteMoves, Pad, PadId, PadInfo, PresetId, Recorded, Recording, Scale, Song, Sound, SoundClip,
+    SoundFile, SoundTimes, Swing, Timing, Track, TrackId, TrackInfo, Version, VersionId, WordLine,
+    Zone, words::Splice,
 };
 use fq_time::{Tempo, bar_at, bar_start, grid::GridSize};
 use serde::{Deserialize, Serialize};
@@ -173,6 +174,10 @@ pub struct TrackData {
     /// The pads of a drum rack. Left out if there are none, and always before the lanes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pads: Vec<PadData>,
+    /// What a sound track listens to. Left out while it is as usual. Always before the lanes,
+    /// and there from version 21 on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    input: Option<InputData>,
     /// The group it belongs to. Always `null` for now.
     parent: Option<u64>,
     output: String,
@@ -271,6 +276,80 @@ pub struct EffectData {
     on: bool,
     preset: Option<u32>,
     controls: BTreeMap<u32, f32>,
+}
+
+/// What a sound track listens to, and how it records. None of its names is that of something
+/// else in the file, so that a damaged file can still be read.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct InputData {
+    /// `null` until one has been chosen.
+    input_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    input_name: Option<String>,
+    first_channel: u32,
+    stereo: bool,
+    armed: bool,
+    listen: ListenData,
+    with_effects: bool,
+    replaces: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ListenData {
+    Auto,
+    Always,
+    Off,
+}
+
+impl InputData {
+    pub fn new(input: &InputSettings) -> Self {
+        let (first_channel, stereo) = match input.channels {
+            Channels::Mono(first) => (first, false),
+            Channels::Stereo(first) => (first, true),
+        };
+        Self {
+            input_id: input.input.as_ref().map(|input| input.id.clone()),
+            input_name: input.input.as_ref().map(|input| input.name.clone()),
+            first_channel,
+            stereo,
+            armed: input.armed,
+            listen: match input.listen {
+                Listen::Auto => ListenData::Auto,
+                Listen::Always => ListenData::Always,
+                Listen::Off => ListenData::Off,
+            },
+            with_effects: input.with_effects,
+            replaces: input.replaces,
+        }
+    }
+
+    /// `None` if the input has no name.
+    pub fn input(self) -> Option<InputSettings> {
+        let input = match self.input_id {
+            Some(id) => Some(KnownInput {
+                id,
+                name: self.input_name?,
+            }),
+            None => None,
+        };
+        Some(InputSettings {
+            input,
+            channels: if self.stereo {
+                Channels::Stereo(self.first_channel)
+            } else {
+                Channels::Mono(self.first_channel)
+            },
+            armed: self.armed,
+            listen: match self.listen {
+                ListenData::Auto => Listen::Auto,
+                ListenData::Always => Listen::Always,
+                ListenData::Off => Listen::Off,
+            },
+            with_effects: self.with_effects,
+            replaces: self.replaces,
+        })
+    }
 }
 
 /// One version of a track. None of its names but `id` and `clips` is that of something else in
@@ -1023,6 +1102,8 @@ impl TrackData {
                 .pads()
                 .map(|(id, pad)| PadData::new(id, pad))
                 .collect(),
+            input: (*track.input() != InputSettings::default())
+                .then(|| InputData::new(track.input())),
             parent: None,
             output: MAIN_OUTPUT.into(),
             active_lane: track.version().number(),
@@ -1048,6 +1129,9 @@ impl TrackData {
         for pad in self.pads {
             let (id, pad) = pad.parts()?;
             track = track.with_pad(id, pad);
+        }
+        if let Some(input) = self.input {
+            track = track.with_input(input.input()?);
         }
         let mut has_active = false;
         for lane in self.lanes {
@@ -1249,6 +1333,13 @@ fn salvage(text: &str) -> Result<Loaded, Unreadable> {
             waits_for_instrument = false;
             reader.start_pad(&before(object, "\"instrument\":").unwrap_or_default());
             waits_for_pad_instrument = true;
+            continue;
+        }
+        // What a track listens to comes before its lanes.
+        if object.contains("\"input_id\":") {
+            if waits_for_lane {
+                reader.set_input(&serde_json::from_str(object).unwrap_or_default());
+            }
             continue;
         }
         // A track starts with what a person can change about it. Then come its
@@ -1515,7 +1606,8 @@ pub fn with_low_ids(song: &Song) -> Song {
             .with_kind(track.kind())
             .with_sound(track.instrument().1.clone())
             .with_zone(track.zone().cloned())
-            .with_recorded(track.recorded().cloned());
+            .with_recorded(track.recorded().cloned())
+            .with_input(track.input().clone());
         for (_, effect) in track.effects() {
             new = new.with_effect(device(), effect.clone());
         }
@@ -1937,6 +2029,8 @@ struct Reader {
     in_pad: bool,
     /// The latest pad was skipped, and so is what belongs to it.
     pad_skipped: bool,
+    /// What that track listens to, if the file says so.
+    input: Option<InputSettings>,
     /// The type of the instrument of that track could not be read.
     kind_lost: bool,
     /// That track has clips of sound.
@@ -2049,6 +2143,9 @@ impl Reader {
                 }
             }
         }
+        if let Some(input) = value.get("input") {
+            self.set_input(input);
+        }
         let lanes = value.get("lanes").and_then(Value::as_array);
         let sounds = lanes.into_iter().flatten();
         let mut sounds = sounds.filter_map(|lane| lane.get("sounds")?.as_array());
@@ -2106,6 +2203,7 @@ impl Reader {
         (self.pad_count, self.skipped_pads) = (0, 0);
         (self.in_pad, self.pad_skipped, self.kind_lost) = (false, false, false);
         self.has_sound = false;
+        self.input = None;
         (self.zone, self.zones) = (None, 0);
         self.recorded = None;
         self.recordings.clear();
@@ -2197,6 +2295,26 @@ impl Reader {
         self.recorded = name.map(str::to_owned);
         self.add_zones(value);
         self.add_recordings(value);
+    }
+
+    /// Reads what the track that was started listens to.
+    fn set_input(&mut self, value: &Value) {
+        let Some((_, info)) = &self.started else {
+            return;
+        };
+        let data = InputData::deserialize(value).ok();
+        let input = data.and_then(InputData::input).filter(|input| {
+            // The rest of a song does not matter to it.
+            let track = Track::new(info.clone(), DeviceId::new(0)).with_kind(Track::SOUND);
+            Song::with_track(TrackId::new(0), track.with_input(input.clone())).is_ok()
+        });
+        if input.is_none() {
+            self.problems.push(format!(
+                "The input of “{}” could not be read, so it has to be chosen again.",
+                info.name
+            ));
+        }
+        self.input = input;
     }
 
     /// Reads the sound files of an instrument.
@@ -2593,7 +2711,7 @@ impl Reader {
             instrument.kind = Track::RACK.into();
         } else if lost_kind && instrument.recorded.is_some() {
             instrument.kind = Track::RECORDED.into();
-        } else if lost_kind && self.has_sound {
+        } else if lost_kind && (self.has_sound || self.input.is_some()) {
             instrument.kind = Track::SOUND.into();
         }
         self.in_pad = false;
@@ -2649,6 +2767,14 @@ impl Reader {
         let (track, zones) = self.add_pads(track, next);
         let version = self.version.unwrap_or_default();
         let name = self.version_name.take();
+        let input = self.input.take();
+        if input.is_some() && !track.is_sound() {
+            let name = &track.info().name;
+            let problem = format!("“{name}” is not a sound track, so its input was left out.");
+            self.problems.push(problem);
+        }
+        let input = input.filter(|_| track.is_sound()).unwrap_or_default();
+        let track = track.with_input(input);
         let track = track.with_version(version, name.as_deref().unwrap_or(Version::FIRST));
         let name = track.info().name.clone();
         let mut add = |track: Track| match &mut self.song {

@@ -212,6 +212,7 @@ impl Song {
         };
         let mut new = track.clone();
         new.info.name = name;
+        new.input.armed = false;
         let mut device = self.new_device_id().0;
         let mut next_device = || {
             let next = device.checked_add(1).ok_or(EditError::OutOfRange)?;

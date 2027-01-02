@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use crate::version::Versions;
 use crate::{
-    Clip, ClipId, DeviceId, EditError, Effect, Pad, PadId, Recorded, Sound, SoundClip, Zone,
+    Clip, ClipId, DeviceId, EditError, Effect, InputSettings, Pad, PadId, Recorded, Sound,
+    SoundClip, Zone,
 };
 
 /// Identifies a track for as long as the song exists. Ids are never reused.
@@ -115,6 +116,7 @@ pub struct Track {
     pub(crate) pads: Vec<(PadId, Pad)>,
     /// The clips above belong to the one that plays.
     pub(crate) versions: Versions,
+    pub(crate) input: InputSettings,
 }
 
 impl Track {
@@ -145,6 +147,7 @@ impl Track {
             sound_clips: Vec::new(),
             pads: Vec::new(),
             versions: Versions::default(),
+            input: InputSettings::default(),
         }
     }
 

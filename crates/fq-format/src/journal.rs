@@ -16,9 +16,10 @@ use serde_json::Value;
 use crate::{
     identity::{Identity, IdentityData},
     song_file::{
-        ClipData, ControlData, EffectData, InfoData, InstrumentData, LaneData, LoopData, MovesData,
-        MovingNoteData, NoteControlData, NoteData, PadData, PadInfoData, PlaceData, SoundClipData,
-        SwingData, TimingData, TrackData, WordData, ZoneData, key_of_text, key_text, pad_ids,
+        ClipData, ControlData, EffectData, InfoData, InputData, InstrumentData, LaneData, LoopData,
+        MovesData, MovingNoteData, NoteControlData, NoteData, PadData, PadInfoData, PlaceData,
+        SoundClipData, SwingData, TimingData, TrackData, WordData, ZoneData, key_of_text, key_text,
+        pad_ids,
     },
 };
 
@@ -181,6 +182,12 @@ enum Line {
     RemoveVersion(u64, u64),
     SwitchVersion(u64, u64),
     RenameVersion(u64, u64, String),
+    /// What a track listens to.
+    Input {
+        track: u64,
+        #[serde(flatten)]
+        input: InputData,
+    },
     /// The project file with this fingerprint has all of the edits above. This
     /// is written just before the file is replaced. If a crash comes between
     /// the two, the file still has its old fingerprint.
@@ -338,6 +345,9 @@ impl Line {
             }
             Self::RenameVersion(track, id, name) => {
                 Command::RenameVersion(TrackId::new(track), VersionId::new(id), name)
+            }
+            Self::Input { track, input } => {
+                Command::SetInput(TrackId::new(track), Box::new(input.input()?))
             }
             Self::Edits(_) | Self::Again { .. } | Self::Saved(_) => return None,
         })
@@ -501,6 +511,10 @@ fn line(edit: &Command) -> Line {
         Command::RenameVersion(track, id, name) => {
             Line::RenameVersion(track.number(), id.number(), name.clone())
         }
+        Command::SetInput(track, input) => Line::Input {
+            track: track.number(),
+            input: InputData::new(input),
+        },
         Command::RemovePad(id) => Line::RemovePad(id.number()),
         Command::ChangePad(id, info) => Line::ChangePad(PadInfoData::new(*id, info)),
         Command::SetZone(device, zone) => {

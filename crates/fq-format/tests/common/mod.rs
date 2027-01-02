@@ -17,10 +17,10 @@ use std::{
 
 use fq_format::{Identity, OpenError, Opened, Project};
 use fq_model::{
-    Chain, Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, Effect, History, Instrument,
-    LoopRange, MoveKind, Note, NoteMoveKind, NoteMoves, Pad, PadInfo, PresetId, Recorded,
-    Recording, Song, Sound, SoundClip, SoundFile, SoundTimes, Swing, Timing, Track, TrackInfo,
-    Version, WordLine, Zone, words::Splice,
+    Chain, Channels, Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, Effect, History,
+    InputSettings, Instrument, KnownInput, Listen, LoopRange, MoveKind, Note, NoteMoveKind,
+    NoteMoves, Pad, PadInfo, PresetId, Recorded, Recording, Song, Sound, SoundClip, SoundFile,
+    SoundTimes, Swing, Timing, Track, TrackInfo, Version, WordLine, Zone, words::Splice,
 };
 use fq_time::{TICKS_PER_SIXTEENTH as STEP, Tempo, bar_start, grid::GridSize};
 
@@ -86,7 +86,7 @@ impl Random {
         let version_name = version_name[self.below(4) as usize];
         match self.below(54) {
             // Seldom, because what waits in another version is not in anyone's way.
-            53 => match self.below(8) {
+            53 => match self.below(10) {
                 0..3 => {
                     let mut new = Version::new(version_name);
                     if !track.is_sound() && self.below(2) == 0 {
@@ -96,6 +96,25 @@ impl Random {
                 }
                 3..6 => Command::SwitchVersion(id, version),
                 6 => Command::RemoveVersion(id, version),
+                8 | 9 => {
+                    let channel = self.below(1_000) as u32;
+                    // Names that could be taken for something else in the file.
+                    let input = KnownInput {
+                        id: version_name.into(),
+                        name: ["Mic", "\"lanes\": [{"][self.below(2) as usize].into(),
+                    };
+                    let input = InputSettings {
+                        input: (self.below(3) > 0).then_some(input),
+                        channels: [Channels::Mono, Channels::Stereo][self.below(2) as usize](
+                            channel,
+                        ),
+                        armed: self.below(2) == 0,
+                        listen: [Listen::Auto, Listen::Always, Listen::Off][self.below(3) as usize],
+                        with_effects: self.below(2) == 0,
+                        replaces: self.below(2) == 0,
+                    };
+                    Command::SetInput(id, Box::new(input))
+                }
                 _ => Command::RenameVersion(id, version, version_name.into()),
             },
             45 | 46 => {
