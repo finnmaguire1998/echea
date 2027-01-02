@@ -61,6 +61,8 @@ impl<O: Output> Studio<O> {
             MenuItem::new("Send…"),
             MenuItem::new("Show in Finder").line_above(),
         ];
+        // Its menu is in the main window.
+        self.bring_main();
         self.sharing.from_button = self.tree.focused() == Some(self.ids.share);
         let menu = self.tree.get_mut::<MenuButton>(self.ids.share_menu);
         menu.expect("this widget is a menu").open_at(items);

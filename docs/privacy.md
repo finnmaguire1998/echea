@@ -2,7 +2,7 @@
 
 This notice says what Share does, and covers feedback that you send about Echea, with **Help > Send feedback** or by email. The app shows a short form of the part about feedback in the same box.
 
-Nothing is sent unless you press Send in your own email app. The box shows the whole message before you do. It holds no song, sounds, file names or logs.
+No feedback is sent unless you press Send in your own email app. The box shows the whole message before you do. It holds no song, sounds, file names or logs.
 
 ## Who looks after your details
 

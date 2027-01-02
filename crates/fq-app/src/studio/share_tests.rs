@@ -315,3 +315,15 @@ fn what_share_says_fits_the_smallest_window() {
         }
     }
 }
+
+#[test]
+fn from_the_mixers_window_the_menu_brings_the_main_one_forward() {
+    let mut t = Test::new();
+    t.show_mixer();
+    t.click_on(t.studio.ids.mixer_window);
+    assert_eq!(t.studio.take_to_front(), Some(Place::Mixer));
+    t.studio.set_front(Place::Mixer, &mut t.text);
+    t.studio.offer_share("Exported.");
+    t.studio.run(ActionId::ShareLast, false, &mut t.text);
+    assert_eq!(t.studio.take_to_front(), Some(Place::Main));
+}
