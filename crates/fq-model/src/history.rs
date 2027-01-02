@@ -330,6 +330,11 @@ impl History {
                 let clip = self.song.clip(*id);
                 clip.is_some_and(|clip| clip.is_locked() == *locked)
             }
+            Command::SpliceWords(splice) => {
+                let end = splice.at.saturating_add(splice.remove);
+                let now = self.song.words().get(splice.at..end);
+                now.is_some_and(|now| now == splice.insert)
+            }
             Command::SetPartKey(id, key) => {
                 let clip = self.song.clip(*id);
                 clip.is_some_and(|clip| clip.own_key() == *key)
@@ -501,6 +506,12 @@ fn covers(earlier: &Command, later: &Command) -> bool {
         | (Command::SetSwing(_), Command::SetSwing(_))
         | (Command::SetMainVolume(_), Command::SetMainVolume(_))
         | (Command::SetLoop(_), Command::SetLoop(_)) => true,
+        // The same line, typed in again.
+        (Command::SpliceWords(a), Command::SpliceWords(b)) => {
+            let one =
+                |splice: &crate::words::Splice| (splice.remove, splice.insert.len()) == (1, 1);
+            one(a) && one(b) && a.at == b.at
+        }
         _ => false,
     }
 }

@@ -356,3 +356,16 @@ fn the_action_that_solos_several_is_named_for_all_of_them() {
         .name;
     assert_eq!(name, "Solo the pad");
 }
+
+#[test]
+fn mute_of_several_pads_forgets_what_option_had_silenced() {
+    let mut t = rack();
+    t.several(&[SNARE, KICK]);
+    t.studio.before = Some(super::soloing::Before::Solo(
+        t.studio.tracks.chosen,
+        Default::default(),
+    ));
+    let mute = t.studio.sound_panel.pad_card().mute[0];
+    t.click_on(mute);
+    assert!(t.studio.before.is_none());
+}

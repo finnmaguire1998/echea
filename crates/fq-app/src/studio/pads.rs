@@ -50,7 +50,9 @@ impl<O: Output> Studio<O> {
         let means_other = focused.is_some_and(|id| {
             id == name || id == self.ids.tempo || self.tracks.list.is_timeline(id)
         });
+        // The notes have the keys when they are in front in a window of their own.
         if means_other
+            || self.notes_have_keys()
             || self.is_in_text()
             || self.sound_panel.is_several()
             || self.shell().shown_panel() != SOUND

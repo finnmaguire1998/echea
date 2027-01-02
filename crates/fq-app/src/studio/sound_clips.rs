@@ -63,9 +63,9 @@ impl<O: Output> Studio<O> {
             }
             let panel = self.tree.get_mut::<NotesPanel>(self.ids.notes);
             panel.expect("this widget is the notes panel").show_wave = holds_sound;
+            let names = tab_names(holds_sound, self.shell_ref().shown_panel());
             let tabs = self.tree.get_mut::<Tabs>(self.ids.tabs);
-            let names = if holds_sound { SOUND_TABS } else { TABS };
-            tabs.expect("this widget is the tabs").set_names(&names);
+            tabs.expect("this widget is the tabs").set_names(names);
             let parts = self.ids.parts();
             self.shell().set_parts(parts);
             self.to_panel |= had_keys;

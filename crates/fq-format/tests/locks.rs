@@ -27,9 +27,9 @@ fn locks_are_saved_and_read_back() {
 
 #[test]
 fn an_older_version_is_told_that_something_is_left_out() {
-    // Older versions open a version 19 file, and say so if this list is not empty.
+    // Older versions open a version 20 file, and say so if this list is not empty.
     let text = text_of(&locked_song());
-    assert!(text.contains("\"version\": 19"), "{text}");
+    assert!(text.contains("\"version\": 20"), "{text}");
     assert!(text.contains("\"scenes\": [\n    \"locks\"\n  ]"), "{text}");
     assert!(text_of(&Song::default()).contains("\"scenes\": []"));
 }

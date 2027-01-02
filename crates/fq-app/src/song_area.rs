@@ -111,7 +111,9 @@ impl Widget for SongArea {
             let across = (area.w - LEFT - MARGIN).max(0.0);
             for top in [area.y + RULER, area.y + area.h - room] {
                 let part = Rect::new(area.x + LEFT, top, across, room);
-                self.timeline.borrow().paint_empty(part, theme, scene);
+                let timeline = self.timeline.borrow();
+                let leaving = timeline.playhead_strength(ctx);
+                timeline.paint_empty(part, theme, leaving, scene);
             }
         }
     }
