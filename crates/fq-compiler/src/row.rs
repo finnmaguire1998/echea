@@ -199,6 +199,20 @@ impl Place {
         plays && (self.state != EffectState::Straight || self.effect.is_settled())
     }
 
+    /// Stops listening, before the effect leaves the row. Returns whether the graph changed,
+    /// and whether the sound no longer waits for what it listened to, so that the waiting
+    /// node can go without a jump.
+    fn let_go(&mut self) -> (bool, bool) {
+        let Some(key) = &mut self.key else {
+            return (false, true);
+        };
+        let changed = key.from.take().is_some();
+        let main = &key.main;
+        // One that no plan has taken was never heard.
+        let done = main.node.is_some() || (main.wait == 0 && main.align.is_settled());
+        (changed, done)
+    }
+
     /// Takes the effect out of the sound. Returns whether the sound now goes past it, with no
     /// delay.
     fn step_aside(&mut self) -> bool {
@@ -305,8 +319,9 @@ impl Row {
         }
     }
 
-    /// Gives the links of each new effect the right wait from the start, so that they need no
-    /// fade.
+    /// Gives the links of each effect the right wait from the start, so that they need no
+    /// fade. Only for a row that no plan has taken yet. In one that plays, a node that begins
+    /// to hold sound back has none to give yet, so it must fade there.
     pub fn set_first_waits(&mut self, waits: &HashMap<NodeId, u32>, sample_rate: f64) {
         for place in &mut self.places {
             if let (Some(_), Some(key)) = (&place.node, &mut place.key) {
@@ -409,7 +424,11 @@ impl Row {
                         (true, true) => EffectState::On,
                         (false, true) => EffectState::Off,
                     };
-                    let place = self.new_place(id, effect.kind(), device, state, tools);
+                    let mut place = self.new_place(id, effect.kind(), device, state, tools);
+                    // Its waiting nodes must hold some sound before they are told to wait.
+                    if !is_new && tools.links.contains_key(&id) {
+                        place.from_plan = NEXT_PLAN;
+                    }
                     self.arriving.push(place);
                 }
                 None => self.unknown.push((id, effect.kind().into())),
@@ -421,8 +440,14 @@ impl Row {
 
         let stay = self.staying(&wanted);
         let mut ready = true;
+        let mut let_go = false;
         for (place, stays) in self.places.iter_mut().zip(&stay) {
             ready &= *stays || place.step_aside();
+            if !wanted.iter().any(|(id, effect)| place.is(*id, effect)) {
+                let (changed, done) = place.let_go();
+                let_go |= changed;
+                ready &= done;
+            }
         }
         let differs = !self.arriving.is_empty() || stay.contains(&false);
         let changed = differs && ready;
@@ -447,7 +472,9 @@ impl Row {
             changed,
             done: ready,
         };
-        updated.changed |= self.link(&wanted, tools);
+        let (linked, all) = self.link(&wanted, tools);
+        updated.changed |= linked || let_go;
+        updated.done &= all;
         for (at, place) in self.places.iter_mut().enumerate() {
             let effect = wanted.iter().find(|(id, effect)| place.is(*id, effect));
             let Some((_, effect)) = effect else {
@@ -476,20 +503,27 @@ impl Row {
         updated
     }
 
-    /// Gives each wanted effect what it listens to. Returns whether the graph changed.
-    fn link(&mut self, wanted: &[(DeviceId, &Effect)], tools: &Tools<'_>) -> bool {
-        let mut changed = false;
+    /// Gives each wanted effect what it listens to. Returns whether the graph changed, and
+    /// whether all of them have it.
+    fn link(&mut self, wanted: &[(DeviceId, &Effect)], tools: &Tools<'_>) -> (bool, bool) {
+        let (mut changed, mut all) = (false, true);
         for place in &mut self.places {
             // One that is on its way out keeps what it has until it is gone.
             if !wanted.iter().any(|(id, effect)| place.is(*id, effect)) {
                 continue;
             }
+            let plays = place.from_plan <= tools.playing_plan;
             if let Some(key) = &mut place.key {
                 let from = tools.links.get(&place.id).copied();
+                // A new one in a row that plays starts to listen once the engine has it.
+                if key.from.is_none() && from.is_some() && !plays {
+                    all = false;
+                    continue;
+                }
                 changed |= std::mem::replace(&mut key.from, from) != from;
             }
         }
-        changed
+        (changed, all)
     }
 
     fn new_place(

@@ -1678,7 +1678,9 @@ impl Band {
             if let Some(rack) = &mut member.rack {
                 rack.set_first_waits(&waits, rate);
             }
-            member.row.set_first_waits(&waits, rate);
+            if !member.nodes.is_empty() {
+                member.row.set_first_waits(&waits, rate);
+            }
             let id = member.align_id;
             let wait = waits.get(&id).copied().unwrap_or(0);
             let node = member.nodes.iter_mut().find(|(other, _)| *other == id);

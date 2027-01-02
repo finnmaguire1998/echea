@@ -382,6 +382,11 @@ fn choosing_and_dropping_a_link_while_it_plays_never_clicks() {
     play(&song);
     listen(&mut song, compressor, Some(Chain::Track(kick)));
     play(&song);
+    // The compressor itself goes and comes back.
+    let back = song.apply(Command::RemoveEffect(compressor)).unwrap();
+    play(&song);
+    song.apply(back).unwrap();
+    play(&song);
     song.apply(Command::RemoveTrack(kick)).unwrap();
     play(&song);
     let steps = sound[4_800..]

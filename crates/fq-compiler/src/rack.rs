@@ -397,7 +397,9 @@ impl Rack {
     /// Gives each new pad the right wait from the start, so that it needs no fade.
     pub fn set_first_waits(&mut self, waits: &HashMap<NodeId, u32>, sample_rate: f64) {
         for place in &mut self.places {
-            place.row.set_first_waits(waits, sample_rate);
+            if !place.nodes.is_empty() {
+                place.row.set_first_waits(waits, sample_rate);
+            }
             let id = place.align_id;
             let node = place.nodes.iter_mut().find(|(other, _)| *other == id);
             if let (Some((_, node)), Some(wait)) = (node, waits.get(&id))
