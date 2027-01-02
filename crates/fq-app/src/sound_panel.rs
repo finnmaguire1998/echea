@@ -137,6 +137,8 @@ pub struct SoundPanel {
     reveal: bool,
     /// The card that is being dragged.
     lift: Option<Lift>,
+    /// Whether an effect has been copied, so that "Paste effect" can be chosen.
+    pub can_paste: bool,
     /// One for each kind of instrument that has been shown.
     instruments: Vec<Instrument>,
     /// Which of them is shown.
@@ -410,6 +412,27 @@ fn meter_of(tree: &mut Tree, id: WidgetId) -> &mut Level {
     meter.expect("this widget is a meter")
 }
 
+const PASTE: &str = "Paste effect";
+
+/// The last item of both lists of what can be added.
+fn paste_item(usable: bool) -> MenuItem {
+    let item = MenuItem::new(PASTE).line_above();
+    if usable { item } else { item.disabled() }
+}
+
+/// What "+ Effect" has: every effect, then "Paste effect".
+fn add_items(can_paste: bool) -> Vec<MenuItem> {
+    let effects = EFFECTS.map(|(name, _)| MenuItem::new(name));
+    effects.into_iter().chain([paste_item(can_paste)]).collect()
+}
+
+/// What an item of "+ Effect" asks for.
+pub fn added_from_menu(item: usize) -> Request {
+    EFFECTS
+        .get(item)
+        .map_or(Request::Paste, |(_, kind)| Request::Add(kind))
+}
+
 fn card(tree: &mut Tree, id: WidgetId) -> &mut Card {
     let card = tree.get_mut::<Card>(id);
     card.expect("this widget is a card")
@@ -428,8 +451,8 @@ impl SoundPanel {
                 map_shows: Rc::clone(&map_shows),
             },
         );
-        let items = EFFECTS.map(|(name, _)| MenuItem::new(name));
-        let (board_holder, board) = PadBoard::new(tree, area, items.clone().into());
+        let items = add_items(false);
+        let (board_holder, board) = PadBoard::new(tree, area, items.clone());
         let add_panel = || MenuButton::new(ADD_PANEL, Vec::new());
         let (map, map_add) = RouteMap::add(tree, area, |tree, map| tree.add(map, add_panel()));
         let chain = tree.add(area, Chain::new(map_shows));
@@ -452,13 +475,14 @@ impl SoundPanel {
             chosen: None,
             reveal: false,
             lift: None,
+            can_paste: false,
             instruments: Vec::new(),
             shown: 0,
             item: None,
             effects: Vec::new(),
             row: Vec::new(),
             notes: None,
-            add: tree.add(chain, MenuButton::new(ADD, items.into())),
+            add: tree.add(chain, MenuButton::new(ADD, items)),
             full: tree.add(chain, Button::new(ADD).disabled()),
             add_panel: [map_add, tree.add(chain, add_panel())],
             map,
@@ -598,7 +622,8 @@ impl SoundPanel {
             let lit = self.chosen == Some(*id);
             let at = effect_row::standing(&row, place);
             let is_notes = self.notes == Some(place);
-            let room = has_room && !is_notes && !(full && effect.is_echo_or_reverb());
+            let can_copy = has_room && !is_notes && !(full && effect.is_echo_or_reverb());
+            let room = (can_copy, self.pad.is_some());
             changed |= card.show(tree, effect, name, at, (color, lit), room);
         }
         self.put_in_order(tree);
@@ -608,6 +633,16 @@ impl SoundPanel {
             true => self.add,
             false => self.full,
         };
+        let items = add_items(self.can_paste);
+        // The one above the pads of a drum track has the same items.
+        for id in [self.add, self.board.add] {
+            let menu = tree.get_mut::<MenuButton>(id);
+            let menu = menu.expect("this widget is a menu");
+            if menu.items() != items {
+                menu.set_items(items.clone());
+                changed = true;
+            }
+        }
         if self.is_synth() {
             changed |= self.show_map(tree, sound, color, &names, &row);
             changed |= self.show_add_panel(tree, has_room, full);
@@ -730,6 +765,7 @@ impl SoundPanel {
             .chain(panels)
             .chain([title(EFFECTS_TITLE).line_above()])
             .chain(effects)
+            .chain([paste_item(self.can_paste && has_room)])
             .collect();
         let mut changed = false;
         for id in self.add_panel {
@@ -763,7 +799,10 @@ impl SoundPanel {
             return Some(Request::AddPanel(*panel));
         }
         let place = place.checked_sub(panels.len() + 1)?;
-        PANEL_EFFECTS.get(place).map(|kind| Request::Add(kind))
+        match PANEL_EFFECTS.get(place) {
+            Some(kind) => Some(Request::Add(kind)),
+            None => (place == PANEL_EFFECTS.len()).then_some(Request::Paste),
+        }
     }
 
     /// What a press on a name of the map asks for.
@@ -1138,7 +1177,7 @@ impl SoundPanel {
         }
         match action {
             Action::Pressed if id == self.now().name => return Some(Request::ShowInstrument),
-            Action::Chosen(item) if id == self.add => return Some(Request::Add(EFFECTS[*item].1)),
+            Action::Chosen(item) if id == self.add => return Some(added_from_menu(*item)),
             // It means the same, though nobody can press it.
             Action::Pressed if id == self.full => return Some(Request::Add(EFFECTS[0].1)),
             _ => {}
@@ -1180,6 +1219,18 @@ impl SoundPanel {
             }
             _ => None,
         }
+    }
+
+    /// The place of the effect whose card is dragged by this widget.
+    pub fn dragged_place(&self, id: WidgetId) -> Option<usize> {
+        let mut row = self.row.iter();
+        row.position(|card| self.effects[*card].name == id)
+    }
+
+    /// The card is not held over the row any more, so nothing shows where it would go.
+    pub fn let_go(&mut self, tree: &mut Tree) {
+        self.lift = None;
+        self.chain(tree).drop_it();
     }
 
     /// Whether a card is held where the others have to scroll.
