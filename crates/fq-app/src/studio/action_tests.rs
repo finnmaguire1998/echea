@@ -287,6 +287,11 @@ fn check_every_button(t: &mut Test) {
     left_out.extend([movements.what, movements.shape]);
     left_out.extend([movements.speed, movements.triplet]);
     left_out.push(panel.rhythms.length);
+    // The line above the notes. "Tidy up notes" is the action, and these answer it.
+    let info = &t.studio.info;
+    left_out.extend([info.doubled, info.short, info.tidy, info.cancel]);
+    // It only shows the boxes that did not fit.
+    left_out.push(info.values_button());
     // Each row's menu, the strip's and that of "Add track", with how many items they have.
     // They wrap a `MenuButton`, so the tree cannot find one.
     let track_menus = t.studio.tracks.list.menus(&t.studio.tree);

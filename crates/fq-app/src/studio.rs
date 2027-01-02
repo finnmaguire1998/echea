@@ -89,6 +89,7 @@ mod fill_tests;
 mod go_to;
 #[cfg(test)]
 mod go_to_tests;
+pub mod info_line;
 mod instrument;
 #[cfg(test)]
 mod interval_tests;
@@ -411,6 +412,7 @@ pub struct Studio<O> {
     trying: Option<panel::Trying>,
     /// The Reshape panel's widgets, and what it is doing.
     reshape: reshape_panel::Widgets,
+    info: info_line::Info,
     reshaping: Reshaping,
     tracks: Tracks,
     mixer: Mixer,
@@ -516,6 +518,7 @@ impl<O: Output> Studio<O> {
         let turn_loop;
         let show_keys = keys_button(&shortcuts);
         let reshape_widgets;
+        let info;
         // This is the order for the Tab key.
         let length_slot;
         let position_slot;
@@ -582,6 +585,7 @@ impl<O: Output> Studio<O> {
             keys: {
                 let keys = tree.add(notes, Keys::new());
                 reshape_widgets = reshape_panel::Widgets::new(&mut tree, notes);
+                info = info_line::Info::new(&mut tree, notes);
                 keys
             },
             sound: {
@@ -662,6 +666,7 @@ impl<O: Output> Studio<O> {
             dragged: None,
             trying: None,
             reshape: reshape_widgets,
+            info,
             reshaping: Reshaping::default(),
             tracks,
             mixer,
@@ -842,6 +847,7 @@ impl<O: Output> Studio<O> {
         // Once for each frame, however far a control was turned.
         self.apply_reshape();
         self.show_reshape();
+        self.show_info(text);
         // A sound that has just come in may have chosen another pad.
         self.show_pad_name(text);
         self.tree.layout(size, text);
@@ -1025,6 +1031,7 @@ impl<O: Output> Studio<O> {
         let mut redraw = outcome.redraw;
         self.follow_renaming(event);
         self.follow_typing_length(event);
+        self.follow_info(event, text);
         self.follow_going();
         self.follow_naming_search(event);
         let mut tempo_changed = false;
@@ -1068,6 +1075,12 @@ impl<O: Output> Studio<O> {
                 continue;
             }
             if self.answer_going(id, &action, text) {
+                redraw = true;
+                continue;
+            }
+            if self.answer_info(id, &action, text) {
+                // So that Space still plays.
+                self.free_space_after_press(&action, event, text);
                 redraw = true;
                 continue;
             }
@@ -1246,6 +1259,10 @@ impl<O: Output> Studio<O> {
                 return true;
             }
             if self.phrase_escaped {
+                self.refresh();
+                return true;
+            }
+            if self.notes_have_keys() && self.stop_tidying() {
                 self.refresh();
                 return true;
             }
@@ -1946,6 +1963,7 @@ impl<O: Output> Studio<O> {
         self.history = History::new(song);
         self.reshaping = Reshaping::default();
         self.show_reshape_panel(false);
+        self.stop_tidying();
         self.loader
             .restart(self.export_wait.as_ref().map(|(wait, _)| wait));
         self.forget_preview();
@@ -3010,6 +3028,8 @@ mod crowded_tests;
 #[cfg(test)]
 pub mod drop_tests;
 #[cfg(test)]
+mod drum_row_tests;
+#[cfg(test)]
 mod drum_tests;
 #[cfg(test)]
 mod earlier_tests;
@@ -3027,6 +3047,8 @@ pub(crate) mod file_tests;
 mod group_tests;
 #[cfg(test)]
 mod height_tests;
+#[cfg(test)]
+mod info_tests;
 #[cfg(test)]
 mod instrument_tests;
 #[cfg(test)]

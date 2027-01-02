@@ -303,7 +303,7 @@ fn the_first_bar_of_the_loop_can_be_repeated() {
         ..Modifiers::default()
     };
     // High enough for all of its notes.
-    t.resize((1000.0, 724.0));
+    t.resize((1000.0, 756.0));
     // A box around the second bar, from under its lowest note.
     let (from, to) = (t.point(48, 16, 0.5), t.point(71, 31, 0.9));
     t.drag_with(from, to, shift);

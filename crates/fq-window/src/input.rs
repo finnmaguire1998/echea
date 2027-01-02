@@ -231,6 +231,7 @@ impl Press<'_> {
                 NamedKey::Escape => Key::Escape,
                 NamedKey::Backspace => Key::Backspace,
                 NamedKey::Delete => Key::Delete,
+                NamedKey::F10 => Key::F10,
                 _ => return None,
             },
             keyboard::Key::Character(text) => {

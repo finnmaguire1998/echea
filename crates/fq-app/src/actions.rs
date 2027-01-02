@@ -26,7 +26,7 @@ use crate::{
     move_lane::Lane,
     pads::{Choice as PadChoice, Way},
     part_length,
-    piano_roll::NoteAction,
+    piano_roll::{NoteAction, RowChoice},
     reshape::ToolKind,
     row_height::Height,
     synth_panels::Panel,
@@ -352,9 +352,16 @@ pub fn all() -> Vec<ActionId> {
         Note(NoteAction::ToKey),
         Note(NoteAction::OpenUp),
         Note(NoteAction::MarkCrowded),
+        Note(NoteAction::Tidy),
         Louder,
         Quieter,
         Note(NoteAction::Quantise),
+        Note(NoteAction::Row(RowChoice::Earlier)),
+        Note(NoteAction::Row(RowChoice::Later)),
+        Note(NoteAction::Row(RowChoice::Fill(2))),
+        Note(NoteAction::Row(RowChoice::Fill(4))),
+        Note(NoteAction::Row(RowChoice::Fill(8))),
+        Note(NoteAction::Row(RowChoice::Clear)),
         Timing(None),
         Timing(Some(50)),
         Timing(Some(75)),
@@ -521,6 +528,7 @@ impl ActionId {
                 NoteAction::ToKey => "notes.to_key",
                 NoteAction::OpenUp => "notes.open_up",
                 NoteAction::MarkCrowded => "notes.mark_crowded",
+                NoteAction::Tidy => "notes.tidy",
                 NoteAction::ClearMoves => "notes.clear_movements",
                 NoteAction::OctaveUp => "notes.octave_up",
                 NoteAction::OctaveDown => "notes.octave_down",
@@ -528,6 +536,14 @@ impl ActionId {
                 NoteAction::StretchShorter => "notes.stretch_shorter",
                 NoteAction::EditLane => "notes.edit_lane",
                 NoteAction::Quantise => "notes.quantise",
+                NoteAction::Row(choice) => match choice {
+                    RowChoice::Earlier => "notes.row_earlier",
+                    RowChoice::Later => "notes.row_later",
+                    RowChoice::Fill(2) => "notes.row_fill_2",
+                    RowChoice::Fill(4) => "notes.row_fill_4",
+                    RowChoice::Fill(_) => "notes.row_fill_8",
+                    RowChoice::Clear => "notes.row_clear",
+                },
                 NoteAction::Reshape => "notes.reshape",
             },
             Self::Timing(None) => "notes.timing_off",
@@ -819,6 +835,8 @@ impl ActionId {
                 NoteAction::StretchShorter => "faster squeeze scale half time",
                 NoteAction::EditLane => "sustain bend modulation move timing keyboard",
                 NoteAction::Quantise => "quantize timing tidy",
+                NoteAction::Tidy => "clean doubled double short stray mistakes",
+                NoteAction::Row(_) => "drum turn rotate shift repeat empty pattern",
                 NoteAction::Reshape => "transform change tools",
                 NoteAction::OpenUp | NoteAction::MarkCrowded => "muddy voicing low interval",
             },
@@ -986,7 +1004,9 @@ impl ActionId {
                 | NoteAction::ClearMoves
                 | NoteAction::Reshape
                 | NoteAction::OpenUp
-                | NoteAction::MarkCrowded => {
+                | NoteAction::MarkCrowded
+                | NoteAction::Tidy
+                | NoteAction::Row(_) => {
                     return None;
                 }
             },
@@ -1157,6 +1177,7 @@ impl Keys {
             Key::Escape => " Esc",
             Key::Backspace => "⌫",
             Key::Delete => "⌦",
+            Key::F10 => " F10",
             Key::Character(letter) => &letter.to_uppercase().to_string(),
         };
         format!("{}⌘{name}", if shift { "⇧" } else { "" })
@@ -1495,9 +1516,16 @@ mod tests {
             "notes.to_key",
             "notes.open_up",
             "notes.mark_crowded",
+            "notes.tidy",
             "notes.louder",
             "notes.quieter",
             "notes.quantise",
+            "notes.row_earlier",
+            "notes.row_later",
+            "notes.row_fill_2",
+            "notes.row_fill_4",
+            "notes.row_fill_8",
+            "notes.row_clear",
             "notes.timing_off",
             "notes.timing_50",
             "notes.timing_75",

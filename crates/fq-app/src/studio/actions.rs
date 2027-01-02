@@ -332,6 +332,8 @@ fn note_name(action: NoteAction) -> &'static str {
         NoteAction::Reshape => "Reshape",
         NoteAction::OpenUp => "Open up low notes",
         NoteAction::MarkCrowded => "Mark crowded low notes",
+        NoteAction::Row(choice) => choice.name_in_find(),
+        NoteAction::Tidy => "Tidy up notes…",
     }
 }
 
@@ -790,7 +792,10 @@ impl<O: Output> Studio<O> {
                 let roll = self.roll();
                 let reason = match action {
                     _ if !roll.has_clip() => CHOOSE_CLIP,
-                    NoteAction::ChooseAll | NoteAction::Quantise | NoteAction::Reshape => NO_NOTES,
+                    NoteAction::ChooseAll
+                    | NoteAction::Quantise
+                    | NoteAction::Reshape
+                    | NoteAction::Tidy => NO_NOTES,
                     NoteAction::Paste => "Copy a note first.",
                     NoteAction::SwitchOff => CHOOSE,
                     NoteAction::Join if roll.is_drums() => "Hits have no length to join.",
@@ -813,6 +818,10 @@ impl<O: Output> Studio<O> {
                     }
                     NoteAction::OctaveUp => "They cannot go any higher.",
                     NoteAction::OctaveDown => "They cannot go any lower.",
+                    NoteAction::Row(_) if !roll.shows_steps() => {
+                        "Show the steps of a drum track first."
+                    }
+                    NoteAction::Row(_) => "That row has no hits.",
                     _ => CHOOSE,
                 };
                 (roll.can(action), reason)
@@ -1200,6 +1209,10 @@ impl<O: Output> Studio<O> {
         let fields = [
             self.tracks.list.field(),
             self.ids.length_field,
+            self.info.boxes[0],
+            self.info.boxes[1],
+            self.info.boxes[2],
+            self.info.boxes[3],
             self.ids.position_field,
             self.instruments.field(),
         ];
@@ -1401,6 +1414,10 @@ impl<O: Output> Studio<O> {
             ActionId::Note(NoteAction::Reshape) => {
                 self.reveal_panel(NOTES, false);
                 self.toggle_reshape();
+            }
+            ActionId::Note(NoteAction::Tidy) => {
+                self.show_panel(NOTES, false);
+                self.start_tidying();
             }
             ActionId::Reshape(kind) => {
                 self.reveal_panel(NOTES, false);
