@@ -390,7 +390,7 @@ impl Shown {
             let graph = tree.get_mut::<Graph>(*id);
             let graph = graph.expect("this widget is a picture");
             changed |= if travel {
-                graph.travel_to(color, drawing, points)
+                graph.travel_to(color, drawing, points, picture.travel_time())
             } else {
                 graph.show(color, drawing, points)
             };
@@ -1092,6 +1092,7 @@ impl SoundPanel {
     /// Nothing travels from what was shown before, as for another song.
     pub fn forget_shown(&mut self) {
         self.on_cards = OnCards::default();
+        self.reflow.forget();
     }
 
     /// Slides the cards that have changed places. Call it after each layout. `song` is

@@ -377,6 +377,11 @@ impl TrackList {
         self.show_arrows(tree);
     }
 
+    /// Nothing slides from what was shown before, as for another song.
+    pub fn forget_shown(&mut self) {
+        self.reflow.forget();
+    }
+
     /// Slides the rows whose tracks have changed places. Call it after each layout.
     pub fn follow(&mut self, tree: &mut Tree, song: SongId) {
         let is_shown = self.is_shown(tree);

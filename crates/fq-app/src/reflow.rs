@@ -22,6 +22,11 @@ impl<K, C> Default for Reflow<K, C> {
 }
 
 impl<K: PartialEq, C: PartialEq> Reflow<K, C> {
+    /// What shows next is something else, even if it looks like the same.
+    pub fn forget(&mut self) {
+        self.context = None;
+    }
+
     /// Call after each layout with what shows, in order. `None` if none of it does.
     pub fn follow(&mut self, tree: &mut Tree, context: Option<C>, things: Vec<(K, Vec<WidgetId>)>) {
         let things: Vec<_> = things

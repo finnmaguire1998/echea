@@ -264,13 +264,15 @@ impl Graph {
     }
 
     /// The same, but the picture bends to the new one from what is drawn, if things may
-    /// move. A part with no match is there at once.
-    pub fn travel_to(&mut self, track: u8, drawing: Drawing, points: Vec<Point>) -> bool {
+    /// move. It takes `time`, and a part with no match is there at once.
+    pub fn travel_to(
+        &mut self,
+        track: u8,
+        drawing: Drawing,
+        points: Vec<Point>,
+        time: Duration,
+    ) -> bool {
         let drawn = self.drawn.borrow().clone();
-        let time = match drawing {
-            Drawing::Wave(_) => motion::BEND,
-            _ => motion::TRAVEL,
-        };
         let changed = self.show(track, drawing, points);
         if changed {
             self.travel = self.travel.wrapping_add(1);
@@ -823,10 +825,12 @@ mod tests {
             .unwrap()
             .show(0, line(0.0), vec![point([0.0, 0.0])]);
         drawn_at(&mut f, id, start);
-        f.tree
-            .get_mut::<Graph>(id)
-            .unwrap()
-            .travel_to(0, line(1.0), vec![point([0.0, 1.0])]);
+        f.tree.get_mut::<Graph>(id).unwrap().travel_to(
+            0,
+            line(1.0),
+            vec![point([0.0, 1.0])],
+            motion::TRAVEL,
+        );
         assert_eq!(drawn_at(&mut f, id, start), (line(0.0), vec![[0.0, 0.0]]));
         let halfway = drawn_at(&mut f, id, start + motion::TRAVEL / 2);
         assert_eq!(halfway, (line(0.875), vec![[0.0, 0.875]]));
@@ -837,6 +841,7 @@ mod tests {
             0,
             Drawing::Bars(vec![[0.5, 0.5]]),
             Vec::new(),
+            motion::TRAVEL,
         );
         let bars = drawn_at(&mut f, id, start + motion::TRAVEL);
         assert_eq!(bars.0, Drawing::Bars(vec![[0.5, 0.5]]));

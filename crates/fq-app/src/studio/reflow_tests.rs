@@ -181,3 +181,15 @@ fn without_full_motion_the_panel_is_there_at_once() {
     draw_at(&mut t, start);
     assert!(t.studio.tree.rect(song).x < open);
 }
+
+#[test]
+fn opening_a_copy_of_the_song_slides_no_rows() {
+    let (mut t, start) = moving(Test::with_three());
+    let copy = t.studio.song().clone();
+    t.use_menu(0, Choice::Down);
+    draw_at(&mut t, start);
+    draw_at(&mut t, start + TIME);
+    assert!(t.studio.replace_song(Some(copy), &mut t.text));
+    draw_at(&mut t, start + TIME);
+    assert_eq!(rows(&t), [0.0; 3]);
+}

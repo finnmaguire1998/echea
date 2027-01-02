@@ -1,8 +1,9 @@
 //! Adds and shapes effects as a person would.
 
 use fq_devices::{echo, effect_presets::effect_presets, filter, reverb, utility};
+use fq_gfx::{Color, Primitive, Scene};
 use fq_model::{Chain, ControlId, DeviceId, Effect, Pad, PadInfo, Song, Track};
-use fq_ui::{dial::Dial, tree::Key};
+use fq_ui::{dial::Dial, tree::Key, tree::Motion};
 
 mod copy_tests;
 
@@ -1564,4 +1565,90 @@ fn draw_in(t: &mut Test, now: std::time::Instant) {
     t.studio.set_time(now);
     t.studio.layout(t.size, &mut t.text);
     t.studio.paint(&mut Scene::default());
+}
+
+#[test]
+fn an_effects_dials_travel_when_several_change_at_once() {
+    let (mut t, start) = moving_cards();
+    let effect = t.studio.sound_panel.chosen().expect("an echo is chosen");
+    let hands = |t: &mut Test, after: u64| {
+        draw_in(t, start + std::time::Duration::from_millis(after));
+        let dials = t.controls().into_iter();
+        let dials = dials
+            .filter(|(id, _)| t.is_visible(*id))
+            .collect::<Vec<_>>();
+        let dials = dials.into_iter();
+        let hands = dials.filter_map(|(id, _)| Some(t.studio.tree.get::<Dial>(id)?.hand()));
+        hands.collect::<Vec<_>>()
+    };
+    let before = hands(&mut t, 0);
+    for (control, value) in [(echo::REPEATS, 80.0), (echo::AMOUNT, 90.0)] {
+        let control = ControlId(control.0);
+        // Both at once, so that the card is shown them together.
+        let command = Command::SetControl(effect, control, Some(value));
+        t.studio.history.apply(command).expect("it fits");
+    }
+    t.studio.show_song();
+    assert_eq!(hands(&mut t, 0), before);
+    assert_ne!(hands(&mut t, 250), before);
+}
+
+#[test]
+fn the_outline_of_add_effect_goes_with_its_button() {
+    let (mut t, start) = moving_cards();
+    // In a low window the button follows the last card.
+    t.size = Size::new(1280.0, 512.0);
+    draw_in(&mut t, start);
+    let [_, add] = t.studio.sound_panel.add_panel();
+    let outline = |t: &mut Test| {
+        let mut scene = Scene::default();
+        t.studio.paint(&mut scene);
+        let center = t.studio.tree.rect(add).x + t.studio.tree.drawn_offset(add)[0];
+        let center = center + t.studio.tree.rect(add).w / 2.0;
+        scene.items().find_map(|(item, _)| match item {
+            Primitive::Quad {
+                rect, fill, border, ..
+            } if *fill == Color::TRANSPARENT
+                && *border == 1.0
+                && rect.x < center
+                && center < rect.x + rect.w
+                && rect.h > 100.0 =>
+            {
+                Some(rect.x - t.studio.tree.rect(add).x - t.studio.tree.drawn_offset(add)[0])
+            }
+            _ => None,
+        })
+    };
+    let at_rest = outline(&mut t).expect("it has an outline");
+    let first = t.ids_in_row()[0];
+    t.studio.apply(Command::RemoveEffect(first));
+    draw_in(&mut t, start);
+    assert!(t.studio.tree.drawn_offset(add)[0] > 0.0);
+    assert_eq!(outline(&mut t), Some(at_rest));
+}
+
+#[test]
+fn a_panel_of_the_synth_makes_room_when_added_removed_and_brought_back() {
+    let (mut t, start) = moving_cards();
+    let slide = crate::synth_panels::Panel::Slide;
+    let echo = t.studio.sound_panel.card(0);
+    let settled = |t: &mut Test, n: u32| {
+        draw_in(t, start + std::time::Duration::from_millis(220) * n);
+    };
+    let moves = |t: &Test| t.studio.tree.drawn_offset(echo)[0] != 0.0;
+    t.studio.run(ActionId::AddPanel(slide), false, &mut t.text);
+    settled(&mut t, 0);
+    let panel = t.studio.sound_panel.synth().panel(slide).card;
+    assert_eq!(t.studio.tree.drawn_opacity(panel), 0.0);
+    assert!(moves(&t), "the echo makes room");
+    settled(&mut t, 1);
+    assert!(!moves(&t));
+    t.undo();
+    settled(&mut t, 1);
+    assert!(moves(&t), "the echo closes the gap");
+    settled(&mut t, 2);
+    t.studio.run(ActionId::Redo, false, &mut t.text);
+    settled(&mut t, 2);
+    assert_eq!(t.studio.tree.drawn_opacity(panel), 0.0);
+    assert!(moves(&t));
 }

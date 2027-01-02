@@ -5,6 +5,7 @@
 //! (see [`synth_panels::view`](crate::synth_panels::view)).
 
 use std::f32::consts::TAU;
+use std::time::Duration;
 
 use fq_devices::{
     arpeggiator::{self, Order},
@@ -151,6 +152,14 @@ pub type Values<'a> = &'a dyn Fn(ParameterId) -> f32;
 pub type Find<'a> = &'a dyn Fn(ParameterId) -> Option<&'a ParameterDescriptor>;
 
 impl Picture {
+    /// How long it takes to travel to another sound. A wave bends more slowly.
+    pub fn travel_time(self) -> Duration {
+        match self {
+            Self::Wave(_) => fq_ui::BEND,
+            _ => fq_ui::TRAVEL,
+        }
+    }
+
     /// Words for people who cannot see it, and what is written below it.
     pub fn words(self) -> (&'static str, [&'static str; 2]) {
         match self {

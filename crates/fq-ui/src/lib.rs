@@ -33,4 +33,4 @@ pub mod tree;
 /// Describes widgets to screen readers.
 pub use accesskit;
 
-pub use motion::{REFLOW, progress};
+pub use motion::{BEND, REFLOW, TRAVEL, progress};

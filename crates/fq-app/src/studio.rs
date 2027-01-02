@@ -1866,6 +1866,7 @@ impl<O: Output> Studio<O> {
         // It may have an effect with the same id, whose picture is of the old song.
         self.sound_panel.choose(None);
         self.sound_panel.forget_shown();
+        self.tracks.list.forget_shown();
         self.copied_effects.clear();
         self.sound_panel.can_paste = false;
         self.sound_panel.rest_levels(&mut self.tree);

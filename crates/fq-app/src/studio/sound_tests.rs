@@ -690,3 +690,48 @@ fn reduced_motion_turns_no_dial_bit_by_bit() {
     assert_ne!(there, before);
     assert_eq!(hands(&mut t, start + AFTER_TRAVEL), there);
 }
+
+#[test]
+fn redo_turns_the_dials_again() {
+    let (mut t, start, before) = moving_dials();
+    t.choose_preset(3);
+    hands(&mut t, start);
+    let after = hands(&mut t, start + AFTER_TRAVEL);
+    t.undo();
+    hands(&mut t, start + AFTER_TRAVEL);
+    assert_eq!(hands(&mut t, start + AFTER_TRAVEL * 2), before);
+    t.studio.run(ActionId::Redo, false, &mut t.text);
+    assert_eq!(hands(&mut t, start + AFTER_TRAVEL * 2), before);
+    assert_eq!(hands(&mut t, start + AFTER_TRAVEL * 3), after);
+}
+
+#[test]
+fn opening_a_copy_of_the_song_turns_no_dial_bit_by_bit() {
+    let (mut t, start, before) = moving_dials();
+    let copy = t.studio.song().clone();
+    t.choose_preset(3);
+    hands(&mut t, start);
+    hands(&mut t, start + AFTER_TRAVEL);
+    assert!(t.studio.replace_song(Some(copy), &mut t.text));
+    assert_eq!(hands(&mut t, start + AFTER_TRAVEL), before);
+}
+
+#[test]
+fn a_wave_that_changes_shape_bends_for_longer_than_a_dial_turns() {
+    let (mut t, start, _) = moving_dials();
+    let frame = |t: &mut Test, after: u64| {
+        t.studio
+            .set_time(start + std::time::Duration::from_millis(after));
+        t.studio.layout(t.size, &mut t.text);
+        let mut scene = Scene::default();
+        t.studio.paint(&mut scene);
+        format!("{scene:?}")
+    };
+    let wave = t.studio.sound_panel.synth().core.waves[0].list;
+    t.choose(wave, 3);
+    frame(&mut t, 0);
+    let late = frame(&mut t, 260);
+    let there = frame(&mut t, 300);
+    assert_ne!(late, there, "it is still bending after 250 ms");
+    assert_eq!(frame(&mut t, 400), there);
+}
