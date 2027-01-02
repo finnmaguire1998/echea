@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 mod arrange;
+mod arrange_sound;
 mod change_key;
 mod clip;
 mod effect;
@@ -18,6 +19,7 @@ mod pad;
 mod recorded;
 mod sorted;
 mod sound;
+mod sound_clip;
 mod timing;
 mod track;
 mod zone;
@@ -29,6 +31,7 @@ use std::ops::Range;
 use fq_time::{TICKS_PER_QUARTER, Tempo};
 
 pub use arrange::{Placed, What};
+pub use arrange_sound::{PlacedSound, WhatSound};
 pub use change_key::{OutOfRange, change_key, semitones};
 pub use clip::{Clip, ClipId, ClipTimes, LoopRange, Pass};
 pub use effect::Effect;
@@ -39,6 +42,7 @@ pub use note_moves::{NoteMoveKind, NoteMoves};
 pub use pad::{Pad, PadId, PadInfo};
 pub use recorded::{Recorded, Recording};
 pub use sound::{ControlId, DeviceId, PresetId, Sound};
+pub use sound_clip::{SoundClip, SoundTimes};
 pub use timing::{Timing, quantised, quantised_among};
 pub use track::{Instrument, Track, TrackId, TrackInfo};
 pub use zone::{SoundFile, Zone};
@@ -118,9 +122,15 @@ pub enum Command {
     /// Adds a clip under an id from [`Song::new_clip_id`], or puts back one that was
     /// removed, with its notes. [`Song::place`] makes room for it.
     AddClip(TrackId, ClipId, Box<Clip>),
+    /// Removes a clip of notes or of sound.
     RemoveClip(ClipId),
     /// Moves or trims a clip, which can also go to another track.
     ChangeClip(ClipId, TrackId, ClipTimes),
+    /// Adds a clip of sound to a sound track under an id from [`Song::new_clip_id`], or puts
+    /// back one that was removed. [`Song::place_all`] makes room for it.
+    AddSoundClip(TrackId, ClipId, Box<SoundClip>),
+    /// Moves or trims a clip of sound, which can also go to another sound track.
+    ChangeSoundClip(ClipId, TrackId, SoundTimes),
     /// Replaces everything that a control does in this part of a clip's content. After it, the
     /// control goes back to the value that it had there.
     SetMoves(ClipId, MoveKind, Range<i64>, Vec<(i64, i16)>),
@@ -200,6 +210,12 @@ pub enum EditError {
     TooManyEffects,
     /// A clip or loop is too short, or outside the song.
     BadTimes,
+    /// A track holds notes or sound, and not both. Only one with notes has an instrument.
+    NotesOrSound,
+    /// The place of a clip of sound, or the part of the file that it plays, is not allowed.
+    BadSoundClip,
+    /// A file on the timeline is longer than [`Song::LONGEST_SOUND`].
+    SoundTooLong,
     /// Another clip on the track is in the way.
     ClipOverlap,
     /// The song already has [`Song::MOST_CLIPS`].
@@ -230,7 +246,7 @@ pub enum EditError {
     BadZone,
     /// An instrument has no recordings, too many, or one that is not allowed.
     BadRecording,
-    /// The song already has [`Song::MOST_SOUND`].
+    /// The song already has [`Song::MOST_SOUND`], or [`Song::MOST_TIMELINE_SOUND`].
     TooMuchSound,
     /// The song already has [`Song::MOST_SOUND_FILES`].
     TooManySounds,
@@ -265,6 +281,9 @@ impl fmt::Display for EditError {
             Self::TooManyEffects => "the track has no room for more effects",
             Self::TooManyEchoesAndReverbs => "the song has no room for more echoes and reverbs",
             Self::BadTimes => "the clip or loop is too short, or outside the song",
+            Self::NotesOrSound => "a track holds notes or sound, and not both",
+            Self::BadSoundClip => "a clip cannot play that part of a sound there",
+            Self::SoundTooLong => "a sound in the song can last 10 minutes at most",
             Self::ClipOverlap => "another clip is in the way",
             Self::TooManyClips => "the song has no room for more clips",
             Self::TooMuchToPlay => "the clips would repeat too many notes",
@@ -370,6 +389,11 @@ impl Song {
     pub const MOST_TRACKS: usize = 16;
     /// 15 minutes at 48,000 samples a second, counting each file once.
     pub const MOST_SOUND: u64 = 43_200_000;
+    /// The most samples in a file on the timeline: 10 minutes at 48,000 a second.
+    pub const LONGEST_SOUND: u64 = 28_800_000;
+    /// The most samples on the timeline: 30 minutes at 48,000 a second, counting each file
+    /// once. What instruments play has room of its own: see [`MOST_SOUND`](Self::MOST_SOUND).
+    pub const MOST_TIMELINE_SOUND: u64 = 86_400_000;
     /// Counting each file once. The app keeps every one of them open, and a Mac lets it open
     /// only 256 files. This leaves half of them for everything else.
     pub const MOST_SOUND_FILES: usize = 128;
@@ -422,11 +446,13 @@ impl Song {
         self.loop_range.length
     }
 
-    /// Where the last clip ends. 0 without clips.
+    /// Where the last clip ends, of notes or of sound. 0 without clips.
     pub fn end(&self) -> i64 {
         // The last clip of a track is also the last to end.
-        let last = self.tracks.iter().filter_map(|(_, t)| t.clips.last());
-        last.map(|(_, clip)| clip.times.end()).max().unwrap_or(0)
+        let tracks = || self.tracks.iter().map(|(_, track)| track);
+        let notes = tracks().filter_map(|t| Some(t.clips.last()?.1.times.end()));
+        let sounds = tracks().filter_map(|t| Some(t.sound_clips.last()?.1.whole_end(self.tempo)));
+        notes.chain(sounds).max().unwrap_or(0)
     }
 
     /// Every track, from top to bottom. There is always at least one.
@@ -459,9 +485,12 @@ impl Song {
         notes.min((heard / clip.times.pass_count()) as usize)
     }
 
-    /// The track that a clip is in.
+    /// The track that a clip is in, of notes or of sound.
     pub fn track_of(&self, clip: ClipId) -> Option<TrackId> {
-        Some(self.tracks[self.find_clip(clip)?.0].0)
+        let found = self
+            .find_clip(clip)
+            .or_else(|| self.find_sound_clip(clip))?;
+        Some(self.tracks[found.0].0)
     }
 
     /// What an instrument or effect is set to.
@@ -499,6 +528,7 @@ impl Song {
         let mut seen = BTreeSet::new();
         let recordings = self.recordings().map(|recording| &recording.sound);
         let sounds = self.zone_files().chain(recordings);
+        let sounds = sounds.chain(self.timeline_files());
         sounds.filter(move |sound| seen.insert(&sound.file))
     }
 
@@ -665,6 +695,9 @@ impl Song {
             }
             Command::AddClip(track, id, clip) => {
                 let track = self.index_of(track)?;
+                if self.tracks[track].1.is_sound() {
+                    return Err(EditError::NotesOrSound);
+                }
                 let new = [(id, *clip)];
                 let next = self.check_clips(&new)?;
                 let [(id, clip)] = new;
@@ -675,8 +708,14 @@ impl Song {
                 self.tracks[track].1.insert_clip(id, clip);
                 Command::RemoveClip(id)
             }
+            Command::AddSoundClip(track, id, clip) => self.add_sound_clip(track, id, *clip)?,
+            Command::ChangeSoundClip(id, track, times) => {
+                self.change_sound_clip(id, track, times)?
+            }
             Command::RemoveClip(id) => {
-                let (track, place) = self.find_clip(id).ok_or(EditError::MissingClip)?;
+                let Some((track, place)) = self.find_clip(id) else {
+                    return self.remove_sound_clip(id);
+                };
                 let (track, from) = &mut self.tracks[track];
                 let (id, clip) = from.clips.remove(place);
                 for (note, _) in clip.notes() {
@@ -687,6 +726,9 @@ impl Song {
             Command::ChangeClip(id, track, times) => {
                 let (from, place) = self.find_clip(id).ok_or(EditError::MissingClip)?;
                 let to = self.index_of(track)?;
+                if self.tracks[to].1.is_sound() {
+                    return Err(EditError::NotesOrSound);
+                }
                 if !times.are_allowed() {
                     return Err(EditError::BadTimes);
                 }
@@ -826,6 +868,7 @@ impl Song {
         if !track::is_good_kind(&track.kind) {
             return Err(EditError::BadDevice);
         }
+        track.check_kind()?;
         for (_, effect) in &track.effects {
             effect.check()?;
         }
@@ -849,9 +892,15 @@ impl Song {
         if pairs.any(|pair| pair[0].1.times.overlap(&pair[1].1.times)) {
             return Err(EditError::ClipOverlap);
         }
+        // Only one of these has any, so they cannot have an id in common.
+        let next_sound = self.check_sound_clips(&track.sound_clips)?;
+        let mut pairs = track.sound_clips.windows(2);
+        if pairs.any(|pair| pair[0].1.times.start == pair[1].1.times.start) {
+            return Err(EditError::ClipOverlap);
+        }
         self.start_ids_at(
             TrackId(next_track),
-            next_clip,
+            next_clip.max(next_sound),
             next_note,
             DeviceId(next_device),
         );
@@ -881,6 +930,9 @@ impl Song {
             return Err(EditError::BadDevice);
         }
         let track = &self.tracks[place].1;
+        if track.is_sound() || new.kind == Track::SOUND {
+            return Err(EditError::NotesOrSound);
+        }
         // Only a drum rack has pads, and they must not be lost.
         if !track.pads.is_empty() && new.kind != Track::RACK {
             return Err(EditError::BadPad);
@@ -1016,11 +1068,10 @@ impl Song {
     /// Whether these clips could all join the song, wherever they are. Returns the ids
     /// that the next clip and note may have.
     fn check_clips(&self, clips: &[(ClipId, Clip)]) -> Result<(ClipId, NoteId), EditError> {
-        let count: usize = self.tracks.iter().map(|(_, t)| t.clips.len()).sum();
-        if count + clips.len() > Self::MOST_CLIPS {
+        if self.clip_count() + clips.len() > Self::MOST_CLIPS {
             return Err(EditError::TooManyClips);
         }
-        let mut clip_ids: BTreeSet<_> = self.all_clips().map(|(id, _)| *id).collect();
+        let mut clip_ids: BTreeSet<_> = self.clip_ids().collect();
         let mut note_ids = BTreeSet::new();
         let (mut next_clip, mut next_note) = (0, 0);
         let next = |id: u64| id.checked_add(1).ok_or(EditError::OutOfRange);
@@ -1070,12 +1121,15 @@ impl Song {
         let others = tracks.filter(|track| Some(track.instrument_id) != except);
         let recorded = others.filter_map(|t| t.recorded.as_deref()).chain(recorded);
         let recordings = recorded.flat_map(|recorded| &recorded.recordings);
-        zone::check_total(zones.map(|zone| &zone.sound), recordings)
+        let timeline = self.timeline_files();
+        zone::check_total(zones.map(|zone| &zone.sound), recordings, timeline)
     }
 
     /// The zone of an instrument, wherever it is.
     fn zone_mut(&mut self, device: DeviceId) -> Result<&mut Option<Zone>, EditError> {
-        let mut found = self.tracks.iter_mut().flat_map(|(_, track)| {
+        // A sound track has no instrument.
+        let tracks = self.tracks.iter_mut().map(|(_, track)| track);
+        let mut found = tracks.filter(|t| !t.is_sound()).flat_map(|track| {
             let pads = track.pads.iter_mut();
             let pads = pads.map(|(_, pad)| (pad.instrument_id, &mut pad.zone));
             std::iter::once((track.instrument_id, &mut track.zone)).chain(pads)
@@ -1148,7 +1202,7 @@ impl Song {
             return Ok(&mut self.row_mut(chain)?[place].1.sound);
         }
         for (_, track) in &mut self.tracks {
-            if track.instrument_id == id {
+            if track.instrument_id == id && !track.is_sound() {
                 return Ok(&mut track.sound);
             }
             if let Some((_, pad)) = track.pads.iter_mut().find(|(_, p)| p.instrument_id == id) {
@@ -2046,7 +2100,36 @@ pub(crate) mod tests {
         let pads: Vec<_> = track.pads().map(|(id, _)| id).collect();
         let pad = pads.get(below(pads.len() as u64 + 1) as usize).copied();
         let pad = pad.unwrap_or(song.new_pad_id());
-        match below(50) {
+        let on_sound = song.tracks().filter(|(_, track)| track.is_sound());
+        let sound_track = on_sound.last().map_or(id, |(id, _)| id);
+        let sounds: Vec<_> = song.tracks().flat_map(|(_, t)| t.sound_clips()).collect();
+        let sound = sounds.get(below(sounds.len() as u64 + 1) as usize);
+        let sound = sound.map_or(song.new_clip_id(), |(id, _)| *id);
+        // Some are refused, because another starts there or the track has notes.
+        let sound_times = SoundTimes {
+            start: below(16) as i64 * STEP,
+            from: below(3) * 20_000,
+            length: 10_000 + below(3) * 20_000,
+        };
+        match below(58) {
+            50 | 51 => {
+                let track =
+                    Track::new(song.new_track_info(), song.new_device_id()).with_kind(Track::SOUND);
+                Command::AddTrack(song.new_track_id(), place, Box::new(track))
+            }
+            52 | 53 => {
+                let clip = SoundClip {
+                    sound: zone::tests::sound(below(4), 60_000),
+                    times: sound_times,
+                };
+                let to = [id, sound_track][below(2) as usize];
+                Command::AddSoundClip(to, song.new_clip_id(), Box::new(clip))
+            }
+            54 => Command::RemoveClip(sound),
+            55..58 => {
+                let to = [id, sound_track][below(2) as usize];
+                Command::ChangeSoundClip(sound, to, sound_times)
+            }
             38 | 39 => {
                 // Some are refused: a bad type, an id in use, or pads that would be lost.
                 let kinds = [Track::SYNTH, "freequency.drum-kit", Track::RACK, ""];
@@ -2190,6 +2273,7 @@ pub(crate) mod tests {
     fn undoing_random_edits_restores_the_song() {
         let mut below = random_numbers(0x2545_F491_4F6C_DD1D);
         let (mut pad_edits, mut moves, mut in_notes, mut timings) = (0, 0, 0, 0);
+        let mut sound_edits = 0;
         for _ in 0..50 {
             let mut song = Song::default();
             add(&mut song, note(60, 0, 4)).unwrap();
@@ -2208,6 +2292,7 @@ pub(crate) mod tests {
                     done,
                     Ok(Command::SetNoteMoves(..) | Command::AddMovingNote(..))
                 ));
+                sound_edits += usize::from(matches!(done, Ok(Command::ChangeSoundClip(..))));
                 undo.extend(done);
             }
             assert!(undo.len() > 50, "too few edits were accepted to mean much");
@@ -2218,6 +2303,7 @@ pub(crate) mod tests {
         }
         assert!(pad_edits > 100 && moves > 100, "{pad_edits} {moves}");
         assert!(in_notes > 100 && timings > 100, "{in_notes} {timings}");
+        assert!(sound_edits > 50, "{sound_edits}");
     }
 
     #[test]
