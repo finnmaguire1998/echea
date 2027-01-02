@@ -301,7 +301,7 @@ impl<O: Output> Studio<O> {
                 .push_back((take.pass, Recorded::Note(recorded)));
         }
         // A whole take has passed all of its bars.
-        self.replace_passed(whole.then_some(i64::MAX));
+        self.replace_passed(whole.then_some(i64::MAX), true);
         self.stop_replacing();
         self.live.recorder.end_take(now_nanos());
         let window = take.start..take.start + take.length;

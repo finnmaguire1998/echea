@@ -189,3 +189,36 @@ fn a_note_held_across_the_loop_end_still_leaves_one_undo_for_each_time_round() {
     assert!(t.undo());
     assert_eq!(t.studio.song().notes().collect::<Vec<_>>(), before);
 }
+
+/// Plays over old notes, then holds a key from step 30 for this many steps, and stops with
+/// the key down or after letting it go. Returns the pitches that are left.
+fn held_over_the_loop_end(steps: usize, lifted: bool) -> Vec<u8> {
+    let mut t = replacing(&[2, 8, 29]);
+    t.shortcut('r');
+    t.wait(6 * STEP);
+    t.tap('a');
+    t.wait(22 * STEP);
+    t.play('s');
+    t.wait(steps * STEP);
+    if lifted {
+        t.lift('s');
+        t.wait(2 * STEP);
+    }
+    t.shortcut('r');
+    t.wait(STEP);
+    t.lift('s');
+    t.wait(STEP);
+    let mut pitches: Vec<u8> = t.pitches_and_steps().iter().map(|note| note.0).collect();
+    pitches.sort_unstable();
+    pitches
+}
+
+#[test]
+fn old_notes_go_when_recording_stops_with_a_key_held_over_the_loop_end() {
+    assert_eq!(held_over_the_loop_end(12, false), [48, 50]);
+}
+
+#[test]
+fn old_notes_go_after_a_key_held_for_more_than_half_the_loop() {
+    assert_eq!(held_over_the_loop_end(22, true), [48, 50]);
+}

@@ -551,7 +551,7 @@ impl<O: Output> Studio<O> {
                     let rubs = match played {
                         Played::Note { note, place } => self.live.rub.played(track, note, place),
                         Played::Stopped { place } => {
-                            self.replace_passed(Some(place.total));
+                            self.replace_passed(Some(place.total), true);
                             self.live.replacing.interrupt();
                             self.rubbing_stopped_at(place.total);
                             false
@@ -598,7 +598,7 @@ impl<O: Output> Studio<O> {
         self.live.recorder.catch_up(now_nanos());
         self.take_finished();
         // Before new notes are added, so that an old one cannot cut a new one short.
-        let replaced = self.replace_passed(None);
+        let replaced = self.replace_passed(None, false);
         let rubbed = self.rub_out();
         let changed = self.add_finished();
         // Once its notes are in, a take that has ended is done with.

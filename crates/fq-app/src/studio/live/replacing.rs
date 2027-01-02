@@ -20,6 +20,9 @@ struct Passing {
     tick: i64,
     /// The same place in ticks since Play.
     total: i64,
+    /// Where the playhead was at the last look, in the song and in ticks since Play. Notes
+    /// can wait to be removed, so this goes on ahead of the two above.
+    seen: (i64, i64),
     /// Where the first new note was.
     from: i64,
     /// The undo step that takes what goes here.
@@ -130,6 +133,7 @@ impl<O: Output> Studio<O> {
             track,
             tick,
             total,
+            seen: (tick, total),
             from: total,
             pass,
             end,
@@ -138,8 +142,9 @@ impl<O: Output> Studio<O> {
     }
 
     /// Takes out the old notes that the playhead has passed, up to `total` ticks since Play,
-    /// or else to where it is. Returns whether the song changed.
-    pub(super) fn replace_passed(&mut self, total: Option<i64>) -> bool {
+    /// or else to where it is. `last` means that there is no later time, so nothing waits.
+    /// Returns whether the song changed.
+    pub(super) fn replace_passed(&mut self, total: Option<i64>, last: bool) -> bool {
         // A note must not go from under a drag.
         if self.live.replacing.tracks.is_empty() || self.is_dragging() {
             return false;
@@ -158,18 +163,20 @@ impl<O: Output> Studio<O> {
                 commands.extend(self.old_removals(passing.track, std::slice::from_ref(&just)));
                 changed |= self.replace_with(passing.pass, &commands);
             }
-            let end = total.unwrap_or_else(|| {
-                let ahead = place.map_or(0, |place| forward(passing.tick, place, repeat));
+            if let Some(place) = place {
+                let ahead = forward(passing.seen.0, place, repeat);
                 // Far ahead means that the playhead is in fact a little behind.
-                let is_behind = repeat.on && ahead > repeat.length / 2;
-                passing.total + if is_behind { 0 } else { ahead.max(0) }
-            });
+                if ahead > 0 && !(repeat.on && ahead > repeat.length / 2) {
+                    passing.seen = (place, passing.seen.1 + ahead);
+                }
+            }
+            let end = total.unwrap_or(passing.seen.1);
             // Once round the loop, only new notes are left.
             let once = repeat.on.then(|| passing.from + repeat.length);
             let end = end.min(passing.end.or(once).unwrap_or(i64::MAX));
             // The next time round is a new undo step, so it waits until every note of the one
-            // before is in the song. At the end, nothing waits.
-            while end > passing.total && (total.is_some() || !self.waits_for_notes(passing.pass)) {
+            // before is in the song.
+            while end > passing.total && (last || !self.waits_for_notes(passing.pass)) {
                 // One time round at a go.
                 let loop_end = repeat.start + repeat.length;
                 let mut ticks = end - passing.total;
@@ -228,7 +235,7 @@ impl<O: Output> Studio<O> {
 
     /// Recording is over.
     pub(super) fn stop_replacing(&mut self) {
-        self.replace_passed(None);
+        self.replace_passed(None, true);
         self.live.replacing.forget();
         self.sound.set_replacing(false);
     }
