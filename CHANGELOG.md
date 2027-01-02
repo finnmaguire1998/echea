@@ -13,6 +13,7 @@ The first version. It runs on macOS.
 - Fold a track's row, or make it taller to see the tune.
 - Every edit is kept, so the app can offer your changes back after a crash. The last 10 saves are kept too.
 - Export a whole song as a stereo WAV file, 24-bit at 48 kHz.
+- After an export, see how loud the song is and how high its highest peak is.
 - Export only the loop, or from one bar to another.
 - Export again with the same settings, with the next number on the name.
 - The Mac stays awake while exporting, recording or downloading a sound pack.
@@ -27,6 +28,7 @@ The first version. It runs on macOS.
 - Open packs of recorded instruments from a pack file.
 - Echo, filter, tone, reverb and utility effects.
 - Crush and Drive effects, for crunch and grit.
+- An arpeggiator for synth tracks, which plays a held chord one note at a time.
 - Hold an echo, give each side its own time, and make the repeats waver.
 - Try sounds from the list, then keep one or go back.
 

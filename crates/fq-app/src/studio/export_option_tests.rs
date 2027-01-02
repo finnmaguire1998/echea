@@ -103,7 +103,11 @@ fn the_loop_is_exported_exactly_and_rings_out_when_ticked() {
     let name = t.export_part(folder.join("Loop.wav"));
     assert_eq!(name, "Untitled bars 1 to 2.wav");
     assert_eq!(samples(folder.join("Loop.wav")), 192_000);
-    assert_eq!(t.status(), "Exported. The sound lasts 4 seconds.");
+    let said = t.status();
+    assert!(
+        said.starts_with("Exported. The sound lasts 4 seconds."),
+        "{said}"
+    );
     t.choose_part(FADE);
     assert_eq!(t.part_ticked(), [THE_LOOP, FADE]);
     t.export_part(folder.join("Faded.wav"));
