@@ -61,7 +61,7 @@ export const tables = [
     rows: [
       ['Built-in synths and drums', Y, Y, Y, Y, Y],
       ['Ready-made sounds', '124 synth sounds and 16 drum kits', 'Yes, with thousands of loops', 'About 5,950 patches', 'Varies by edition', 'Varies by edition'],
-      ['Ready-made loops to drop into a song', N, Y, Y, 'Yes, in its packs', 'Yes, with the FL Cloud subscription'],
+      ['Ready-made loops to drop into a song', N, Y, Y, 'Yes, in its packs', Y],
       ['Play your own samples from keys or pads', Y, U, Y, Y, Y],
       ['Echo, reverb and compressor', Y, Y, Y, Y, Y],
       ['Equaliser', 'Three bands: low, middle and high', Y, Y, Y, Y],
@@ -91,7 +91,7 @@ export const tables = [
       ['Use time signatures other than 4/4', N, Y, Y, Y, Y],
       ['Change a control over the song (automation)', 'Not yet. Only the pedal and wheels are recorded', Y, Y, Y, Y],
       ['Volume, pan, solo and mute for each track', Y, Y, Y, Y, Y],
-      ['Send several tracks to one shared effect', N, U, Y, '2 sends in Intro, 12 in Standard and Suite', Y],
+      ['Send several tracks to one shared effect', N, 'Yes, one echo and one reverb', Y, '2 sends in Intro, 12 in Standard and Suite', Y],
       ['Group tracks together', N, U, Y, Y, Y],
       ['Let one track turn another down (sidechain)', N, U, Y, Y, Y],
       ['Turn a busy track into audio to save power (freeze)', N, U, Y, Y, Y],
@@ -115,6 +115,7 @@ export const sources = [
   ['GarageBand', [
     ['App Store', 'https://apps.apple.com/us/app/garageband/id682658836?mt=12'],
     ['User guide', 'https://support.apple.com/guide/garageband/welcome-lgcpe355f8be/mac'],
+    ['Shared effects', 'https://support.apple.com/guide/garageband/use-effects-on-the-master-track-gbnd1985213e/mac'],
     ['Export formats', 'https://support.apple.com/en-uz/guide/garageband/gbnd7cbf5ed9/mac']]],
   ['Logic Pro', [
     ['Price and requirements', 'https://www.apple.com/logic-pro/'],
@@ -126,7 +127,7 @@ export const sources = [
     ['Editions', 'https://www.ableton.com/en/live/compare-editions/'],
     ['Prices', 'https://www.ableton.com/en/shop/live-13/'],
     ['Manual', 'https://www.ableton.com/en/live-manual/12/toc/'],
-    ['Stem separation', 'https://help.ableton.com/hc/en-us/articles/23730994755996-Stem-Separation-in-Ableton-Live-FAQ']]],
+    ['Stem separation', 'https://www.ableton.com/en/blog/live-12-3-is-coming/']]],
   ['FL Studio', [
     ['Prices', 'https://support.image-line.com/jshop/shop.php'],
     ['Editions', 'https://image-line.com/fl-studio/pricing'],
