@@ -116,6 +116,8 @@ pub enum ActionId {
     Record,
     /// How many bars Record goes on for, or 0 for until it is pressed again.
     RecordFor(u8),
+    /// Whether recording replaces the old notes, or adds to them.
+    NewNotes(bool),
     /// While it is on, held keys remove notes instead of playing.
     RubOut,
     /// Add what was played while Record was off.
@@ -283,6 +285,8 @@ pub fn all() -> Vec<ActionId> {
         RecordFor(2),
         RecordFor(4),
         RecordFor(8),
+        NewNotes(false),
+        NewNotes(true),
         RubOut,
         Keep,
         Undo,
@@ -438,6 +442,8 @@ impl ActionId {
             Self::PlayOn => "song.play_on",
             Self::Record => "song.record",
             Self::RecordFor(bars) => return Some(format!("song.record_for_{bars}")),
+            Self::NewNotes(false) => "song.new_notes_add",
+            Self::NewNotes(true) => "song.new_notes_replace",
             Self::RubOut => "song.rub_out",
             Self::Keep => "song.keep",
             Self::Undo => "song.undo",
@@ -628,6 +634,7 @@ impl ActionId {
             | Self::PlayOn
             | Self::Record
             | Self::RecordFor(_)
+            | Self::NewNotes(_)
             | Self::RubOut
             | Self::Keep
             | Self::Undo
@@ -735,6 +742,7 @@ impl ActionId {
             Self::PlayOn => "carry on resume continue",
             Self::Record => "capture",
             Self::RecordFor(_) => "record length loop",
+            Self::NewNotes(_) => "record overdub over bass take",
             Self::RubOut => "erase delete remove notes hits",
             Self::Keep => "capture before missed retrospective",
             Self::Undo => "back mistake",
@@ -1420,6 +1428,8 @@ mod tests {
             "song.record_for_2",
             "song.record_for_4",
             "song.record_for_8",
+            "song.new_notes_add",
+            "song.new_notes_replace",
             "song.rub_out",
             "song.keep",
             "song.undo",

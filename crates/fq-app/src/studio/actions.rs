@@ -302,6 +302,13 @@ pub(super) fn record_for_name(bars: u8) -> String {
     }
 }
 
+pub(super) fn new_notes_name(replace: bool) -> String {
+    match replace {
+        false => "New notes add to old ones".into(),
+        true => "New notes replace old ones".into(),
+    }
+}
+
 pub(super) fn count_in_name(bars: u8) -> String {
     match bars {
         0 => "No count-in".into(),
@@ -391,6 +398,7 @@ impl<O: Output> Studio<O> {
                 return either(self.live.is_recording(), "Stop recording", "Record");
             }
             ActionId::RecordFor(bars) => return record_for_name(bars),
+            ActionId::NewNotes(replace) => return new_notes_name(replace),
             ActionId::RubOut => {
                 return either(self.live.rub.is_on(), "Stop rubbing out", "Rub out");
             }
@@ -1047,8 +1055,14 @@ impl<O: Output> Studio<O> {
                     .get(item)
                     .copied()
                     .map(ActionId::RecordFor);
-                // The menu has Rub out after the lengths, where the bar has no room for it.
-                Some(bars.unwrap_or(ActionId::RubOut))
+                // Then what happens to old notes, and Rub out where the bar has no room for it.
+                Some(
+                    bars.unwrap_or_else(|| match item - record_file::BARS.len() {
+                        0 => ActionId::NewNotes(false),
+                        1 => ActionId::NewNotes(true),
+                        _ => ActionId::RubOut,
+                    }),
+                )
             }
             Action::Chosen(item) if id == ids.click_menu => match u8::try_from(item) {
                 Ok(bars @ 0..=Clicks::MOST_BARS) => Some(ActionId::CountIn(bars)),
@@ -1266,6 +1280,7 @@ impl<O: Output> Studio<O> {
                 return false;
             }
             ActionId::RecordFor(bars) => self.choose_record_length(bars),
+            ActionId::NewNotes(replace) => self.choose_new_notes(replace),
             ActionId::RubOut => self.toggle_rubbing(),
             ActionId::Keep => return self.keep(text),
             ActionId::Undo => return self.undo(text),

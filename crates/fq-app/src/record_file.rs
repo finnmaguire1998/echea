@@ -26,6 +26,25 @@ pub fn save(folder: Option<&Path>, bars: u8) {
         .and_then(|()| fs::rename(&new, &file));
 }
 
+const NEW_NOTES: &str = "new-notes.txt";
+
+/// Whether new notes replace the old ones. They add to them if nothing else is known.
+pub fn load_replaces(folder: Option<&Path>) -> bool {
+    let text = folder.and_then(|folder| fs::read_to_string(folder.join(NEW_NOTES)).ok());
+    text.is_some_and(|text| text.trim() == "replace")
+}
+
+/// As for [`save`].
+pub fn save_replaces(folder: Option<&Path>, replaces: bool) {
+    let Some(folder) = folder else { return };
+    let file = folder.join(NEW_NOTES);
+    let new = file.with_extension("txt.new");
+    let word = if replaces { "replace" } else { "add" };
+    let _ = fs::create_dir_all(folder)
+        .and_then(|()| fs::write(&new, word))
+        .and_then(|()| fs::rename(&new, &file));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

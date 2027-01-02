@@ -242,6 +242,17 @@ impl Memory {
         *self = Self::default();
     }
 
+    /// When each note of the latest playing started, if the song was stopped: what
+    /// [`take`](Self::take) would take with no loop.
+    pub fn free_starts(&self, now_nanos: u64, tempo: Tempo) -> Option<Vec<u64>> {
+        let stretch = self.stretches.last().filter(|stretch| !stretch.playing)?;
+        let mut free = stretch.clone();
+        free.repeat = None;
+        let first = free.first_to_keep(0, now_nanos, tempo.samples_per_tick(1e9));
+        let notes = free.notes.get(first..)?;
+        Some(notes.iter().map(|note| note.start.nanos).collect())
+    }
+
     /// Takes out the latest playing. What was played while the song was stopped goes to `from`,
     /// as if the song had played from there with this `repeat`.
     pub fn take(

@@ -54,7 +54,7 @@ impl Test {
     }
 
     /// Chooses an item of a list with the mouse and the keyboard.
-    fn choose(&mut self, id: WidgetId, item: usize) {
+    pub(super) fn choose(&mut self, id: WidgetId, item: usize) {
         self.click_on(id);
         self.key(Key::Home);
         (0..item).for_each(|_| self.key(Key::Down));

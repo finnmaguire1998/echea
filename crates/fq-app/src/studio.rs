@@ -92,6 +92,8 @@ mod go_to_tests;
 mod instrument;
 #[cfg(test)]
 mod interval_tests;
+#[cfg(test)]
+mod keep_tempo_tests;
 mod kept;
 mod knobs;
 mod live;
@@ -109,6 +111,8 @@ mod packs;
 mod pads;
 mod panel;
 mod popping;
+#[cfg(test)]
+mod replace_tests;
 mod reshaping;
 mod rubbing;
 mod shortcuts;
@@ -442,6 +446,8 @@ pub struct Studio<O> {
     shows_rubbing: (bool, bool),
     /// How many bars Record goes on for, or 0 for until it is pressed again.
     record_bars: u8,
+    /// Recording replaces the old notes, and does not add to them.
+    record_replaces: bool,
     shows_keep: bool,
     /// Whether the loop's button is lit.
     shows_loop: bool,
@@ -492,6 +498,7 @@ impl<O: Output> Studio<O> {
         let shortcuts = Shortcuts::with(&chosen.shortcuts);
         let clicks = click_file::load(folder);
         let record_bars = record_file::load(folder);
+        let record_replaces = record_file::load_replaces(folder);
         let mut tree = Tree::new(Shell::new());
         let chosen_theme = theme_file::load_saved(folder);
         tree.set_theme(chosen_theme.theme);
@@ -524,7 +531,7 @@ impl<O: Output> Studio<O> {
             song_menu: tree.add(root, SongMenu::new()),
             play: tree.add(root, play_button(false, &shortcuts)),
             record: tree.add(root, record_button(false, &shortcuts)),
-            record_menu: tree.add(root, record_menu(record_bars)),
+            record_menu: tree.add(root, record_menu(record_bars, record_replaces)),
             rub: tree.add(root, rub_button(false, false, &shortcuts)),
             keep: tree.add(root, keep_button(false, &shortcuts)),
             position: {
@@ -680,6 +687,7 @@ impl<O: Output> Studio<O> {
             shows_recording: false,
             shows_rubbing: (false, false),
             record_bars,
+            record_replaces,
             shows_keep: false,
             shows_loop: song_loops,
             shows_exporting: false,
@@ -1705,7 +1713,18 @@ impl<O: Output> Studio<O> {
         record_file::save(self.folder.as_deref(), bars);
         let folded = self.shell().is_bar_folded();
         let rub = folded.then_some(self.shows_rubbing);
-        self.set_items(self.ids.record_menu, record_items(bars, rub));
+        let items = record_items(bars, self.record_replaces, rub);
+        self.set_items(self.ids.record_menu, items);
+    }
+
+    /// Chooses what recording does with the old notes, and remembers that.
+    fn choose_new_notes(&mut self, replaces: bool) {
+        self.record_replaces = replaces;
+        record_file::save_replaces(self.folder.as_deref(), replaces);
+        let folded = self.shell().is_bar_folded();
+        let rub = folded.then_some(self.shows_rubbing);
+        let items = record_items(self.record_bars, replaces, rub);
+        self.set_items(self.ids.record_menu, items);
     }
 
     /// Changes the count-in or the clicks, and remembers that. The song stays the same.
@@ -2359,7 +2378,8 @@ impl<O: Output> Studio<O> {
         let rubbing = self.live.rub.is_on();
         let can_rub = rubbing || playing && self.sound.count_left().is_none();
         let folded = self.shell().is_bar_folded();
-        let items = record_items(self.record_bars, folded.then_some((rubbing, can_rub)));
+        let rub = folded.then_some((rubbing, can_rub));
+        let items = record_items(self.record_bars, self.record_replaces, rub);
         changed |= self.set_items(self.ids.record_menu, items);
         if self.shows_rubbing != (rubbing, can_rub) {
             self.shows_rubbing = (rubbing, can_rub);
@@ -2610,8 +2630,8 @@ fn keep_button(can: bool, shortcuts: &Shortcuts) -> Button {
 }
 
 /// Beside Record.
-fn record_menu(bars: u8) -> MenuButton {
-    MenuButton::new("Record for", record_items(bars, None))
+fn record_menu(bars: u8, replaces: bool) -> MenuButton {
+    MenuButton::new("Record for", record_items(bars, replaces, None))
         .arrow_only()
         .width(CLICK_MENU_WIDTH)
         .about("How long a recording goes on. After a set number of bars, they loop.")
@@ -2619,14 +2639,18 @@ fn record_menu(bars: u8) -> MenuButton {
 
 /// `rub` is whether Rub out is on, and whether it can be pressed, where the top bar has no room
 /// for its button.
-fn record_items(chosen: u8, rub: Option<(bool, bool)>) -> Vec<MenuItem> {
+fn record_items(chosen: u8, replaces: bool, rub: Option<(bool, bool)>) -> Vec<MenuItem> {
     let items = record_file::BARS
         .map(|bars| MenuItem::new(actions::record_for_name(bars)).ticked(bars == chosen));
     let rub = rub.map(|(on, can)| {
         let item = MenuItem::new("Rub out").ticked(on).line_above();
         if can { item } else { item.disabled() }
     });
-    items.into_iter().chain(rub).collect()
+    let new_notes = [false, true].map(|replace| {
+        let item = MenuItem::new(actions::new_notes_name(replace)).ticked(replace == replaces);
+        if replace { item } else { item.line_above() }
+    });
+    items.into_iter().chain(new_notes).chain(rub).collect()
 }
 
 /// Lit while rubbing out, and faint while the song is stopped.

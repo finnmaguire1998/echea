@@ -53,6 +53,8 @@ The first version. It runs on macOS.
 - Record a set number of bars, which then loop.
 - Rub out notes while the loop plays, by holding their key or pad.
 - Open Notes, Sound and the Mixer in windows of their own, beside the song or on other screens. They open where you left them.
+- Record over the old notes, so that a better take replaces them as you play.
+- Play freely in a song with no notes, and Keep takes your tempo.
 
 ### The app
 
