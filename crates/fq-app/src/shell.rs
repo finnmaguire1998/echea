@@ -672,15 +672,20 @@ impl Widget for NotesPanel {
             height = (max.h - size.h - KEYS_GAP).max(0.0);
             ctx.place_child(keys, MARGIN, max.h - size.h);
         }
-        // The line takes its height from the grid, unless there is none to give. It goes by
-        // the height of the whole panel, so that showing the keys does not move it.
-        let line = ctx.layout_child(info, Size::new(max.w, max.h));
-        let below = if max.h < info_line::LOW { 0.0 } else { line.h };
-        ctx.place_child(info, max.w - line.w, 0.0);
         let mut width = max.w;
+        let beside = reshape_panel::WIDTH.min(max.w);
         if self.show_reshape {
-            let beside = reshape_panel::WIDTH.min(max.w);
             width = max.w - beside;
+        }
+        // The line takes its height from the grid, unless there is none to give. It goes by
+        // the height of the whole panel, so that showing the keys does not move it. Over
+        // the grid it keeps clear of the Reshape panel, and above it it has the whole width.
+        let low = max.h < info_line::LOW;
+        let space = if low { width } else { max.w };
+        let line = ctx.layout_child(info, Size::new(space, max.h));
+        let below = if low { 0.0 } else { line.h };
+        ctx.place_child(info, space - line.w, 0.0);
+        if self.show_reshape {
             ctx.layout_child(reshape, Size::new(beside, height - below));
             ctx.place_child(reshape, width, below);
         }

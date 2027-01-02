@@ -221,3 +221,20 @@ fn tab_out_of_the_boxes_still_uses_what_was_typed() {
     });
     assert_eq!(notes(&t)[0].start, 4 * STEP);
 }
+
+#[test]
+fn over_a_short_grid_the_line_keeps_clear_of_reshape() {
+    let mut t = one_note();
+    t.size = Size { w: 640.0, h: 420.0 };
+    t.studio.layout(t.size, &mut t.text);
+    t.choose_action(NoteAction::Reshape);
+    let panel = t.studio.tree.rect(t.studio.reshape.panel);
+    let values = t.studio.tree.rect(t.studio.info.values_button());
+    assert!(panel.w > 0.0 && values.w > 0.0);
+    assert!(values.x + values.w <= panel.x, "{values:?} {panel:?}");
+    t.click_on(t.studio.info.values_button());
+    for id in t.studio.info.boxes {
+        let field = t.studio.tree.rect(id);
+        assert!(field.x >= 0.0 && field.x + field.w <= panel.x, "{field:?}");
+    }
+}
