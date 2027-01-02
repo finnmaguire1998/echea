@@ -366,3 +366,15 @@ fn there_is_no_bar_to_type_without_words() {
     t.write_words("la");
     assert_eq!(t.typing().text(), "la");
 }
+
+#[test]
+fn a_letter_past_the_longest_line_goes_from_the_typing_too() {
+    let full = "a".repeat(WordLine::LONGEST);
+    let mut t = Test::new();
+    t.studio.clipboard = Box::new(super::menu_tests::Board::default());
+    t.studio.clipboard.write(&full).unwrap();
+    t.open_words_panel();
+    t.shortcut('v');
+    t.write_words("b");
+    assert_eq!(t.typing().text(), full);
+}

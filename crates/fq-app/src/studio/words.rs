@@ -153,6 +153,9 @@ impl<O: Output> Studio<O> {
         let typed = self.typing().text().to_owned();
         let caret = self.typing().caret_line();
         let Some(splice) = words::retyped(self.history.song().words(), &typed, caret) else {
+            // What was typed may all be past the limits.
+            self.words.shown.clear();
+            self.show_words();
             return;
         };
         let line = (splice.remove <= 1 && splice.insert.len() == 1).then_some(splice.at);
