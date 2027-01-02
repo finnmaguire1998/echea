@@ -1,8 +1,8 @@
 //! Gives tracks other instruments.
 
 use fq_devices::{
-    drum_kit,
-    presets::{KITS, PRESETS, PresetId},
+    drum_kit, electric_piano,
+    presets::{KITS, PIANOS, PRESETS, PresetId},
 };
 use fq_model::{Note, Track};
 use fq_ui::tree::Key;
@@ -171,4 +171,32 @@ fn what_is_being_recorded_keeps_the_track_as_it_is() {
     t.wait(STEP_SAMPLES);
     assert!(!t.change(drum_kit::ID, None));
     assert_eq!(t.playing_track().kind(), Track::SYNTH);
+}
+
+#[test]
+fn a_synth_becomes_an_electric_piano_that_is_heard_and_kept() {
+    let mut t = Test::new();
+    let before = t.playing_track().clone();
+    assert!(t.change(electric_piano::ID, Some(PIANOS[2].id)));
+    let piano = t.playing_track().clone();
+    assert_eq!(piano.kind(), electric_piano::ID);
+    assert!(piano.clips().eq(before.clips()));
+    assert_eq!(crate::sound_panel::sound_name(&piano), PIANOS[2].name);
+    assert_eq!(unknown_text(t.studio.song()), None);
+
+    t.write_snare();
+    t.key(Key::Space);
+    assert!(t.listen(96_000) > 0.01);
+
+    let folder = file_tests::Folder::new();
+    let path = folder.join("Piano.fq");
+    file_tests::create(&path, t.studio.song()).unwrap();
+    let opened = fq_format::Project::read_saved(&path).unwrap().song;
+    let track = opened.tracks().next().unwrap().1;
+    assert_eq!(track.kind(), electric_piano::ID);
+    assert_eq!(
+        track.instrument().1,
+        t.playing_track().instrument().1,
+        "the same sound"
+    );
 }

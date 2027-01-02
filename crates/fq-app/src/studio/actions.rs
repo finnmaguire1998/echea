@@ -4,7 +4,7 @@ use crate::actions::{KeyChoice, LoopEdit};
 use crate::auto_grid::{self, Auto};
 use fq_devices::{
     drum_kit, one_drum,
-    presets::{KITS, PRESETS},
+    presets::{self, KITS, PIANOS},
     sampler,
 };
 use fq_format::Version;
@@ -680,7 +680,7 @@ impl<O: Output> Studio<O> {
                 return format!("Sound: {name}");
             }
             ActionId::Preset(id) => {
-                let preset = PRESETS.iter().chain(KITS).find(|preset| preset.id == id);
+                let preset = presets::all().find(|preset| preset.id == id);
                 return format!("Sound: {}", preset.map_or("", |preset| preset.name));
             }
         };
@@ -820,6 +820,8 @@ impl<O: Output> Studio<O> {
                 self.sound_panel.has_preset(id),
                 if KITS.iter().any(|kit| kit.id == id) {
                     "Only drum tracks have these kits."
+                } else if PIANOS.iter().any(|piano| piano.id == id) {
+                    "Only electric pianos have these sounds."
                 } else {
                     "Only synth tracks have these sounds."
                 },

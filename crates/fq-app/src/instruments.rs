@@ -6,8 +6,8 @@
 //! do into [`Request`]s.
 
 use fq_devices::{
-    drum_kit,
-    presets::{Category, KITS, PRESETS, PresetId},
+    drum_kit, electric_piano,
+    presets::{Category, KITS, PIANOS, PRESETS, PresetId},
 };
 use fq_gfx::{Color, Primitive, Rect, Scene, TextLayout, TextSystem};
 use fq_model::{Track, TrackInfo};
@@ -143,7 +143,11 @@ pub fn items(recorded: &[Item]) -> Vec<Item> {
     };
     let kits = KITS.iter().map(|kit| item(drum_kit::ID, kit));
     let synth = PRESETS.iter().map(|preset| item(Track::SYNTH, preset));
-    let mut items: Vec<_> = kits.chain(recorded.iter().copied()).chain(synth).collect();
+    let pianos = PIANOS.iter().map(|piano| item(electric_piano::ID, piano));
+    let mut items: Vec<_> = (kits.chain(recorded.iter().copied()))
+        .chain(synth)
+        .chain(pianos)
+        .collect();
     let group = |item: &Item| GROUPS.iter().position(|group| *group == item.category);
     // This keeps the order within a group.
     items.sort_by_key(group);
@@ -1918,7 +1922,7 @@ mod tests {
     #[test]
     fn every_sound_is_listed_once_by_group() {
         let items = items(&[]);
-        assert_eq!(items.len(), KITS.len() + PRESETS.len());
+        assert_eq!(items.len(), KITS.len() + PIANOS.len() + PRESETS.len());
         let mut groups: Vec<_> = items.iter().map(|item| item.category).collect();
         groups.dedup();
         // Only packs have guitars and woodwind.
@@ -1976,6 +1980,7 @@ mod tests {
         let warm = [
             "Open Doors",
             "Lamplight",
+            "Quiet Lantern",
             "Back Pew",
             "Warm Bread",
             "Blue Carpet",
@@ -1992,6 +1997,10 @@ mod tests {
             "Rainy Window",
             "Glass Stairs",
             "Sunday Best",
+            "Quiet Lantern",
+            "Silver Spoon",
+            "Rusty Hinge",
+            "Wind-up Duck",
             "Garden Gate",
         ];
         assert_eq!(names(&search("piano", &[])), piano);

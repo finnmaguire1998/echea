@@ -36,5 +36,9 @@ harness = false
 name = "recorded"
 harness = false
 
+[[bench]]
+name = "electric_piano"
+harness = false
+
 [lints]
 workspace = true

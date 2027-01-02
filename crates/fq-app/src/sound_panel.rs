@@ -17,7 +17,7 @@ use fq_devices::{
     controls::WAVE_1,
     crush, drive,
     drum_kit::{self, PLACES},
-    echo, filter,
+    echo, electric_piano, filter,
     presets::{self, Preset},
     reverb, sampler, tone, utility,
 };
@@ -1660,6 +1660,10 @@ impl Instrument {
         let used = device.parameters.iter();
         let used = used.filter(|p| !(self.on_pad && unused.contains(&p.id)));
         let (first, rest): (Vec<_>, Vec<_>) = used.partition(|p| p.main || one_drum);
+        // Added before the dials, so that Tab reaches it first.
+        let picture = (self.kind.as_deref() == Some(electric_piano::ID))
+            .then(|| self.shown.add_picture(tree, id, Picture::Ringing));
+        let pictures = picture.into_iter().collect();
         let mut cells = Vec::new();
         for parameter in first {
             let (cell, control) = Cell::main(tree, id, &device.id, parameter, &parameter.name);
@@ -1681,7 +1685,7 @@ impl Instrument {
             block.cells.push(cell);
         }
         Body::Controls {
-            pictures: Vec::new(),
+            pictures,
             cells,
             blocks,
             more: true,
@@ -2205,7 +2209,7 @@ impl SoundPanel {
 mod tests {
     use std::collections::BTreeMap;
 
-    use fq_devices::{controls::*, drum_kit, echo, presets::KITS, synth::Synth};
+    use fq_devices::{controls::*, drum_kit, echo, electric_piano, presets::KITS, synth::Synth};
     use fq_engine::device::{Device, ParameterId, ParameterKind};
     use fq_gfx::{Primitive, Rect, Scene, TextSystem};
     use fq_model::{Chain, Effect};
@@ -2742,7 +2746,12 @@ mod tests {
     fn nothing_overlaps_sticks_out_or_is_cut() {
         let short = Size::new(400.0, 150.0);
         for size in [SMALL, LARGE, Size::new(400.0, 900.0), short] {
-            for kind in [Track::SYNTH, drum_kit::ID, "org.example.other"] {
+            for kind in [
+                Track::SYNTH,
+                drum_kit::ID,
+                electric_piano::ID,
+                "org.example.other",
+            ] {
                 // How many effects, which tab of the synth's filter and how many more waves.
                 for (count, page, waves) in [
                     (0, None, 0),
@@ -2823,7 +2832,12 @@ mod tests {
     #[test]
     fn no_word_is_cut() {
         for size in [SMALL, LARGE] {
-            let kinds = [Track::SYNTH, drum_kit::ID, "org.example.other"];
+            let kinds = [
+                Track::SYNTH,
+                drum_kit::ID,
+                electric_piano::ID,
+                "org.example.other",
+            ];
             for (kind, effects) in kinds.iter().flat_map(|k| [0, 2, 8, 1, 3].map(|e| (*k, e))) {
                 let mut test = Test::with(Size::new(16_000.0, size.h), kind);
                 // 3 is a compressor, and not three echoes.
@@ -2870,7 +2884,7 @@ mod tests {
 
     #[test]
     fn the_instrument_fits_the_smallest_window() {
-        for kind in [Track::SYNTH, drum_kit::ID] {
+        for kind in [Track::SYNTH, drum_kit::ID, electric_piano::ID] {
             let mut test = Test::with(SMALL, kind);
             if kind == Track::SYNTH {
                 test.act(test.control(SOFTNESS), Action::ValueChanged(30.0));
@@ -2879,6 +2893,27 @@ mod tests {
             assert!(card.x + card.w <= SMALL.w, "{kind}: {card:?}");
             assert!(card.y + card.h <= SMALL.h, "{kind}: {card:?}");
         }
+    }
+
+    #[test]
+    fn the_electric_piano_has_a_picture_six_dials_and_four_sounds() {
+        let mut test = Test::with(LARGE, electric_piano::ID);
+        let now = test.panel.now();
+        assert_eq!(now.shown.controls.len(), 6);
+        assert_eq!(now.shown.pictures.len(), 1);
+        let picture = now.shown.pictures[0].0;
+        assert_eq!(now.presets.len(), 4);
+        // The picture's points turn dials by key, and a drag does the same.
+        assert_eq!(now.shown.keys_of(picture).len(), 2);
+        let edits = test.act(picture, Action::PointMoved(0, [0.04, 1.0]));
+        assert_eq!(edits, [control(electric_piano::BELL, Some(100.0))]);
+        let key = test.panel.now().shown.keys_of(picture)[1];
+        let edits = test.act(key, Action::PointStepped(1, [1, 0]));
+        assert!(matches!(
+            &edits[..],
+            [Command::SetControl(_, id, Some(seconds))]
+                if id.0 == electric_piano::LENGTH.0 && *seconds > 7.0
+        ));
     }
 
     #[test]

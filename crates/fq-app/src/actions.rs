@@ -10,7 +10,7 @@ use fq_devices::{
     arpeggiator, compressor, crush, drive,
     drum::DrumKind,
     drum_kit, echo, filter, one_drum,
-    presets::{Category, KITS, PRESETS, PresetId},
+    presets::{self, Category, PresetId},
     reverb, tone, utility,
 };
 use fq_model::Scale;
@@ -466,7 +466,7 @@ pub fn all() -> Vec<ActionId> {
     all.extend(Panel::ALL.map(AddPanel));
     all.push(AddWave);
     all.extend(effect_row::Choice::ALL.map(Effect));
-    all.extend(PRESETS.iter().chain(KITS).map(|preset| Preset(preset.id)));
+    all.extend(presets::all().map(|preset| Preset(preset.id)));
     all.extend((0..one_drum::DRUMS.len() as u8).map(AddDrum));
     let pad = [
         PadChoice::Color,
@@ -785,7 +785,7 @@ impl ActionId {
         // An instrument from a pack is not in `all()`, so `Shortcuts` could not keep its keys,
         // and giving it some would only take them from something else.
         if let Self::Preset(id) = self
-            && !PRESETS.iter().chain(KITS).any(|preset| preset.id == id)
+            && !presets::all().any(|preset| preset.id == id)
         {
             return false;
         }
@@ -976,7 +976,7 @@ impl ActionId {
             Self::MovePad(_) => "drum swap rearrange reorder",
             Self::Preset(id) if crate::packs::seen(id).is_some() => "recorded instrument preset",
             Self::Preset(id) => {
-                let preset = PRESETS.iter().chain(KITS).find(|preset| preset.id == id);
+                let preset = presets::all().find(|preset| preset.id == id);
                 match preset.map(|preset| preset.category) {
                     Some(Category::Drums) => "drum kit preset",
                     Some(Category::Bass) => "bass preset",
@@ -1425,6 +1425,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
+    use fq_devices::presets::PRESETS;
 
     const NONE: Modifiers = Modifiers {
         shift: false,
@@ -1736,7 +1737,7 @@ mod tests {
         ]
         .map(String::from)
         .into();
-        // The synth's sounds in the order of its list, and then the kits.
+        // The synth's sounds in the order of its list, then the kits and the electric piano's.
         let synth = [
             1, 2, 4, 5, 6, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 201, 202, 203, 204, 205,
             224, 7, 8, 9, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 206, 207, 208, 209, 10, 12,
@@ -1749,6 +1750,7 @@ mod tests {
             synth
                 .into_iter()
                 .chain(101..=116)
+                .chain(301..=304)
                 .map(|preset| format!("sound.{preset}")),
         );
         ids.extend(

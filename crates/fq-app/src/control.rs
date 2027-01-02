@@ -267,12 +267,14 @@ pub fn drop_in(ctx: &mut LayoutCtx, id: WidgetId, max: Size, x: f32, y: f32) {
 /// A large dial with this name. `None` if it is not a number.
 fn main_control(parameter: &ParameterDescriptor, name: &str) -> Option<Dial> {
     let range = dial_range(parameter)?;
-    let unit = match &parameter.kind {
-        ParameterKind::Number { unit, .. } => unit.as_ref(),
-        _ => "",
+    let (unit, is_one_way) = match &parameter.kind {
+        ParameterKind::Number { unit, min, .. } => (unit.as_ref(), *min >= 0.0),
+        _ => ("", false),
     };
     let dial = match unit {
-        "dB" | "ms" => Dial::new(name, range, with_unit(parameter), range.default),
+        "dB" | "ms" | "s" => Dial::new(name, range, with_unit(parameter), range.default),
+        // A share of something has no direction, unlike a simple dial.
+        "%" if is_one_way => Dial::new(name, range, with_unit(parameter), range.default),
         "semitones" => Dial::new(name, range, tuned, range.default),
         _ => Dial::new(name, range, signed, range.default),
     };
