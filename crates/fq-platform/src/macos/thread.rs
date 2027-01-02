@@ -9,6 +9,8 @@
 //! A new device has a new workgroup, and only the thread itself can move. When
 //! `CoreAudioOutput::next_event` returns `AudioEvent::DeviceChanged`:
 //!
+//! [`AudioGroup`](crate::audio_group::AudioGroup) does this for the app. By hand:
+//!
 //! 1. Get the new group from `CoreAudioOutput::workgroup`.
 //! 2. Hand it to each worker thread, with the new `StreamConfig`.
 //! 3. On the worker, drop the old [`RealtimeThread`] **first**, because a

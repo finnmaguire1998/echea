@@ -26,6 +26,10 @@ The first version. It runs on macOS.
 - Open packs of recorded instruments from a pack file.
 - Echo, filter, tone, reverb and utility effects.
 - Crush and Drive effects, for crunch and grit.
+- Cloud, Halo and Smear effects, for texture: tiny pieces, a climbing reverb and a soft wash.
+- An equaliser that you draw on a picture, with a button to hear only one part.
+- Soften S, which calms sharp S and T sounds in a voice.
+- Make an echo or a reverb step back while the sound plays, and add a growl to Drive.
 - An arpeggiator for synth tracks, which plays a held chord one note at a time.
 - Hold an echo, give each side its own time, and make the repeats waver.
 - Try sounds from the list, then keep one or go back.
@@ -70,6 +74,7 @@ The first version. It runs on macOS.
 
 - A Mac app with its own icon, in a file you open and drag to Applications. It needs a Mac with Apple silicon.
 - Charcoal, Black and Light themes, or the one that matches your Mac, zoom from 75% to 200%, and shortcuts you can change.
+- Large songs share their work between several processor cores. Small ones stay on one, which saves energy.
 - See which version you have in About Echea, with links to the website, the source code and the licences.
 
 ### Instrument maker

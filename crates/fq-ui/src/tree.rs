@@ -214,6 +214,12 @@ pub enum Action {
     PointStepped(usize, [i8; 2]),
     /// A point was asked for here, in a picture whose points can be added and taken away.
     PointAdded([f32; 2]),
+    /// Another point was asked for beside this one.
+    PointAddedBeside(usize),
+    /// A point of a picture that has a chosen one was pressed, or got Enter.
+    PointChosen(usize),
+    /// The pointer scrolled this far down over a point of a picture.
+    PointScrolled(usize, f32),
     /// It is being dragged, and the pointer is this far to the right of its left edge.
     Lifted(f32),
     /// It was let go after [`Lifted`](Self::Lifted), or put back where it was if `false`.

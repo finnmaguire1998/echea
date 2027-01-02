@@ -21,7 +21,8 @@ use fq_engine::player::PatternError;
 use fq_model::{Command, LoopRange, Song, Track, TrackId};
 
 pub use band::{
-    Band, ClickPattern, Fault, Playback, TrackError, TrackPedals, playback, track_notes,
+    Band, ClickPattern, Fault, Playback, TrackError, TrackPedals, playback, playback_with_workers,
+    track_notes,
 };
 pub use file::{FileLoop, FilePlay, FileStart};
 pub use moves::track_moves;

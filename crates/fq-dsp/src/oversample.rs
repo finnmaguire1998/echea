@@ -14,6 +14,8 @@ const LEAST_RATE: f64 = 400_000.0;
 const MOST_TIMES: usize = 8;
 /// The most samples that [`Oversampler::process`] takes at once.
 pub const MOST_FRAMES: usize = 32;
+/// The most that those become at the higher rate.
+pub const MOST_HIGH: usize = MOST_TIMES * MOST_FRAMES;
 /// Points are added up in groups of this many, because processors do that at once.
 const LANES: usize = 16;
 
@@ -70,29 +72,51 @@ impl Oversampler {
     /// and the 4 or 8 that it became, always as many. The sound must be finite, and so must
     /// what `bend` leaves. Only the first [`MOST_FRAMES`] are processed.
     pub fn process(&mut self, sound: &mut [f32], mut bend: impl FnMut(usize, &mut [f32])) {
+        let mut high = [0.0; MOST_HIGH];
+        let times = self.up(sound, &mut high);
         let frames = sound.len().min(MOST_FRAMES);
-        let sound = &mut sound[..frames];
+        for (place, sound) in high.chunks_exact_mut(times).take(frames).enumerate() {
+            bend(place, sound);
+        }
+        self.down(&high, sound);
+    }
+
+    /// The first half of [`Self::process`], for bending two sounds at the same time. Each sample
+    /// becomes the next 4 or 8 in `high`. Returns which. [`Self::down`] has to follow, with as
+    /// many samples.
+    pub fn up(&mut self, sound: &[f32], high: &mut [f32; MOST_HIGH]) -> usize {
+        let frames = sound.len().min(MOST_FRAMES);
+        let sound = &sound[..frames];
         // `frames` is at most `MOST_FRAMES`, so these always fit.
         let mut double = [0.0; 2 * MOST_FRAMES];
         let double = &mut double[..2 * frames];
-        let mut four = [0.0; 4 * MOST_FRAMES];
-        let four = &mut four[..4 * frames];
         self.first.up(sound, double);
-        self.second.up(double, four);
         if let Some(third) = &mut self.third {
-            let mut eight = [0.0; MOST_TIMES * MOST_FRAMES];
-            let eight = &mut eight[..8 * frames];
-            third.up(four, eight);
-            for (place, sound) in eight.as_chunks_mut::<8>().0.iter_mut().enumerate() {
-                bend(place, sound);
-            }
-            third.down(eight, four);
+            let mut four = [0.0; 4 * MOST_FRAMES];
+            let four = &mut four[..4 * frames];
+            self.second.up(double, four);
+            third.up(four, &mut high[..8 * frames]);
+            8
         } else {
-            for (place, sound) in four.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                bend(place, sound);
-            }
+            self.second.up(double, &mut high[..4 * frames]);
+            4
         }
-        self.second.down(four, double);
+    }
+
+    /// The second half of [`Self::process`].
+    pub fn down(&mut self, high: &[f32; MOST_HIGH], sound: &mut [f32]) {
+        let frames = sound.len().min(MOST_FRAMES);
+        let sound = &mut sound[..frames];
+        let mut double = [0.0; 2 * MOST_FRAMES];
+        let double = &mut double[..2 * frames];
+        if let Some(third) = &mut self.third {
+            let mut four = [0.0; 4 * MOST_FRAMES];
+            let four = &mut four[..4 * frames];
+            third.down(&high[..8 * frames], four);
+            self.second.down(four, double);
+        } else {
+            self.second.down(&high[..4 * frames], double);
+        }
         self.first.down(double, sound);
     }
 }

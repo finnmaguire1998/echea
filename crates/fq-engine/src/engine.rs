@@ -29,7 +29,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::plan::{InstalledNode, Node, NodeId, RenderPlan, StereoMut};
 use crate::spsc::{Consumer, Producer, channel};
-use crate::workers::{Pool, WorkerHandle};
+use crate::workers::{Alone, Pool, WorkerHandle};
 
 /// How many plans can wait in each queue.
 const QUEUE_CAPACITY: usize = 8;
@@ -142,6 +142,20 @@ impl Engine {
             bad_samples,
         };
         (engine, controller)
+    }
+
+    /// From now on, the workers sleep while blocks are quick enough without them, which
+    /// saves energy. The sound is the same. See
+    /// [Small songs](crate::workers#small-songs). Without workers this does nothing.
+    pub fn set_alone(&mut self, alone: Alone) {
+        if let Some(pool) = &mut self.pool {
+            pool.set_alone(alone);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pool(&self) -> Option<&Pool> {
+        self.pool.as_ref()
     }
 
     /// Fills `left` and `right` with the next samples. Call this only on the audio
