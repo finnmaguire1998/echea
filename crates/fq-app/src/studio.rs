@@ -1740,14 +1740,18 @@ impl<O: Output> Studio<O> {
             export.cancel();
         } else if self.files.is_asking() {
             // One question at a time.
-        } else if self.song().notes().next().is_none()
-            && self.song().timeline_files().next().is_none()
-        {
+        } else if !self.has_something_to_export() {
             self.files
                 .tell("There is nothing to export yet", "Add a note first.");
         } else {
             self.files.ask_where_to_export();
         }
+    }
+
+    /// Whether the song has notes, or sound files on its timeline.
+    fn has_something_to_export(&self) -> bool {
+        let song = self.song();
+        song.notes().next().is_some() || song.timeline_files().next().is_some()
     }
 
     /// Whether an export runs, or waits for sounds.
