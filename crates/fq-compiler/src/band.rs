@@ -18,7 +18,7 @@ use std::fmt;
 use std::ops::{Range, RangeInclusive};
 
 use fq_devices::arpeggiator::{self, Arpeggiator};
-use fq_devices::click::{self, Click};
+use fq_devices::click::{self, Click, Kind};
 use fq_engine::align::{Align, AlignControls};
 use fq_engine::channel::{Channel, ChannelControls, MainControls, MainOutput};
 use fq_engine::conductor::{Conductor, ConductorControls};
@@ -26,6 +26,7 @@ use fq_engine::dealer::Dealer;
 use fq_engine::device::{Device, DeviceKind};
 use fq_engine::engine::{Controller, Engine, SubmitErrorReason};
 use fq_engine::live::LiveReceiver;
+use fq_engine::live::Starts;
 use fq_engine::meter::{Peak, Reading};
 use fq_engine::phrase::{Phrase, PhrasePlace};
 use fq_engine::plan::{GraphSpec, Node, NodeId, compile};
@@ -53,6 +54,64 @@ const MAIN: NodeId = NodeId(1);
 const MESSAGES: usize = 3;
 /// Every bar is 4/4 for now.
 const BEATS_PER_BAR: i64 = 4;
+
+/// What the metronome and a count-in click.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClickPattern {
+    /// How many equal parts each beat is divided into, from 1 to 4.
+    pub parts: u8,
+    /// [`Kind::Strong`], [`Kind::Ordinary`] or [`Kind::Silent`], for each beat of a bar.
+    pub beats: [Kind; BEATS_PER_BAR as usize],
+}
+
+impl Default for ClickPattern {
+    fn default() -> Self {
+        let mut beats = [Kind::Ordinary; BEATS_PER_BAR as usize];
+        beats[0] = Kind::Strong;
+        Self { parts: 1, beats }
+    }
+}
+
+impl ClickPattern {
+    fn parts(self) -> i64 {
+        i64::from(self.parts.clamp(1, click::MOST_PARTS))
+    }
+
+    /// How many ticks lie between one click and the next.
+    fn step(self) -> i64 {
+        TICKS_PER_QUARTER / self.parts()
+    }
+
+    /// The pitch of the click this many steps after the start of the song.
+    fn pitch(self, nth: i64) -> u8 {
+        let parts = self.parts();
+        let kind = if nth % parts == 0 {
+            self.beats[(nth / parts % BEATS_PER_BAR) as usize]
+        } else {
+            Kind::Between
+        };
+        click::pitch(kind, parts as u8)
+    }
+
+    /// As [`pitch`](Self::pitch), for a count-in, where every beat is heard.
+    fn counted(mut self) -> Clicks {
+        for beat in &mut self.beats {
+            if *beat == Kind::Silent {
+                *beat = Kind::Ordinary;
+            }
+        }
+        let length = (BEATS_PER_BAR * self.parts()) as usize;
+        let mut pitches = [0; Clicks::MOST];
+        for (nth, pitch) in pitches.iter_mut().take(length).enumerate() {
+            *pitch = self.pitch(nth as i64);
+        }
+        Clicks {
+            every: self.step(),
+            pitches,
+            length,
+        }
+    }
+}
 
 /// Makes the instrument for a track, unless that is a drum rack.
 type MakeDevice = Box<dyn FnMut(TrackId, &Track) -> Box<dyn Device> + Send>;
@@ -144,7 +203,11 @@ pub(crate) fn playback_with(
         playing: None,
         count: 0,
         metronome: false,
+        click_pattern: ClickPattern::default(),
+        click_before: None,
         click_gain: 1.0,
+        speed: 1.0,
+        waits: false,
         audition: None,
         phrase: None,
         files: Vec::new(),
@@ -206,8 +269,15 @@ pub struct Band {
     /// How many ticks to count before that. 0 once the song has started, or if it stopped.
     count: i64,
     metronome: bool,
+    click_pattern: ClickPattern,
+    /// The last choice with other parts of a beat, whose beat may still be going on.
+    click_before: Option<ClickPattern>,
     /// How loud its clicks are, where 1 is as they were made.
     click_gain: f32,
+    /// How fast the song plays, where 1 is at its tempo.
+    speed: f64,
+    /// Playing starts with the first live note. It may have started since.
+    waits: bool,
     /// The sound that was tried last. Its instrument stays in the engine.
     audition: Option<Audition>,
     /// The player that has the last phrase.
@@ -418,25 +488,39 @@ impl Notes {
         }
     }
 
-    /// A click on every beat of the song, or none if it is not `on`. The clicks of a count are
-    /// not in here.
-    fn metronome(on: bool, part: &Part, samples_per_tick: f64) -> Self {
+    /// The clicks of the whole song, or none if it is not `on`. The clicks of a count are not
+    /// in here.
+    ///
+    /// `before` is the choice of parts that this one took over from, if any. Its clicks between
+    /// beats are in here too, so that a beat which has begun is finished as it was.
+    fn metronome(
+        on: bool,
+        clicks: ClickPattern,
+        before: Option<ClickPattern>,
+        part: &Part,
+        samples_per_tick: f64,
+    ) -> Self {
         let end = if on { part.end } else { 0 };
-        let beats = (0..end).step_by(TICKS_PER_QUARTER as usize).enumerate();
+        let note = |pitch, start| PatternNote {
+            pitch,
+            velocity: 127,
+            start,
+            // The click takes no notice of this.
+            length: TICKS_PER_SIXTEENTH.min(end - start),
+        };
+        let steps = (0..end).step_by(clicks.step() as usize).enumerate();
+        let mut notes: Vec<_> = steps
+            .map(|(nth, start)| note(clicks.pitch(nth as i64), start))
+            .collect();
+        if let Some(before) = before.filter(|before| before.parts() != clicks.parts()) {
+            let parts = before.parts() as u8;
+            let steps = (0..end).step_by(before.step() as usize).enumerate();
+            let between = steps.filter(|(nth, _)| *nth as i64 % before.parts() != 0);
+            notes.extend(between.map(|(_, start)| note(click::spare(parts), start)));
+            notes.sort_by_key(|note| note.start);
+        }
         Self {
-            notes: beats
-                .map(|(beat, start)| PatternNote {
-                    pitch: if beat as i64 % BEATS_PER_BAR == 0 {
-                        click::BAR
-                    } else {
-                        click::BEAT
-                    },
-                    velocity: 127,
-                    start,
-                    // The click takes no notice of this.
-                    length: TICKS_PER_SIXTEENTH.min(end - start),
-                })
-                .collect(),
+            notes,
             slides: Vec::new(),
             moves: Vec::new(),
             has_pedal: false,
@@ -577,13 +661,8 @@ impl Member {
     }
 
     /// What it plays during a count, if it is the metronome.
-    fn clicks(&self) -> Option<Clicks> {
-        (self.track.is_none() && !self.audition).then_some(Clicks {
-            every: TICKS_PER_QUARTER,
-            high_every: BEATS_PER_BAR * TICKS_PER_QUARTER,
-            high: click::BAR,
-            low: click::BEAT,
-        })
+    fn clicks(&self, pattern: ClickPattern) -> Option<Clicks> {
+        (self.track.is_none() && !self.audition).then(|| pattern.counted())
     }
 
     fn is_in_engine(&self) -> bool {
@@ -640,7 +719,8 @@ impl Band {
     ///
     /// The error names a track that cannot be played, once the engine has everything else.
     pub fn update(&mut self, song: &Song, sounds: &Sounds) -> Result<bool, TrackError> {
-        let samples_per_tick = song.tempo().samples_per_tick(self.sample_rate.into());
+        let tempo = song.tempo().samples_per_tick(self.sample_rate.into());
+        let samples_per_tick = tempo / self.speed;
         let mut part = Part::of(song);
         part.end = if self.open_ended {
             Song::LONGEST
@@ -747,7 +827,8 @@ impl Band {
                 continue;
             } else if self.metronome || self.count > 0 {
                 member.channel.set_gain(self.click_gain);
-                Notes::metronome(self.metronome, &part, samples_per_tick)
+                let (on, now) = (self.metronome, self.click_pattern);
+                Notes::metronome(on, now, self.click_before, &part, samples_per_tick)
             } else {
                 continue;
             };
@@ -774,7 +855,7 @@ impl Band {
         }
         // New instruments and effects are watched too.
         self.watch_levels(self.watched);
-        if self.count > 0 && self.conductor_wish != self.wish {
+        if (self.count > 0 || self.waits) && self.conductor_wish != self.wish {
             // The metronome may be new, and its first click comes at once.
             self.send_plan();
         }
@@ -870,7 +951,25 @@ impl Band {
         self.least_end = 0;
         self.playing = Some(tick.max(0));
         self.count = count.max(0);
+        self.waits = false;
         self.wish += 1;
+    }
+
+    /// Stops, and plays from here as soon as a live note starts, which is then on this tick.
+    /// See [`ConductorControls::start_on_note`]. The next [`update`](Self::update) sends it.
+    pub fn start_on_note(&mut self, tick: i64) {
+        self.count_in(tick, 0);
+        self.waits = true;
+    }
+
+    /// Whether the song still waits for its first note.
+    pub fn is_waiting(&self) -> bool {
+        self.waits && !self.has_started()
+    }
+
+    /// Lets notes in the queue that a track [listens](Self::listen) to end a wait.
+    pub fn hear(&mut self, starts: Starts) {
+        self.conductor.hear(starts);
     }
 
     /// How many ticks of the count are left, or `None` if there is no count now.
@@ -905,6 +1004,7 @@ impl Band {
         self.least_end = 0;
         self.playing = None;
         self.count = 0;
+        self.waits = false;
         self.wish += 1;
     }
 
@@ -938,6 +1038,23 @@ impl Band {
         if !on {
             // The next one is new, even if it is wanted before the next update.
             self.failed.retain(|(track, _)| track.is_some());
+        }
+    }
+
+    /// What the metronome and a count-in click. The next [`update`](Self::update) sends it.
+    pub fn set_click_pattern(&mut self, pattern: ClickPattern) {
+        if pattern.parts() != self.click_pattern.parts() {
+            self.click_before = Some(self.click_pattern);
+        }
+        self.click_pattern = pattern;
+    }
+
+    /// Plays the song at this share of its tempo, such as 0.5 for half speed. The next
+    /// [`update`](Self::update) sends it. It is no part of the song. Anything but a positive
+    /// number is ignored.
+    pub fn set_speed(&mut self, speed: f64) {
+        if speed > 0.0 && speed.is_finite() {
+            self.speed = speed;
         }
     }
 
@@ -1534,6 +1651,7 @@ impl Band {
         let start = self.playing.filter(|_| self.conductor_wish != self.wish);
         if self.conductor_wish != self.wish {
             let sent = match start {
+                Some(tick) if self.waits => self.conductor.start_on_note(tick),
                 Some(tick) => self.conductor.count_in(tick, self.count),
                 None => self.conductor.stop(),
             };
@@ -1541,6 +1659,10 @@ impl Band {
             self.conductor_wish = self.wish;
         }
         let (wish, count) = (self.wish, self.count);
+        // Whoever joins before the first note waits with the rest.
+        let waits = self.is_waiting();
+        let wait_at = self.playing.filter(|_| waits);
+        let click_pattern = self.click_pattern;
         // A file has no notes. It only follows the song.
         for file in self.files.iter_mut().filter(|file| !file.is_leaving()) {
             if new_time || file.wish.is_none() {
@@ -1561,7 +1683,9 @@ impl Band {
             if file.wish == Some(wish) {
                 continue;
             }
-            let sent = if let Some(tick) = start {
+            let sent = if waits {
+                file.player.wait_from(Sounding::default())
+            } else if let Some(tick) = start {
                 file.player.count_in(tick, Sounding::default(), count, None)
             } else if self.playing.is_some() {
                 file.player.join()
@@ -1578,8 +1702,12 @@ impl Band {
                 member.player.set_pattern(pattern).expect(ROOM);
                 member.notes = Some(notes);
                 if let Some((tick, sounding)) = sounding {
-                    let clicks = member.clicks();
-                    let sent = member.player.count_in(tick, sounding, count, clicks);
+                    let sent = if waits {
+                        member.player.wait_from(sounding)
+                    } else {
+                        let clicks = member.clicks(click_pattern);
+                        member.player.count_in(tick, sounding, count, clicks)
+                    };
                     sent.expect(ROOM);
                     member.wish = wish;
                 }
@@ -1590,11 +1718,16 @@ impl Band {
             if member.wish == wish {
                 continue;
             }
-            let sent = if let Some(tick) = start {
+            let sent = if let Some(tick) = start.or(wait_at) {
                 let notes = member.notes.as_ref();
                 let sounding = notes.map(|notes| notes.sounding_at(tick));
-                let (sounding, clicks) = (sounding.unwrap_or_default(), member.clicks());
-                member.player.count_in(tick, sounding, count, clicks)
+                let sounding = sounding.unwrap_or_default();
+                if waits {
+                    member.player.wait_from(sounding)
+                } else {
+                    let clicks = member.clicks(click_pattern);
+                    member.player.count_in(tick, sounding, count, clicks)
+                }
             } else if self.playing.is_some() {
                 member.player.join()
             } else {
@@ -1761,6 +1894,7 @@ pub(crate) fn check(song: &Song, sample_rate: u32) -> Result<(), PatternError> {
 
 #[cfg(test)]
 mod tests {
+    use fq_engine::live::live_queue;
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
@@ -3054,6 +3188,187 @@ mod tests {
             let expected: Vec<_> = (0..beats).map(|i| i as f64 * beat).collect();
             assert_near(&ears.notes, &expected);
             assert_near(&ears.clicks, &expected);
+        }
+    }
+
+    /// Where the clicks of this many beats are, with `parts` to each.
+    fn every_part(song: &Song, rate: u32, parts: u8, beats: usize) -> Vec<f64> {
+        let beat = song.tempo().samples_per_tick(rate.into()) * TICKS_PER_QUARTER as f64;
+        let parts = usize::from(parts);
+        (0..beats * parts)
+            .map(|nth| nth as f64 * beat / parts as f64)
+            .collect()
+    }
+
+    #[test]
+    fn clicks_between_the_beats_are_on_their_sample_round_the_loop_and_after_a_new_tempo() {
+        const LOW: u32 = 8_000;
+        for parts in 1..=4 {
+            let mut song = note_on_every_beat();
+            set_tempo(&mut song, 97.3);
+            let mut playback = playback(LOW, 300, |_, _| Box::new(Impulse));
+            playback.band.set_metronome(true);
+            playback.band.set_click_pattern(ClickPattern {
+                parts,
+                ..ClickPattern::default()
+            });
+            playback.band.play_from(0);
+            assert!(playback.band.update(&song, &Sounds::default()).unwrap());
+            let beats = 10 * (song.loop_length() / TICKS_PER_QUARTER) as usize;
+            let expected = every_part(&song, LOW, parts, beats);
+            let between = 0.5 * (expected[1] - expected[0]);
+            let end = (expected[expected.len() - 1] + between) as usize;
+            let mut ears = Ears::default();
+            while ears.heard < end {
+                ears.hear(&mut playback, 300.min(end - ears.heard));
+            }
+            assert_near(&ears.clicks, &expected);
+            // A new tempo, on a beat.
+            set_tempo(&mut song, 133.7);
+            assert!(playback.band.update(&song, &Sounds::default()).unwrap());
+            ears.clicks.clear();
+            for _ in 0..200 {
+                ears.hear(&mut playback, 300);
+            }
+            let step = song.tempo().samples_per_tick(LOW.into()) * TICKS_PER_QUARTER as f64;
+            let step = step / f64::from(parts);
+            for pair in ears.clicks.windows(2).skip(1) {
+                let apart = (pair[1] - pair[0]) as f64;
+                assert!(
+                    (apart - step).abs() <= 1.0,
+                    "{parts}: {apart} is not {step}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_choice_between_beats_is_heard_from_the_next_beat() {
+        for (before, after) in [(2, 1), (2, 3), (3, 4), (4, 2), (1, 2)] {
+            let song = note_on_every_beat();
+            let mut playback = playback(RATE, 256, |_, _| Box::new(Impulse));
+            let parts = |parts| ClickPattern {
+                parts,
+                ..ClickPattern::default()
+            };
+            playback.band.set_click_pattern(parts(before));
+            playback.band.set_metronome(true);
+            playback.band.play_from(0);
+            assert!(playback.band.update(&song, &Sounds::default()).unwrap());
+            let mut ears = Ears::default();
+            // Just after the second beat.
+            let old = every_part(&song, RATE, before, 20);
+            let changed = old[usize::from(before)] as usize + 256;
+            while ears.heard < changed {
+                ears.hear(&mut playback, 256);
+            }
+            playback.band.set_click_pattern(parts(after));
+            assert!(playback.band.update(&song, &Sounds::default()).unwrap());
+            let new = every_part(&song, RATE, after, 20);
+            let third = new[2 * usize::from(after)] as usize;
+            let end = new[3 * usize::from(after)] as usize + 100;
+            while ears.heard < end {
+                ears.hear(&mut playback, 256);
+            }
+            let mut expected: Vec<_> = old[..2 * usize::from(before)].to_vec();
+            let rest = new.iter().copied();
+            expected.extend(rest.filter(|at| *at as usize >= third && *at as usize <= end));
+            assert_near(&ears.clicks, &expected);
+        }
+    }
+
+    #[test]
+    fn silent_beats_are_left_out_but_a_count_in_clicks_them() {
+        let song = note_on_every_beat();
+        let pattern = ClickPattern {
+            parts: 1,
+            beats: [Kind::Silent, Kind::Strong, Kind::Silent, Kind::Strong],
+        };
+        let beats = every_part(&song, RATE, 1, 8);
+        let end = (beats[7] + 100.0) as usize;
+        let mut playback = playback(RATE, 256, |_, _| Box::new(Impulse));
+        playback.band.set_click_pattern(pattern);
+        playback.band.set_metronome(true);
+        playback.band.count_in(0, 4 * TICKS_PER_QUARTER);
+        assert!(playback.band.update(&song, &Sounds::default()).unwrap());
+        let mut ears = Ears::default();
+        while ears.heard < end {
+            ears.hear(&mut playback, 256);
+        }
+        // Four of the count, and then the second and fourth beat of the bar.
+        let expected = [0, 1, 2, 3, 5, 7].map(|beat| beats[beat]);
+        assert_near(&ears.clicks, &expected);
+    }
+
+    #[test]
+    fn at_half_speed_the_notes_and_the_clicks_take_twice_as_long() {
+        let mut random = Random(0x1357_9BDF_2468_ACE1);
+        for speed in [1.0, 0.9, 0.75, 0.5] {
+            let song = note_on_every_beat();
+            let mut playback = playback(RATE, 256, |_, _| Box::new(Impulse));
+            playback.band.set_speed(speed);
+            playback.band.set_metronome(true);
+            playback.band.play_from(0);
+            assert!(playback.band.update(&song, &Sounds::default()).unwrap());
+            let slowed: Vec<_> = every_part(&song, RATE, 1, 6)
+                .iter()
+                .map(|at| at / speed)
+                .collect();
+            let mut ears = Ears::default();
+            while ears.heard < slowed[5] as usize + 100 {
+                ears.hear(&mut playback, 1 + random.below(500) as usize);
+            }
+            assert_near(&ears.notes, &slowed);
+            assert_near(&ears.clicks, &slowed);
+        }
+    }
+
+    #[test]
+    fn a_song_that_waits_starts_with_the_first_note_and_clicks_on_it() {
+        for by_queue in [false, true] {
+            let song = note_on_every_beat();
+            let track = first(&song);
+            let mut playback = playback(RATE, 256, |_, _| Box::new(Impulse));
+            let (mut sender, mut keeper) = live_queue();
+            playback.band.hear(keeper.starts());
+            playback.band.set_metronome(true);
+            playback.band.start_on_note(0);
+            assert!(playback.band.update(&song, &Sounds::default()).unwrap());
+            if by_queue {
+                playback.band.listen(track, keeper.lend().unwrap()).unwrap();
+            }
+            let mut ears = Ears::default();
+            for _ in 0..40 {
+                ears.hear(&mut playback, 256);
+                playback.band.update(&song, &Sounds::default()).unwrap();
+            }
+            assert!(ears.clicks.is_empty() && ears.notes.is_empty());
+            assert!(playback.band.is_waiting());
+            assert_eq!(playback.band.position(), None);
+            let note = LiveNote {
+                key: LiveKey(1),
+                time_nanos: 0,
+                action: LiveAction::Start {
+                    pitch: 64,
+                    velocity: 100,
+                },
+            };
+            let pressed = ears.heard;
+            if by_queue {
+                sender.send(note);
+            } else {
+                playback.band.play_live(track, note).unwrap();
+            }
+            let beat = every_part(&song, RATE, 1, 2)[1] as usize;
+            while ears.heard < pressed + beat + 100 {
+                ears.hear(&mut playback, 256);
+                playback.band.update(&song, &Sounds::default()).unwrap();
+            }
+            assert!(!playback.band.is_waiting());
+            // At once, as when nothing plays, and the song with it.
+            let expected = [pressed as f64, (pressed + beat) as f64];
+            assert_near(&ears.clicks, &expected);
+            assert_eq!(ears.notes[0], pressed);
         }
     }
 

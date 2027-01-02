@@ -9,7 +9,10 @@ use std::{
 };
 
 use crate::auto_grid::Auto;
-use fq_devices::{compressor, drum_kit, sampler};
+use fq_devices::{
+    click::{Kind, MOST_PARTS},
+    compressor, drum_kit, sampler,
+};
 use fq_format::{Settings, SettingsFile};
 use fq_gfx::{Rect, Scene, TextSystem};
 use fq_model::Key as SongKey;
@@ -24,7 +27,7 @@ use fq_ui::{
     button::Button,
     icon::Icon,
     look::{ICON_BUTTON_WIDTH, Theme},
-    menu::{MenuButton, MenuItem},
+    menu::{BoxLook, MenuButton, MenuItem},
     number::NumberField,
     tabs::Tabs,
     text_field::TextField,
@@ -135,6 +138,9 @@ const TIME_WIDTH: f32 = 40.0;
 const TEMPO_WIDTH: f32 = 80.0;
 /// Wide enough for "B♭ harmonic minor".
 const KEY_WIDTH: f32 = 136.0;
+const SLOW_WIDTH: f32 = 40.0;
+/// How long the record light stays on, or off, while a recording waits.
+const PULSE: Duration = Duration::from_millis(700);
 const BUTTON_GAP: f32 = 8.0;
 /// Between the icons at the right of the top bar.
 const ICON_GAP: f32 = 4.0;
@@ -188,6 +194,10 @@ struct Ids {
     record: WidgetId,
     /// How long Record goes on.
     record_menu: WidgetId,
+    /// Shows that the song plays slower, and puts it back.
+    slow: WidgetId,
+    /// The speeds to practise at, beside the tempo.
+    speed_menu: WidgetId,
     /// Turns rubbing out on and off.
     rub: WidgetId,
     keep: WidgetId,
@@ -264,6 +274,8 @@ impl Ids {
             instruments: self.instruments,
             song_menu: self.song_menu,
             bar_gives_way: self.rub,
+            slow: self.slow,
+            speed_menu: self.speed_menu,
             middle: vec![
                 item(self.play, ICON_BUTTON_WIDTH, ICON_GAP),
                 item(self.record, ICON_BUTTON_WIDTH, ICON_GAP),
@@ -271,7 +283,9 @@ impl Ids {
                 item(self.rub, ICON_BUTTON_WIDTH, ICON_GAP),
                 item(self.keep, ICON_BUTTON_WIDTH, KEEP_GAP),
                 item(self.position, POSITION_WIDTH, KEEP_GAP),
-                item(self.tempo, TEMPO_WIDTH, GAP),
+                item(self.tempo, TEMPO_WIDTH, ICON_GAP),
+                item(self.slow, SLOW_WIDTH, ICON_GAP),
+                item(self.speed_menu, CLICK_MENU_WIDTH, GAP),
             ],
             position: self.position,
             time: item(self.time, TIME_WIDTH, KEEP_GAP),
@@ -437,11 +451,17 @@ pub struct Studio<O> {
     /// Whether the button is Stop.
     shows_playing: bool,
     /// Whether the button is red.
-    shows_recording: bool,
+    /// Whether the record button says Stop, and whether it is lit.
+    shows_recording: (bool, bool),
+    /// When the light of a recording that waits began to pulse.
+    pulse_began: Instant,
     /// Whether the Rub out button is lit, and whether it can be pressed.
     shows_rubbing: (bool, bool),
     /// How many bars Record goes on for, or 0 for until it is pressed again.
     record_bars: u8,
+    /// What the menu beside the tempo and the button after it show, and whether the slower
+    /// speeds can be chosen.
+    shows_speed: (u8, bool),
     shows_keep: bool,
     /// Whether the loop's button is lit.
     shows_loop: bool,
@@ -523,7 +543,7 @@ impl<O: Output> Studio<O> {
             rail: { rail.insert(Rail::add(&mut tree, root)).id() },
             song_menu: tree.add(root, SongMenu::new()),
             play: tree.add(root, play_button(false, &shortcuts)),
-            record: tree.add(root, record_button(false, &shortcuts)),
+            record: tree.add(root, record_button(false, false, &shortcuts)),
             record_menu: tree.add(root, record_menu(record_bars)),
             rub: tree.add(root, rub_button(false, false, &shortcuts)),
             keep: tree.add(root, keep_button(false, &shortcuts)),
@@ -534,6 +554,8 @@ impl<O: Output> Studio<O> {
             position_field: tree.add(position_slot, TextField::new("Go to", "17").bare().snug()),
             time: tree.add(root, Label::new("0:00")),
             tempo: tree.add(root, tempo_field(song)),
+            slow: tree.add(root, slow_button(100)),
+            speed_menu: tree.add(root, speed_menu(100, true)),
             key: tree.add(root, key_button()),
             click: tree.add(root, click_button(false, &shortcuts)),
             click_menu: tree.add(root, click_menu(clicks)),
@@ -677,9 +699,11 @@ impl<O: Output> Studio<O> {
             #[cfg(test)]
             pretend_time: None,
             shows_playing: false,
-            shows_recording: false,
+            shows_recording: (false, false),
+            pulse_began: Instant::now(),
             shows_rubbing: (false, false),
             record_bars,
+            shows_speed: (100, true),
             shows_keep: false,
             shows_loop: song_loops,
             shows_exporting: false,
@@ -1157,6 +1181,10 @@ impl<O: Output> Studio<O> {
                         level: level as f32,
                         ..self.sound.clicks()
                     });
+                    redraw = true;
+                }
+                Action::BoxClicked(beat) if id == self.ids.click_menu => {
+                    self.change_beat(beat);
                     redraw = true;
                 }
                 Action::ValueChanged(by) if id == self.ids.divider => {
@@ -1703,9 +1731,8 @@ impl<O: Output> Studio<O> {
     fn choose_record_length(&mut self, bars: u8) {
         self.record_bars = bars;
         record_file::save(self.folder.as_deref(), bars);
-        let folded = self.shell().is_bar_folded();
-        let rub = folded.then_some(self.shows_rubbing);
-        self.set_items(self.ids.record_menu, record_items(bars, rub));
+        let folded = self.folded_record_items(self.shows_rubbing);
+        self.set_items(self.ids.record_menu, record_items(bars, folded));
     }
 
     /// Changes the count-in or the clicks, and remembers that. The song stays the same.
@@ -1713,6 +1740,78 @@ impl<O: Output> Studio<O> {
         self.sound.set_clicks(clicks, self.history.song());
         click_file::save(self.folder.as_deref(), clicks);
         self.set_items(self.ids.click_menu, click_items(clicks));
+        let menu = self.tree.get_mut::<MenuButton>(self.ids.click_menu);
+        menu.expect("this widget is a menu")
+            .set_boxes(&beat_looks(clicks));
+    }
+
+    /// A strong beat becomes ordinary, an ordinary one silent, and a silent one strong.
+    fn change_beat(&mut self, beat: usize) {
+        let mut clicks = self.sound.clicks();
+        let Some(kind) = clicks.pattern.beats.get_mut(beat) else {
+            return;
+        };
+        *kind = match kind {
+            Kind::Strong => Kind::Ordinary,
+            Kind::Ordinary | Kind::Between => Kind::Silent,
+            Kind::Silent => Kind::Strong,
+        };
+        self.change_clicks(clicks);
+    }
+
+    /// Makes the top bar agree with the speed. A song that gains a sound file goes back to
+    /// full speed. Returns whether anything changed.
+    fn show_speed(&mut self) -> bool {
+        let usable = self.can_slow_down();
+        if !usable && self.sound.speed() < 100 {
+            self.sound.set_speed(100, self.history.song());
+        }
+        let percent = self.sound.speed();
+        if std::mem::replace(&mut self.shows_speed, (percent, usable)) == (percent, usable) {
+            return false;
+        }
+        self.set_items(self.ids.speed_menu, speed_items(percent, usable));
+        let menu = self.tree.get_mut::<MenuButton>(self.ids.speed_menu);
+        menu.expect("this widget is a menu")
+            .set_about(speed_about(usable));
+        if percent < 100 {
+            let button = self.tree.get_mut(self.ids.slow);
+            *button.expect("this widget is a button") = slow_button(percent);
+        }
+        self.shell().set_slow(percent < 100);
+        true
+    }
+
+    fn folded_record_items(&mut self, rub: (bool, bool)) -> Option<Folded> {
+        let speed = (self.sound.speed(), self.can_slow_down());
+        self.shell()
+            .is_bar_folded()
+            .then_some(Folded { rub, speed })
+    }
+
+    /// Plays the song slower, or at its tempo again. It is no part of the song.
+    fn choose_speed(&mut self, percent: u8) {
+        if percent < 100 && !self.can_slow_down() {
+            return;
+        }
+        self.sound.set_speed(percent, self.history.song());
+    }
+
+    /// Whether the light of a recording that waits is on just now.
+    fn pulse_is_lit(&self) -> bool {
+        (self.pulse_began.elapsed().as_millis() / PULSE.as_millis()).is_multiple_of(2)
+    }
+
+    /// Sound files cannot be slowed down.
+    fn can_slow_down(&self) -> bool {
+        let mut tracks = self.song().tracks();
+        tracks.all(|(_, track)| track.sound_clips().next().is_none())
+    }
+
+    /// How long a tick of the song lasts as it is heard now, in nanoseconds.
+    fn heard_nanos_per_tick(&self) -> f64 {
+        let percent = self.sound.applied_speed();
+        self.song().tempo().samples_per_tick(1e9) * 100.0 / f64::from(percent)
     }
 
     fn apply(&mut self, command: Command) {
@@ -1951,6 +2050,7 @@ impl<O: Output> Studio<O> {
             .restart(self.export_wait.as_ref().map(|(wait, _)| wait));
         self.forget_preview();
         self.sound.start_another_song();
+        self.sound.set_speed(100, self.history.song());
         // It may have an effect with the same id, whose picture is of the old song.
         self.sound_panel.choose(None);
         self.copied_effects.clear();
@@ -2350,17 +2450,28 @@ impl<O: Output> Studio<O> {
             }
         }
         let recording = self.live.is_recording();
-        if self.shows_recording != recording {
-            self.shows_recording = recording;
+        let lit = recording && (!self.sound.is_waiting() || self.pulse_is_lit());
+        if self.shows_recording != (recording, lit) {
+            self.shows_recording = (recording, lit);
             let button = self.tree.get_mut(self.ids.record);
-            *button.expect("this widget is a button") = record_button(recording, &self.shortcuts);
+            *button.expect("this widget is a button") =
+                record_button(recording, lit, &self.shortcuts);
             changed = true;
         }
         let rubbing = self.live.rub.is_on();
-        let can_rub = rubbing || playing && self.sound.count_left().is_none();
-        let folded = self.shell().is_bar_folded();
-        let items = record_items(self.record_bars, folded.then_some((rubbing, can_rub)));
+        let begun = self.sound.count_left().is_none() && !self.sound.is_waiting();
+        let can_rub = rubbing || playing && begun;
+        let folded = self.folded_record_items((rubbing, can_rub));
+        let faint = folded.as_ref().is_some_and(|folded| !folded.speed.1);
+        let items = record_items(self.record_bars, folded);
         changed |= self.set_items(self.ids.record_menu, items);
+        let menu = self.tree.get_mut::<MenuButton>(self.ids.record_menu);
+        menu.expect("this widget is a menu").set_about(if faint {
+            RECORD_ABOUT_FULL_SPEED
+        } else {
+            RECORD_ABOUT
+        });
+        changed |= self.show_speed();
         if self.shows_rubbing != (rubbing, can_rub) {
             self.shows_rubbing = (rubbing, can_rub);
             let button = self.tree.get_mut(self.ids.rub);
@@ -2449,9 +2560,10 @@ impl<O: Output> Studio<O> {
         // The hints show for as long as the keys do, so these must come first. What to know
         // while recording matters more than hits that do not show.
         let counts = self.sound.count_left().is_some();
+        let waits = self.sound.is_waiting();
         let hint = self
             .live
-            .hint(self.sound_panel.is_rack(), drums, range, counts);
+            .hint(self.sound_panel.is_rack(), drums, range, counts, waits);
         let hint = hint.as_deref();
         let unkept = self
             .is_reshaping()
@@ -2614,19 +2726,49 @@ fn record_menu(bars: u8) -> MenuButton {
     MenuButton::new("Record for", record_items(bars, None))
         .arrow_only()
         .width(CLICK_MENU_WIDTH)
-        .about("How long a recording goes on. After a set number of bars, they loop.")
+        .about(RECORD_ABOUT)
 }
 
-/// `rub` is whether Rub out is on, and whether it can be pressed, where the top bar has no room
-/// for its button.
-fn record_items(chosen: u8, rub: Option<(bool, bool)>) -> Vec<MenuItem> {
+const RECORD_ABOUT: &str = "How long a recording goes on. After a set number of bars, they loop.";
+/// Where the menu beside Record has the speeds too, and they are faint.
+const RECORD_ABOUT_FULL_SPEED: &str = "How long a recording goes on. A song with sound files on a \
+     track can only play at full speed.";
+
+/// What the menu beside Record also has where the top bar has no room for it.
+struct Folded {
+    /// Whether Rub out is on, and whether it can be pressed.
+    rub: (bool, bool),
+    /// The speed, and whether the slower ones can be chosen.
+    speed: (u8, bool),
+}
+
+fn record_items(chosen: u8, folded: Option<Folded>) -> Vec<MenuItem> {
     let items = record_file::BARS
         .map(|bars| MenuItem::new(actions::record_for_name(bars)).ticked(bars == chosen));
-    let rub = rub.map(|(on, can)| {
-        let item = MenuItem::new("Rub out").ticked(on).line_above();
-        if can { item } else { item.disabled() }
+    let folded = folded.into_iter().flat_map(|Folded { rub, speed }| {
+        let (on, can) = rub;
+        let rub = MenuItem::new("Rub out").ticked(on).line_above();
+        let rub = if can { rub } else { rub.disabled() };
+        let speeds = speed_items(speed.0, speed.1)
+            .into_iter()
+            .zip(actions::SPEEDS);
+        let speeds = speeds.map(|(item, percent)| {
+            let name = format!("Speed: {}", actions::speed_name(percent));
+            let named = MenuItem::new(name).ticked(item.is_ticked());
+            let named = if item.is_disabled() {
+                named.disabled()
+            } else {
+                named
+            };
+            if percent == 100 {
+                named.line_above()
+            } else {
+                named
+            }
+        });
+        [rub].into_iter().chain(speeds).collect::<Vec<_>>()
     });
-    items.into_iter().chain(rub).collect()
+    items.into_iter().chain(folded).collect()
 }
 
 /// Lit while rubbing out, and faint while the song is stopped.
@@ -2641,7 +2783,7 @@ fn rub_button(on: bool, can: bool, shortcuts: &Shortcuts) -> Button {
 }
 
 /// Red while recording.
-fn record_button(recording: bool, shortcuts: &Shortcuts) -> Button {
+fn record_button(recording: bool, lit: bool, shortcuts: &Shortcuts) -> Button {
     let name = if recording {
         "Stop recording"
     } else {
@@ -2649,7 +2791,7 @@ fn record_button(recording: bool, shortcuts: &Shortcuts) -> Button {
     };
     let button = icon_button(Icon::Record, name, ActionId::Record, shortcuts)
         .about("Records the notes you play, on your computer keyboard or a MIDI keyboard.");
-    lit_if(recording, button)
+    lit_if(lit, button)
 }
 
 /// Lit while the metronome is on.
@@ -2674,17 +2816,70 @@ fn click_menu(clicks: Clicks) -> MenuButton {
         )
         .arrow_only()
         .width(CLICK_MENU_WIDTH)
-        .about("Bars of clicks before a recording, and how loud the clicks are.")
+        .boxes("Strong beats", beat_looks(clicks))
+        .about("How a recording begins, and what the clicks are like.")
 }
 
 fn click_items(clicks: Clicks) -> Vec<MenuItem> {
-    let bars = 0..=Clicks::MOST_BARS;
-    let bars = bars
-        .map(|bars| MenuItem::new(actions::count_in_name(bars)).ticked(bars == clicks.count_in));
+    let bars = (0..=Clicks::MOST_BARS).map(|bars| {
+        let ticked = bars == clicks.count_in && !clicks.start_on_note;
+        MenuItem::new(actions::count_in_name(bars)).ticked(ticked)
+    });
+    let on_note = MenuItem::new(actions::START_ON_NOTE).ticked(clicks.start_on_note);
     let only = MenuItem::new("Click only while recording")
         .ticked(clicks.only_recording)
         .line_above();
-    bars.chain([only]).collect()
+    let heading = MenuItem::new("Between the beats").disabled().line_above();
+    let parts = (1..=MOST_PARTS).map(|parts| {
+        MenuItem::new(actions::click_parts_name(parts)).ticked(parts == clicks.pattern.parts)
+    });
+    bars.chain([on_note, only, heading]).chain(parts).collect()
+}
+
+fn beat_looks(clicks: Clicks) -> Vec<BoxLook> {
+    let look = |kind: &Kind| match kind {
+        Kind::Strong => BoxLook::Lit,
+        Kind::Silent => BoxLook::Off,
+        Kind::Ordinary | Kind::Between => BoxLook::Plain,
+    };
+    clicks.pattern.beats.iter().map(look).collect()
+}
+
+/// Beside the tempo.
+fn speed_menu(percent: u8, usable: bool) -> MenuButton {
+    MenuButton::new("Speed", speed_items(percent, usable))
+        .arrow_only()
+        .width(CLICK_MENU_WIDTH)
+        .about(speed_about(usable))
+}
+
+fn speed_items(chosen: u8, usable: bool) -> Vec<MenuItem> {
+    let item = |percent| {
+        let item = MenuItem::new(actions::speed_name(percent)).ticked(percent == chosen);
+        if usable || percent == 100 {
+            item
+        } else {
+            item.disabled()
+        }
+    };
+    actions::SPEEDS.map(item).into_iter().collect()
+}
+
+fn speed_about(usable: bool) -> &'static str {
+    if usable {
+        "Plays the song slower, without changing its tempo."
+    } else {
+        "A song with sound files on a track can only play at full speed."
+    }
+}
+
+/// Shows that the song plays slower, and puts it back.
+fn slow_button(percent: u8) -> Button {
+    let name = actions::speed_name(percent);
+    lit_if(
+        true,
+        Button::new(name).about("Press to play at full speed again."),
+    )
 }
 
 fn undo_button(shortcuts: &Shortcuts) -> Button {
@@ -3082,6 +3277,8 @@ mod phrase_tests;
 mod playing_tests;
 #[cfg(test)]
 mod pointer_tests;
+#[cfg(test)]
+mod practise_tests;
 #[cfg(test)]
 mod recent_tests;
 #[cfg(test)]

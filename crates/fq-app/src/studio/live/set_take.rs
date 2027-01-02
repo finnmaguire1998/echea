@@ -180,7 +180,7 @@ impl<O: Output> Studio<O> {
             return;
         };
         let repeat = self.song().loop_range();
-        let nanos_per_tick = self.song().tempo().samples_per_tick(1e9);
+        let nanos_per_tick = self.heard_nanos_per_tick();
         let Some(take) = &mut self.live.set else {
             return;
         };
