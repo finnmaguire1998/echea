@@ -121,6 +121,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Or give a clip a Timing: 50%, 75% or 100% of the way to the grid, or as played. Your notes stay where you played them, thin lines show where you hear them, and you can change it at any time.
 - Change how loud notes are with the bars under the grid, or with ⌘↑ and ⌘↓.
 - See and draw what the pedal and the wheels do under the grid. While the notes have nearly all the window, a menu chooses loudness, pedal, bend or wheel.
+- The same menu has "Swell", where you draw how loud the track is from silent to its full level, and "Pressure" once something is in it. Before that, "Show pressure" in Find brings it up. Drum tracks have loudness and swells. Where there is no room for the menu, Find has every lane.
 - With the pedal or a wheel showing, choose "Edit the lane with keys" from Find or the menu. ← and → move the chosen stretch, ⇧ with them changes where it ends and ⌥⇧ where it starts. ⌥ with ← or → goes to the empty place beside it and then to the next one, and on an empty place ← and → move along. Enter adds one there. ↑ and ↓ change a wheel's value a little and Page Up and Page Down a lot. On the pedal Enter removes one. On a wheel it goes inside the movement, where ← and → pick one step of it to change. Delete removes it, and Escape goes back.
 - Zoom (⌘] and ⌘[, or pinch), show the whole clip (⌘9), or give the notes nearly all the window.
 - Reshape the chosen notes with tools you can adjust while the song plays: line up, change lengths, loosen, change speed, play backwards or turn upside down.
@@ -150,6 +151,8 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Record what you play (⌘R). With the loop on, each time round adds to what is there. Recording where there is no clip adds one.
 - Hear a bar of clicks before a recording starts, or two, or none. The top bar counts the beats that are left. A note played just before the first beat is put on it.
 - Play with a sustain pedal and with pitch and modulation wheels. What they do is recorded with the notes and saved in the song.
+- Press harder on a key you hold, if your keyboard sends pressure, and the synth adds a little vibrato. "Pressure changes", on the synth's "Each note" card, makes that brightness, loudness or nothing instead, and sets how much. Recorded instruments add vibrato to sounds that hold. Keyboards that send the pressure of each key change only that key's note. It is recorded with the notes.
+- Swell a synth, sampled or drum track with an expression or volume pedal (MIDI controls 11 and 7), from silent to its full level and before its effects. It is recorded with the notes, and the volume slider does not move. The sound stays where the pedal was left until the pedal moves again, and each song starts at full.
 - Keep what you just played while Record was off, with the Keep button or ⇧⌘R. Press it again for what you played before that. Undo takes it back.
 
 ## Synth
