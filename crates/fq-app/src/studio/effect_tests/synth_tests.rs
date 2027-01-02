@@ -667,3 +667,63 @@ fn a_ready_made_sound_brings_its_own_waves() {
     });
     assert_eq!(t.waves(), [true, true, false, false]);
 }
+
+#[test]
+fn a_wave_is_copied_pasted_and_swapped_from_its_menu() {
+    const COPY: usize = 0;
+    const PASTE: usize = 1;
+    const SWAP: usize = 2;
+    for size in [crate::SMALLEST_WINDOW, LARGE] {
+        for by in BOTH {
+            let mut t = with_sound("Plain waves", size);
+            let faint = |t: &Test, wave| {
+                let menu = t.studio.tree.get::<MenuButton>(t.wave_menu(wave));
+                menu.expect("this widget is a menu").items()[PASTE].is_disabled()
+            };
+            let wave = |t: &Test, wave: usize| {
+                let sound = t.sound().clone();
+                synth_panels::copy_wave(&sound, wave)
+            };
+            assert!(faint(&t, 1), "nothing is copied yet");
+            // A wide card has the shapes side by side, and a narrow one has them in a list.
+            let shape = |t: &mut Test, wave: usize, item: usize| {
+                let wave = t.studio.sound_panel.synth().core.waves[wave].clone();
+                if size == LARGE {
+                    t.press_it(wave.types[item], by);
+                } else {
+                    t.pick(wave.list, item, by);
+                }
+            };
+            t.one_step(|t| shape(t, 0, 3));
+            t.studio.layout(t.size, &mut t.text);
+            let before = t.studio.song().clone();
+            t.pick(t.wave_menu(0), COPY, by);
+            assert_eq!(*t.studio.song(), before, "copying changes nothing");
+            assert_eq!(t.studio.note_message.as_deref(), Some("Wave 1 copied."));
+            t.studio.layout(t.size, &mut t.text);
+            assert!(!faint(&t, 1));
+
+            let first = wave(&t, 0);
+            assert_ne!(wave(&t, 1), first);
+            t.one_step(|t| t.pick(t.wave_menu(1), PASTE, by));
+            assert_eq!(wave(&t, 1), first);
+            assert_eq!(wave(&t, 0), first);
+            // Changing one afterwards leaves the other.
+            t.one_step(|t| shape(t, 1, 0));
+            assert_eq!(wave(&t, 0), first);
+            let second = wave(&t, 1);
+            t.one_step(|t| t.pick(t.wave_menu(0), SWAP, by));
+            assert_eq!((wave(&t, 0), wave(&t, 1)), (second, first));
+
+            // It stays copied for another track.
+            let add = ActionId::AddTrack(Track::SYNTH);
+            t.studio.run(add, false, &mut t.text);
+            t.studio.history.end_step();
+            t.show_sound_tab();
+            t.studio.layout(t.size, &mut t.text);
+            assert!(!faint(&t, 1));
+            t.one_step(|t| t.pick(t.wave_menu(1), PASTE, by));
+            assert_eq!(wave(&t, 1), first);
+        }
+    }
+}

@@ -621,6 +621,45 @@ mod tests {
 
     use State::{Hidden, Off, On};
 
+    /// Goes through every control of the synth, so that one added to a wave later cannot be
+    /// left out of Paste.
+    #[test]
+    fn a_pasted_wave_is_equal_in_every_setting() {
+        let of_wave = |wave: usize| -> Vec<_> {
+            let states = [WAVE_2_ON, WAVE_3_STATE, WAVE_4_STATE];
+            let mine = parameters()
+                .into_iter()
+                .filter(|p| p.group == WAVE_NAMES[wave] && !states.contains(&p.id));
+            mine.collect()
+        };
+        for from in 0..MOST_WAVES {
+            for to in (0..MOST_WAVES).filter(|to| *to != from) {
+                let mut sound = sound(&[(WAVE_3_STATE, WAVE_ON), (WAVE_4_STATE, WAVE_ON)]);
+                for parameter in of_wave(from) {
+                    let value = match &parameter.kind {
+                        ParameterKind::Number { min, max, .. } => {
+                            if *min == parameter.default_value() {
+                                *max
+                            } else {
+                                *min
+                            }
+                        }
+                        _ => 1.0,
+                    };
+                    set(&mut sound, parameter.id, value);
+                }
+                let copy = copy_wave(&sound, from);
+                paste_wave(&mut sound, to, copy);
+                let (from, to) = (of_wave(from), of_wave(to));
+                assert_eq!(from.len(), to.len());
+                for (a, b) in from.iter().zip(&to) {
+                    assert_eq!(a.name, b.name);
+                    assert_eq!(value(&sound, a.id), value(&sound, b.id), "{}", a.name);
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_new_sound_has_only_the_filter() {
         assert_eq!(states(&Sound::default()), [Hidden, On, Hidden, Hidden]);

@@ -272,10 +272,8 @@ impl<O: Output> Studio<O> {
                 self.show_sound();
             }
             Asked::CopyWave(wave) => {
-                let place = (self.song(), self.tracks.chosen);
-                // The panel is borrowed by itself, beside the song.
-                let place = (place.0.clone(), place.1);
-                if self.sound_panel.copy_wave(wave, (&place.0, place.1)) {
+                let place = (self.history.song(), self.tracks.chosen);
+                if self.sound_panel.copy_wave(wave, place) {
                     self.note_message = Some(format!("{} copied.", WAVE_NAMES[wave]));
                     self.show_sound();
                 }
