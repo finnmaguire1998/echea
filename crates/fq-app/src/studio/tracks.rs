@@ -207,7 +207,7 @@ impl<O: Output> Studio<O> {
                     clips.any(|(_, clip)| clip.notes().next().is_some())
                 });
                 if !self.shows_mixer() {
-                    self.show_panel(if has_notes { SOUND } else { NOTES }, false);
+                    self.reveal_panel(if has_notes { SOUND } else { NOTES }, false);
                 }
             }
             Asked::Choose(place) => self.choose_place(place, text),
@@ -324,7 +324,7 @@ impl<O: Output> Studio<O> {
             return;
         }
         if self.new_track(kind, fq_model::Sound::default(), text) {
-            self.show_panel(NOTES, true);
+            self.reveal_panel(NOTES, true);
         }
     }
 
@@ -402,7 +402,7 @@ impl<O: Output> Studio<O> {
     #[cfg(test)]
     pub(super) fn add_kit_track(&mut self, text: &mut TextSystem) {
         if self.add_built(drum_kit::ID, text, |_, track| track.with_kind(drum_kit::ID)) {
-            self.show_panel(NOTES, true);
+            self.reveal_panel(NOTES, true);
         }
     }
 
@@ -599,8 +599,8 @@ impl<O: Output> Studio<O> {
     /// Shows the notes of the chosen clip. With `open`, they also get nearly all the height,
     /// and the keyboard.
     pub(super) fn open_notes(&mut self, open: bool) {
-        self.show_panel(NOTES, open);
-        if open && self.shell().can_expand() {
+        self.reveal_panel(NOTES, open);
+        if open && !self.windows.is_out(NOTES) && self.shell().can_expand() {
             self.set_expanded(true);
         }
     }
@@ -652,7 +652,7 @@ impl<O: Output> Studio<O> {
         self.show_song();
         if id.is_none() {
             // Ready to write in.
-            self.show_panel(NOTES, false);
+            self.reveal_panel(NOTES, false);
         }
     }
 

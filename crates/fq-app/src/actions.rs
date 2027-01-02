@@ -154,6 +154,10 @@ pub enum ActionId {
     ShowMixer,
     /// Give the Mixer a window of its own, or put it back in its tab.
     MixerWindow,
+    /// The same for the notes.
+    NotesWindow,
+    /// The same for the sound.
+    SoundWindow,
     Expand,
     ShowKeys,
     /// Show or hide the Instruments panel.
@@ -172,6 +176,8 @@ pub enum ActionId {
     WindowZoomReset,
     /// The colours of the whole window.
     Theme(Theme),
+    /// Light when the Mac is light, and dark when it is dark.
+    MatchMac,
     RestoreShortcuts,
     Louder,
     Quieter,
@@ -310,6 +316,8 @@ pub fn all() -> Vec<ActionId> {
         ShowSound,
         ShowMixer,
         MixerWindow,
+        NotesWindow,
+        SoundWindow,
         ClearPeak,
         Expand,
         ShowKeys,
@@ -325,6 +333,7 @@ pub fn all() -> Vec<ActionId> {
         Theme(look::Theme::Charcoal),
         Theme(look::Theme::Black),
         Theme(look::Theme::Light),
+        MatchMac,
         RestoreShortcuts,
         Note(NoteAction::ChooseAll),
         Note(NoteAction::Cut),
@@ -470,6 +479,8 @@ impl ActionId {
             Self::ShowSound => "view.sound",
             Self::ShowMixer => "view.mixer",
             Self::MixerWindow => "view.mixer_window",
+            Self::NotesWindow => "view.notes_window",
+            Self::SoundWindow => "view.sound_window",
             Self::ClearPeak => "view.clear_peak",
             Self::Expand => "view.expand",
             Self::ShowKeys => "view.keys",
@@ -484,6 +495,7 @@ impl ActionId {
             Self::Theme(Theme::Charcoal) => "theme.charcoal",
             Self::Theme(Theme::Black) => "theme.black",
             Self::Theme(Theme::Light) => "theme.light",
+            Self::MatchMac => "theme.match",
             Self::RestoreShortcuts => "view.restore_shortcuts",
             Self::Louder => "notes.louder",
             Self::Quieter => "notes.quieter",
@@ -650,6 +662,8 @@ impl ActionId {
             | Self::ShowSound
             | Self::ShowMixer
             | Self::MixerWindow
+            | Self::NotesWindow
+            | Self::SoundWindow
             | Self::ClearPeak
             | Self::Expand
             | Self::ShowKeys
@@ -663,6 +677,7 @@ impl ActionId {
             | Self::WindowZoomOut
             | Self::WindowZoomReset
             | Self::Theme(_)
+            | Self::MatchMac
             | Self::RestoreShortcuts => "View",
             Self::SendFeedback => "Help",
             Self::Note(_)
@@ -760,7 +775,9 @@ impl ActionId {
             Self::ShowNotes => "piano roll grid",
             Self::ShowSound => "synth instrument",
             Self::ShowMixer => "levels volume pan faders meters balance",
-            Self::MixerWindow => "separate second screen pop out detach float dock",
+            Self::MixerWindow | Self::NotesWindow | Self::SoundWindow => {
+                "separate second screen pop out detach float dock"
+            }
             Self::ClearPeak => "meter reset loud clip",
             Self::Expand => "bigger full",
             Self::ShowKeys => "piano keyboard",
@@ -774,6 +791,7 @@ impl ActionId {
             Self::WindowZoomReset => "usual 100% scale interface text size",
             Self::Theme(theme) if theme.is_dark() => "colours colors appearance dark mode",
             Self::Theme(_) => "colours colors appearance bright mode",
+            Self::MatchMac => "colours colors appearance system automatic light dark mode",
             Self::RestoreShortcuts => "reset default",
             Self::Louder | Self::Quieter => "velocity volume",
             Self::Steps => "step sequencer drums beat pattern boxes",
@@ -1441,6 +1459,8 @@ mod tests {
             "view.sound",
             "view.mixer",
             "view.mixer_window",
+            "view.notes_window",
+            "view.sound_window",
             "view.clear_peak",
             "view.expand",
             "view.keys",
@@ -1456,6 +1476,7 @@ mod tests {
             "theme.charcoal",
             "theme.black",
             "theme.light",
+            "theme.match",
             "view.restore_shortcuts",
             "notes.choose_all",
             "notes.cut",

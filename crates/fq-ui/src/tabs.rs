@@ -40,8 +40,9 @@ pub struct Tabs {
     padding: f32,
     /// The one under the pointer. Left as it was when the pointer goes elsewhere.
     pointed: Option<usize>,
-    /// See [`set_mark`](Self::set_mark).
-    mark: Option<(usize, Icon)>,
+    /// See [`set_marks`](Self::set_marks).
+    marks: Vec<usize>,
+    mark: Icon,
 }
 
 impl Tabs {
@@ -56,7 +57,8 @@ impl Tabs {
             height: look::CONTROL_HEIGHT,
             padding: look::PADDING,
             pointed: None,
-            mark: None,
+            marks: Vec::new(),
+            mark: Icon::OwnWindow,
         }
     }
 
@@ -86,14 +88,16 @@ impl Tabs {
         changed
     }
 
-    /// Puts a small picture after the name of one tab, whose contents are somewhere else.
-    /// Choosing that tab is reported each time, and the selected one stays as it is.
-    pub fn set_mark(&mut self, mark: Option<(usize, Icon)>) {
-        self.mark = mark;
+    /// Puts a small picture after the names of these tabs, whose contents are somewhere
+    /// else. Choosing such a tab is reported each time, and the selected one stays as it is.
+    /// If the selected one is marked itself, none looks chosen.
+    pub fn set_marks(&mut self, marks: &[usize], icon: Icon) {
+        self.marks = marks.to_vec();
+        self.mark = icon;
     }
 
     fn is_marked(&self, index: usize) -> bool {
-        self.mark.is_some_and(|(marked, _)| marked == index)
+        self.marks.contains(&index)
     }
 
     /// Changes the words on the tabs. There must be as many as before.
@@ -143,7 +147,7 @@ impl Widget for Tabs {
             self.shaped = self.names.iter().map(shape).collect();
         }
         let names: f32 = self.shaped.iter().map(TextLayout::width).sum();
-        let names = names + self.mark.map_or(0.0, |_| MARK_GAP + icon::SIZE);
+        let names = names + self.marks.len() as f32 * (MARK_GAP + icon::SIZE);
         let count = self.shaped.len().max(1) as f32;
         let spare = (max.w - names - GAP * (count - 1.0)) / (2.0 * count);
         self.padding = spare.clamp(0.0, look::PADDING);
@@ -185,7 +189,10 @@ impl Widget for Tabs {
     fn paint(&self, ctx: &mut PaintCtx, scene: &mut Scene) {
         let theme = ctx.theme();
         let row = ctx.rect();
-        if let Some(([x, width], name)) = self.places().zip(&self.shaped).nth(self.selected) {
+        let chosen = Some(self.selected).filter(|index| !self.is_marked(*index));
+        if let Some(([x, width], name)) =
+            chosen.and_then(|index| self.places().zip(&self.shaped).nth(index))
+        {
             let place = |part, target| ctx.slide(part, target, motion::SLIDE);
             let line = Rect::new(
                 row.x + place(LINE_X, x + self.padding),
@@ -206,7 +213,7 @@ impl Widget for Tabs {
             }
         }
         for (index, ([x, _], name)) in self.places().zip(&self.shaped).enumerate() {
-            let bright = index == self.selected || ctx.hovered() && self.pointed == Some(index);
+            let bright = chosen == Some(index) || ctx.hovered() && self.pointed == Some(index);
             let bright = ctx.ease(BRIGHT + index as u8, bright.into(), motion::hover(bright));
             let color = theme.faint_text().mix(theme.text(), bright);
             let left = row.x + x + self.padding;
@@ -220,9 +227,9 @@ impl Widget for Tabs {
                 let dot = Rect::new(x, row.y + (row.h - DOT) / 2.0, DOT, DOT);
                 scene.fill(dot, DOT / 2.0, theme.accent());
             }
-            if let Some((_, icon)) = self.mark.filter(|_| self.is_marked(index)) {
+            if self.is_marked(index) {
                 let middle = left + name.width() + MARK_GAP + icon::SIZE / 2.0;
-                icon.paint(scene, [middle, row.y + row.h / 2.0], color);
+                self.mark.paint(scene, [middle, row.y + row.h / 2.0], color);
             }
         }
     }
@@ -358,12 +365,13 @@ mod tests {
     fn a_marked_tab_shows_its_icon_and_says_so_when_chosen_but_is_never_the_chosen_one() {
         let (mut f, id) = three();
         let before = f.tree.rect(id);
-        let tabs = |f: &mut Fixture, icon| {
+        let tabs = |f: &mut Fixture, icon: Option<usize>| {
             let tabs = f.tree.get_mut::<Tabs>(id).unwrap();
-            tabs.set_mark(icon);
+            let marks: Vec<usize> = icon.into_iter().collect();
+            tabs.set_marks(&marks, Icon::OwnWindow);
             f.layout();
         };
-        tabs(&mut f, Some((2, Icon::OwnWindow)));
+        tabs(&mut f, Some(2));
         let row = f.tree.rect(id);
         assert_eq!(row.w, before.w + MARK_GAP + icon::SIZE);
         let last = f.tree.get::<Tabs>(id).unwrap().places().nth(2).unwrap();
