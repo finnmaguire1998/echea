@@ -243,6 +243,7 @@ fn a_sound_or_a_file_that_is_tried_ends_too() {
         sound,
         start: FileStart::Now,
         through: None,
+        tune: 0.0,
     };
     t.studio.sound.play_file(file, &song);
     assert!(t.listen(9_600) > 0.1);

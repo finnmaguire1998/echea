@@ -13,12 +13,20 @@ use std::{
     time::Duration,
 };
 
-use fq_compiler::{Sounds, render_to_end};
+use fq_compiler::{Sounds, Stretch, render_from_to_end, render_stretch, render_to_end};
 use fq_dsp::loudness::{Loudness, PeakFinder};
-use fq_format::wav;
+use fq_format::{Tags, wav};
 use fq_model::Song;
+use fq_platform::drag_out::Promise;
 
-use crate::sound::instrument;
+use crate::{
+    awake::{Keeper, Work},
+    cover::Codec,
+    sound::instrument,
+};
+
+/// What to say if the cover picture cannot go into a file.
+pub const BAD_COVER: &str = "The cover picture cannot be read. Choose it again in Song details.";
 
 /// Whatever the sound device uses, so that a file never depends on it.
 const SAMPLE_RATE: u32 = 48_000;
@@ -37,6 +45,17 @@ thread_local! {
     /// While a test sets this, an export that it starts waits until it is released or
     /// cancelled, so that it cannot end before the test has looked at it.
     pub static HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// What is written besides the whole song.
+#[derive(Default)]
+pub struct Wanted {
+    /// Where the file starts, if not at the first part.
+    pub from: Option<i64>,
+    /// Told whether the file was written.
+    pub promise: Option<Promise>,
+    /// Only this stretch of the song is written.
+    pub stretch: Option<Stretch>,
 }
 
 /// How an export ended.
@@ -84,23 +103,59 @@ impl Shared {
 }
 
 impl Export {
-    /// `song` is a copy, so later edits do not change the file. A file that is at `place`
-    /// now is replaced, because the system's window has asked about it. A track whose sound
-    /// is not in `sounds` is silent.
+    /// The whole song, replacing whatever is at `place` now.
+    #[cfg(test)]
     pub fn start(song: Song, sounds: Sounds, place: PathBuf) -> io::Result<Self> {
         let replace = exists(&place);
-        let chosen = place.clone();
-        let mut export = Self::run(move |shared| {
-            let mut carry_on = |share| shared.carry_on(share);
-            export(&song, &sounds, &place, replace, &mut carry_on)
-        })?;
-        export.place = chosen;
-        Ok(export)
+        Self::start_part(song, sounds, place, None, Wanted::default(), replace)
     }
 
     /// Where the file goes.
     pub fn place(&self) -> &Path {
         &self.place
+    }
+
+    /// `song` is a copy, so later edits do not change the file. `cover` is the song's cover
+    /// picture as it is kept. `wanted` says what can be left out, and who to tell once the
+    /// file is there. A file that is at `place` is replaced only if `replace`. A track
+    /// whose sound is not in `sounds` is silent.
+    pub fn start_part(
+        song: Song,
+        sounds: Sounds,
+        place: PathBuf,
+        cover: Option<(Vec<u8>, Codec)>,
+        wanted: Wanted,
+        replace: bool,
+    ) -> io::Result<Self> {
+        let keeper = Keeper::current();
+        let chosen = place.clone();
+        let mut export = Self::run(move |shared| {
+            // Given back however this ends, also by a fault.
+            let _awake = keeper.hold(Work::Export);
+            let mut carry_on = |share| shared.carry_on(share);
+            let picture = match (&song.details().cover, cover) {
+                (Some(found), Some((kept, codec))) => {
+                    let Some(picture) = codec.square_jpeg(&kept, found.cut) else {
+                        return Ended::Failed(BAD_COVER.into());
+                    };
+                    Some(picture)
+                }
+                _ => None,
+            };
+            let tags = Tags::new(song.details(), picture);
+            let (from, stretch) = (wanted.from, wanted.stretch);
+            let carry_on = &mut carry_on;
+            let ended = export_tagged(
+                &song, &sounds, &place, from, stretch, replace, carry_on, &tags,
+            );
+            // Dropping the promise says that there is no file.
+            if let (Ended::Done { .. }, Some(promise)) = (&ended, wanted.promise) {
+                promise.kept();
+            }
+            ended
+        })?;
+        export.place = chosen;
+        Ok(export)
     }
 
     fn run(work: impl FnOnce(&Shared) -> Ended + Send + 'static) -> io::Result<Self> {
@@ -163,14 +218,41 @@ pub fn exists(place: &Path) -> bool {
     place.symlink_metadata().is_ok()
 }
 
+/// An export without a picture.
+#[cfg(test)]
 fn export(
     song: &Song,
     sounds: &Sounds,
     place: &Path,
+    stretch: Option<Stretch>,
     replace: bool,
     carry_on: &mut dyn FnMut(f32) -> bool,
 ) -> Ended {
-    let (left, right) = match render_to_end(song, sounds, instrument, SAMPLE_RATE, carry_on) {
+    let tags = Tags::new(song.details(), None);
+    export_tagged(song, sounds, place, None, stretch, replace, carry_on, &tags)
+}
+
+#[expect(clippy::too_many_arguments, reason = "each says something else")]
+fn export_tagged(
+    song: &Song,
+    sounds: &Sounds,
+    place: &Path,
+    from: Option<i64>,
+    stretch: Option<Stretch>,
+    replace: bool,
+    carry_on: &mut dyn FnMut(f32) -> bool,
+    tags: &Tags,
+) -> Ended {
+    let sound = match (stretch, from) {
+        (Some(stretch), _) => {
+            render_stretch(song, sounds, instrument, SAMPLE_RATE, stretch, carry_on)
+        }
+        (None, Some(from)) => {
+            render_from_to_end(song, sounds, from, instrument, SAMPLE_RATE, carry_on)
+        }
+        (None, None) => render_to_end(song, sounds, instrument, SAMPLE_RATE, carry_on),
+    };
+    let (left, right) = match sound {
         Ok(Some(sound)) => sound,
         Ok(None) => return Ended::Cancelled,
         Err(error) => return Ended::Failed(format!("It could not be played: {error}.")),
@@ -178,7 +260,7 @@ fn export(
     if left.iter().chain(&right).all(|sample| *sample == 0.0) {
         return Ended::Silent;
     }
-    let result = write(&left, &right, place, replace, carry_on);
+    let result = write(&left, &right, place, replace, carry_on, tags);
     result.unwrap_or_else(|error| Ended::Failed(format!("The file could not be written: {error}.")))
 }
 
@@ -200,10 +282,11 @@ fn write(
     place: &Path,
     replace: bool,
     carry_on: &mut dyn FnMut(f32) -> bool,
+    tags: &Tags,
 ) -> io::Result<Ended> {
     let (part, file) = Part::new(place)?;
     let mut file = BufWriter::new(file);
-    wav::write_stereo(&mut file, SAMPLE_RATE, left, right)?;
+    wav::write_tagged(&mut file, SAMPLE_RATE, left, right, tags)?;
     // Closed before it is renamed, which Windows requires.
     flushed(file.into_inner()?.sync_all())?;
     let level = measure(left, right);
@@ -420,7 +503,8 @@ mod tests {
                 .collect()
         };
         let (left, right) = (tone(0.25), tone(3.0));
-        let ended = write(&left, &right, &place, false, &mut |_| true).unwrap();
+        let tags = Tags::default();
+        let ended = write(&left, &right, &place, false, &mut |_| true, &tags).unwrap();
         let Ended::Done {
             level: Some(level), ..
         } = ended
@@ -467,7 +551,7 @@ mod tests {
             true
         };
         assert!(matches!(
-            export(&song(), &Sounds::default(), &place, false, count),
+            export(&song(), &Sounds::default(), &place, None, false, count),
             Ended::Done { .. }
         ));
         for old in [None, Some("old")] {
@@ -485,7 +569,14 @@ mod tests {
                     parts = folder.files().len() - before.len();
                     now != stop_at
                 };
-                let ended = export(&song(), &Sounds::default(), &place, old.is_some(), carry_on);
+                let ended = export(
+                    &song(),
+                    &Sounds::default(),
+                    &place,
+                    None,
+                    old.is_some(),
+                    carry_on,
+                );
                 assert_eq!(ended, Ended::Cancelled);
                 assert_eq!(parts, usize::from(stop_at == checks));
                 assert_eq!(folder.files(), before);
@@ -515,7 +606,7 @@ mod tests {
             fs::write(&place, "theirs").unwrap();
             true
         };
-        let ended = export(&song(), &Sounds::default(), &place, false, appear);
+        let ended = export(&song(), &Sounds::default(), &place, None, false, appear);
         assert_eq!(ended, Ended::NameTaken);
         assert_eq!(folder.files(), [("Tune.wav".into(), b"theirs".into())]);
     }
@@ -534,7 +625,9 @@ mod tests {
         let place = folder.0.join("Tune.wav");
         fs::create_dir(&place).unwrap();
         fs::write(place.join("inside"), "").unwrap();
-        let ended = export(&song(), &Sounds::default(), &place, true, &mut |_| true);
+        let ended = export(&song(), &Sounds::default(), &place, None, true, &mut |_| {
+            true
+        });
         assert!(matches!(ended, Ended::Failed(_)), "{ended:?}");
         assert_eq!(fs::read_dir(&folder.0).unwrap().count(), 1);
         assert!(place.join("inside").exists());
@@ -555,6 +648,7 @@ mod tests {
             &song(),
             &Sounds::default(),
             &folder.0.join("Tune.wav"),
+            None,
             false,
             &mut |_| true,
         );
@@ -610,7 +704,9 @@ mod tests {
                 .map(|i| {
                     let place = folder.0.join(format!("{notes}-{i}.wav"));
                     let started = Instant::now();
-                    let ended = export(&song, &Sounds::default(), &place, false, &mut |_| true);
+                    let ended = export(&song, &Sounds::default(), &place, None, false, &mut |_| {
+                        true
+                    });
                     assert!(matches!(ended, Ended::Done { .. }), "{ended:?}");
                     started.elapsed()
                 })

@@ -16,7 +16,17 @@ impl PianoRoll {
         };
         let fine = fine && !self.shows_steps();
         let free = fine || !self.snap && !self.shows_steps();
-        let by = direction * if fine { SHORTEST } else { self.grid.ticks() };
+        let from = if stretch { note.end() } else { note.start };
+        let on_line = self.grid.line(self.grid.index(from)) == from;
+        let by = if fine {
+            direction * SHORTEST
+        } else if !free && on_line {
+            // The next line, which on a dotted grid can be nearer than a step.
+            let line = self.grid.index(from) + direction;
+            self.grid.line(line) - from
+        } else {
+            direction * self.grid.ticks()
+        };
         let placed = if stretch {
             self.stretch(&group, (id, note), Edge::End, by, free)
         } else {
@@ -25,7 +35,7 @@ impl PianoRoll {
             if ticks * direction <= 0 {
                 return;
             }
-            note_edits::shift(&group, 0, ticks, self.length)
+            note_edits::shift(&group, 0, ticks, self.reach())
         };
         self.put(&placed, id, stretch);
     }
@@ -70,9 +80,9 @@ impl PianoRoll {
     pub(super) fn choose_near(&mut self, key: Key) {
         let steps = self.shows_steps();
         let span = |note: &Note| {
-            if steps {
+            if steps && !self.is_long(note) {
                 let start = self.grid.before(note.start);
-                start..start + self.grid.ticks()
+                start..self.grid.after(start)
             } else {
                 note.start..note.end()
             }
@@ -95,7 +105,7 @@ impl PianoRoll {
         let (row, start, time) = match &from {
             Some((_, note)) => (row_of(note), note.start, span(note)),
             None => {
-                let time = self.tick..self.tick + self.grid.ticks();
+                let time = self.tick..self.grid.after(self.tick);
                 // A note that starts here counts as later.
                 (place, self.tick, time)
             }
@@ -139,10 +149,15 @@ impl PianoRoll {
             return;
         };
         let placed = match self.keeping() {
-            // One step of the key, for every note or for none.
+            // One step of the key, for every note or for none. Where only the rows in use
+            // show, that is the next row in sight that is in the key.
             Some(key) if rows.abs() == 1 => {
                 let step = |(id, note): &(NoteId, Note)| {
-                    let pitch = key.step(note.pitch, rows < 0)?;
+                    let pitch = if self.shows_used() {
+                        self.next_row_in_key(note.pitch, rows, key)
+                    } else {
+                        key.step(note.pitch, rows < 0)
+                    }?;
                     Some((*id, Note { pitch, ..*note }))
                 };
                 let stepped: Option<Vec<_>> = group.iter().map(step).collect();
@@ -167,7 +182,7 @@ impl PianoRoll {
             return;
         };
         let octave = if up { OCTAVE as i16 } else { -(OCTAVE as i16) };
-        let placed = note_edits::shift(&group, octave, 0, self.length);
+        let placed = note_edits::shift(&group, octave, 0, self.reach());
         self.put_and_hear(&placed, id, note.pitch);
     }
 
@@ -178,6 +193,7 @@ impl PianoRoll {
         let now = placed.iter().find(|(other, _)| *other == id);
         if let Some((_, now)) = now.filter(|(_, now)| now.pitch != old) {
             self.hear_of(id, *now);
+            self.say_moved(old, now.pitch);
         }
     }
 
@@ -210,7 +226,6 @@ impl PianoRoll {
 
     /// Handles a key. Returns whether it means anything here.
     pub(super) fn key(&mut self, key: Key, shift: bool) -> bool {
-        let step = self.grid.ticks();
         let old = (self.pitch, self.tick);
         let is_end = matches!(key, Key::Home | Key::End);
         match key {
@@ -224,16 +239,28 @@ impl PianoRoll {
             | Key::End => {}
             Key::Enter => {
                 (self.anchor, self.pasted_to_end, self.key_place) = (None, false, true);
-                let step = self.tick / self.grid.ticks();
-                let hits = self.hits_in(self.pitch, step).map(|(id, _)| id);
-                let hits: Vec<_> = hits.filter(|_| self.shows_steps()).collect();
+                let step = self.grid.index(self.tick);
+                if self.shows_steps() && self.is_longer_at(self.pitch, step) {
+                    self.message = Some(LONGER.into());
+                    self.reveal_keyboard();
+                    return true;
+                }
+                // With steps, a long note that is off is switched on, as it is by a click.
+                let hits = self.shows_steps().then(|| self.in_step(self.pitch, step));
+                let hits = hits.unwrap_or_default().into_iter().map(|(id, _)| id);
+                let hits: Vec<_> = hits.collect();
                 if !hits.is_empty() && hits.iter().all(|id| !self.is_on(*id)) {
                     // A hollow box comes back on, as it does from a click.
                     let on = hits.into_iter().map(|id| Command::SwitchNote(id, true));
                     self.commands.extend(on);
                 } else if !hits.is_empty() {
-                    self.commands
-                        .extend(hits.into_iter().map(Command::RemoveNote));
+                    // A longer note that only passes through the step stays.
+                    let short = self.hits_in(self.pitch, step);
+                    let short = short.filter(|(_, note)| !self.is_long(note));
+                    let short: Vec<_> = short.map(|(id, _)| Command::RemoveNote(id)).collect();
+                    self.commands.extend(short);
+                } else if self.shows_steps() && !self.is_drums() {
+                    self.add_step(step);
                 } else if let Some((id, _)) = self.note_here() {
                     self.commands.push(Command::RemoveNote(id));
                 } else if self.places_chords() {
@@ -272,8 +299,13 @@ impl PianoRoll {
         }
         (self.pasted_to_end, self.key_place) = (false, true);
         match key {
-            Key::Left => self.tick = (self.tick - step).max(0),
-            Key::Right => self.tick = (self.tick + step).min(self.last_line()),
+            Key::Left => self.tick = self.grid.before(self.tick - 1).max(0),
+            Key::Right => {
+                self.tick = self.grid.after(self.tick).min(self.last_add_line());
+                if self.tick >= self.length {
+                    self.see_past_end();
+                }
+            }
             Key::Home => self.tick = 0,
             Key::End => self.tick = self.last_line(),
             _ => self.move_by_rows(rows_moved(key)),
@@ -292,7 +324,7 @@ impl PianoRoll {
     /// Chooses every note between two of the keyboard's places, and in both.
     pub(super) fn choose_between(&mut self, (pitch, tick): (u8, i64), (other, to): (u8, i64)) {
         if let (Some(a), Some(b)) = (self.rows.row(pitch), self.rows.row(other)) {
-            let end = tick.max(to) + self.grid.ticks();
+            let end = self.grid.after(tick.max(to));
             let time = tick.min(to) as f64..end as f64;
             self.chosen = self
                 .touched(a.min(b)..=a.max(b), time)

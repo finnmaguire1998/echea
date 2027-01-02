@@ -10,6 +10,7 @@ pub mod envelope;
 pub mod eq;
 pub mod filter;
 pub mod lfo;
+pub mod live_spectrum;
 pub mod loudness;
 pub mod noise;
 pub mod oscillator;

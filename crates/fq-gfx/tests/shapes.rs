@@ -493,3 +493,27 @@ fn a_new_size_is_used_at_once_and_then_kept() {
         );
     }
 }
+
+#[test]
+fn part_of_a_picture_fills_its_rectangle() {
+    // Red on the left, green on the right.
+    let row = [[255, 0, 0, 255].repeat(2), [0, 255, 0, 255].repeat(2)].concat();
+    let picture = fq_gfx::Image::new(4, 4, &row.repeat(4)).unwrap();
+    let mut canvas = Canvas::new();
+    for (source, left, right) in [
+        (Rect::new(0.0, 0.0, 4.0, 4.0), IS_RED, IS_GREEN),
+        (Rect::new(2.0, 0.0, 2.0, 4.0), IS_GREEN, IS_GREEN),
+    ] {
+        let mut scene = Scene::default();
+        scene.push(Primitive::Image {
+            rect: Rect::new(10.0, 10.0, 20.0, 20.0),
+            image: picture.clone(),
+            source,
+            opacity: 1.0,
+        });
+        let drawn = canvas.draw(&scene, 40, 40, 1.0);
+        assert_eq!(drawn.at(10, 10), left);
+        assert_eq!(drawn.at(29, 29), right);
+        assert_eq!(drawn.count(0..40, 0..40, |p| p == IS_BLACK), 1200);
+    }
+}

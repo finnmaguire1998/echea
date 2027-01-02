@@ -14,6 +14,8 @@ pub enum ChordKind {
     Augmented,
     Sus2,
     Sus4,
+    Sixth,
+    Minor6,
     Major7,
     Seventh,
     Minor7,
@@ -27,13 +29,15 @@ pub enum ChordKind {
 
 impl ChordKind {
     /// In the order that menus list them.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 17] = [
         Self::Major,
         Self::Minor,
         Self::Diminished,
         Self::Augmented,
         Self::Sus2,
         Self::Sus4,
+        Self::Sixth,
+        Self::Minor6,
         Self::Major7,
         Self::Seventh,
         Self::Minor7,
@@ -41,6 +45,29 @@ impl ChordKind {
         Self::Diminished7,
         Self::Major9,
         Self::Ninth,
+        Self::Minor9,
+        Self::Add9,
+    ];
+
+    /// Where two chords have the same notes and neither root is the lowest note, the one that
+    /// comes first here is meant. So a suspended fourth comes before a suspended second, and a
+    /// seventh before a sixth.
+    const LIKELIEST: [Self; 17] = [
+        Self::Major,
+        Self::Minor,
+        Self::Diminished,
+        Self::Augmented,
+        Self::Sus4,
+        Self::Sus2,
+        Self::Seventh,
+        Self::Major7,
+        Self::Minor7,
+        Self::HalfDiminished,
+        Self::Diminished7,
+        Self::Sixth,
+        Self::Minor6,
+        Self::Ninth,
+        Self::Major9,
         Self::Minor9,
         Self::Add9,
     ];
@@ -54,6 +81,8 @@ impl ChordKind {
             Self::Augmented => &[0, 4, 8],
             Self::Sus2 => &[0, 2, 7],
             Self::Sus4 => &[0, 5, 7],
+            Self::Sixth => &[0, 4, 7, 9],
+            Self::Minor6 => &[0, 3, 7, 9],
             Self::Major7 => &[0, 4, 7, 11],
             Self::Seventh => &[0, 4, 7, 10],
             Self::Minor7 => &[0, 3, 7, 10],
@@ -75,6 +104,8 @@ impl ChordKind {
             Self::Augmented => "aug",
             Self::Sus2 => "sus2",
             Self::Sus4 => "sus4",
+            Self::Sixth => "6",
+            Self::Minor6 => "m6",
             Self::Major7 => "maj7",
             Self::Seventh => "7",
             Self::Minor7 => "m7",
@@ -96,6 +127,8 @@ impl ChordKind {
             Self::Augmented => "Augmented",
             Self::Sus2 => "Suspended 2nd",
             Self::Sus4 => "Suspended 4th",
+            Self::Sixth => "6th",
+            Self::Minor6 => "Minor 6th",
             Self::Major7 => "Major 7th",
             Self::Seventh => "7th",
             Self::Minor7 => "Minor 7th",
@@ -186,21 +219,30 @@ impl Chord {
             classes |= 1 << (pitch % 12);
             bass = bass.min(pitch);
         }
+        let (chord, clear) = Self::read(classes, bass)?;
+        clear.then_some(chord)
+    }
+
+    /// The likeliest chord of these pitch classes over this lowest note, and whether it is the
+    /// only likely one. Everything that names chords reads them here, so that no two places
+    /// call the same notes differently.
+    pub(crate) fn read(classes: u16, bass: u8) -> Option<(Self, bool)> {
         if classes.count_ones() < 3 {
             return None;
         }
-        let mut found = (0..12)
-            .flat_map(|root| ChordKind::ALL.map(|kind| Self { root, kind }))
-            .filter(|chord| chord.kind.classes(chord.root) == classes);
+        let fits = |chord: &Self| chord.kind.classes(chord.root) == classes;
+        let mut from_bass = ChordKind::LIKELIEST
+            .map(|kind| Self::new(bass, kind))
+            .into_iter();
+        if let Some(chord) = from_bass.find(fits) {
+            return Some((chord, true));
+        }
+        let mut found = ChordKind::LIKELIEST
+            .into_iter()
+            .flat_map(|kind| (0..12).map(move |root| Self { root, kind }))
+            .filter(fits);
         let first = found.next()?;
-        if first.root == bass % 12 {
-            return Some(first);
-        }
-        let mut others = found.peekable();
-        if others.peek().is_none() {
-            return Some(first);
-        }
-        others.find(|chord| chord.root == bass % 12)
+        Some((first, found.next().is_none()))
     }
 
     /// The chord of the key that has `pitch` as its root: thirds stacked on the scale, with
@@ -314,8 +356,8 @@ mod tests {
         assert_eq!(named(&[64, 67, 72]).as_deref(), Some("C/E"));
         assert_eq!(named(&[48, 64, 67, 72]).as_deref(), Some("C"));
         assert_eq!(named(&[57, 60, 64, 67]).as_deref(), Some("Am7"));
-        // The same notes are C6, which is not one of ours, so it is read from the root.
-        assert_eq!(named(&[60, 64, 67, 69]).as_deref(), Some("Am7/C"));
+        // The same notes are a sixth over C, as the lowest note says.
+        assert_eq!(named(&[60, 64, 67, 69]).as_deref(), Some("C6"));
         // Two chords have these notes, and the lowest says which.
         assert_eq!(named(&[60, 62, 67]).as_deref(), Some("Csus2"));
         assert_eq!(named(&[67, 72, 74]).as_deref(), Some("Gsus4"));

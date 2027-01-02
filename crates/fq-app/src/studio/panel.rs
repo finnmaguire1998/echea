@@ -457,7 +457,11 @@ impl<O: Output> Studio<O> {
 
     pub(super) fn toggle_instruments(&mut self) {
         let open = !self.shell().instruments_open();
-        self.shell().set_instruments_open(open);
+        if self.tree.motion() == Motion::Full {
+            self.shell().slide_instruments(open);
+        } else {
+            self.shell().set_instruments_open(open);
+        }
         self.save_instruments();
         self.show_rail();
     }
@@ -504,6 +508,7 @@ impl<O: Output> Studio<O> {
             volume,
             in_time: self.browser.in_time,
             on_track: self.browser.on_track,
+            fit_key: self.browser.fit_key,
             folded: self.instruments.folded(&self.tree),
         };
         panel_file::save(self.folder.as_deref(), left);

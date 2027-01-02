@@ -23,6 +23,16 @@ fn control(kind: NoteMoveKind) -> NoteControl {
         NoteMoveKind::Pitch => NoteControl::Pitch,
         NoteMoveKind::Brightness => NoteControl::Brightness,
         NoteMoveKind::Loudness => NoteControl::Loudness,
+        NoteMoveKind::Pressure => NoteControl::Pressure,
+    }
+}
+
+/// How many of the units that a clip counts in are 1 for `control`: cents in a semitone, percent
+/// in a whole, or steps from no pressure to all of it.
+fn units(kind: NoteMoveKind) -> f64 {
+    match kind {
+        NoteMoveKind::Pitch | NoteMoveKind::Brightness | NoteMoveKind::Loudness => 100.0,
+        NoteMoveKind::Pressure => 127.0,
     }
 }
 
@@ -36,8 +46,7 @@ pub(crate) fn add_slides(heard: &Heard, moves: &NoteMoves, slides: &mut Vec<Patt
         if points.is_empty() {
             continue;
         }
-        // Values are in the units of `control`. There are 100 cents in a semitone, and percent
-        // in a whole. Ticks are from the start of the note.
+        // Values are in the units of `control`, and ticks are from the start of the note.
         let slide = |from: i64, to: i64| PatternSlide {
             pitch: heard.pitch,
             control: control(kind),
@@ -48,11 +57,12 @@ pub(crate) fn add_slides(heard: &Heard, moves: &NoteMoves, slides: &mut Vec<Patt
             note_end,
         };
         // Only where the note is cut, the value lies between two points.
+        let units = units(kind);
         let at = |tick: i64, point: (i64, i16)| {
             if tick == point.0 {
-                f32::from(point.1) / 100.0
+                f32::from(point.1) / units as f32
             } else {
-                (moves.at(kind, tick) / 100.0) as f32
+                (moves.at(kind, tick) / units) as f32
             }
         };
         let last = end.min(heard.length);
@@ -80,6 +90,10 @@ pub(crate) fn add_slides(heard: &Heard, moves: &NoteMoves, slides: &mut Vec<Patt
                 });
             }
         }
+        // The pedal holds the note from here on, and nobody presses its key any more.
+        if kind == NoteMoveKind::Pressure && end > heard.length {
+            slides.push(slide(last.max(first), last.max(first)));
+        }
     }
 }
 
@@ -90,7 +104,7 @@ mod tests {
 
     use super::*;
     use crate::band::heard_notes;
-    use NoteMoveKind::{Brightness, Loudness, Pitch};
+    use NoteMoveKind::{Brightness, Loudness, Pitch, Pressure};
 
     /// A slide as control, both ticks and both values.
     type Short = (NoteControl, i64, i64, f32, f32);
@@ -166,6 +180,17 @@ mod tests {
         assert_eq!(slides(bars(1), (0, 100), &moves, false), line(0, 0.0)[..1]);
         // The pedal makes it sound for longer, but it does not move on.
         assert_eq!(slides(bars(1), (0, 200), &moves, true), line(200, 2.0));
+    }
+
+    #[test]
+    fn pressure_ends_with_its_key_even_if_the_pedal_holds_the_note() {
+        let moves = NoteMoves::default().with(Pressure, vec![(0, 0), (100, 127)]);
+        let line = [
+            (NoteControl::Pressure, 0, 100, 0.0, 1.0),
+            (NoteControl::Pressure, 200, 200, 0.0, 0.0),
+        ];
+        assert_eq!(slides(bars(1), (0, 200), &moves, false), line[..1]);
+        assert_eq!(slides(bars(1), (0, 200), &moves, true), line);
     }
 
     #[test]

@@ -327,8 +327,11 @@ impl Device for Synth {
                     DeviceEvent::NoteOff { key } => self.stop_key(key),
                     // It has no parameters, and ignores both wheels.
                     DeviceEvent::SetParameter { .. }
+                    | DeviceEvent::Join { .. }
+                    | DeviceEvent::LetGoKept
                     | DeviceEvent::Bend { .. }
                     | DeviceEvent::Wheel { .. }
+                    | DeviceEvent::Pressure { .. }
                     | DeviceEvent::MoveNote { .. } => {}
                     DeviceEvent::Cut => self.cut(),
                 }

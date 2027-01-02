@@ -123,6 +123,26 @@ fn playing_never_uses_the_heap() {
     );
 }
 
+/// The picture of its sound opens and closes again and again.
+#[test]
+fn watching_a_synth_never_uses_the_heap() {
+    let mut synth = Synth::new();
+    let scope = synth.scope().unwrap();
+    // This makes the memory, which the audio thread has no part in.
+    scope.watch(true);
+    let open_and_close = |_: &mut dyn Device, random: &mut dyn FnMut() -> u32| {
+        scope.watch(random().is_multiple_of(2));
+    };
+    play_at_random(
+        &mut synth,
+        5_000,
+        1.0,
+        |random| random as u8,
+        open_and_close,
+    );
+    assert!(scope.read(&mut [], &mut []) > 0);
+}
+
 /// Waves 3 and 4 come, go silent and leave during a held chord, in every order.
 #[test]
 fn adding_and_removing_waves_never_uses_the_heap() {
@@ -252,6 +272,57 @@ fn playing_many_recordings_never_uses_the_heap() {
     );
 }
 
+/// At its own key and an octave above, a recording is copied until the key is pressed. The
+/// notes played at random seldom do that.
+#[test]
+fn pressing_a_copied_recording_never_uses_the_heap() {
+    let side = (0..3_000).map(|i| (i as f32 * 0.1).sin()).collect();
+    let sound = recorded::prepare(48_000, side, None, Some((1_000, 2_998)));
+    let list = Recordings::new(vec![Recording {
+        sound: sound.unwrap(),
+        key: 60,
+        keys: (0, 120),
+        soft: false,
+        cents: 0.0,
+        gain: 1.0,
+        plays_on: false,
+    }]);
+    let mut device = Recorded::new();
+    device.prepare(&ProcessConfig {
+        sample_rate: 48_000.0,
+        max_frames: 256,
+    });
+    device.set_recordings(Some(list));
+    let mut sent = EventBuffer::new(1);
+    let now = |event| TimedEvent { frame: 0, event };
+    let press = now(DeviceEvent::Pressure { amount: 1.0 });
+    for pitch in [60, 72] {
+        let note = now(DeviceEvent::NoteOn {
+            key: NoteKey(pitch.into()),
+            pitch,
+            velocity: 100,
+        });
+        let still = now(DeviceEvent::Pressure { amount: 0.0 });
+        let calls = heap_calls(|| {
+            process(
+                &mut device,
+                &mut sent,
+                &[now(DeviceEvent::Cut), still],
+                f32::MAX,
+            );
+            for _ in 0..8 {
+                process(&mut device, &mut sent, &[], f32::MAX);
+            }
+            process(&mut device, &mut sent, &[note], f32::MAX);
+            process(&mut device, &mut sent, &[press], f32::MAX);
+            for _ in 0..8 {
+                process(&mut device, &mut sent, &[], f32::MAX);
+            }
+        });
+        assert_eq!(calls, 0);
+    }
+}
+
 #[test]
 fn a_missing_instrument_is_silent_and_never_uses_the_heap() {
     let mut silent = Silent::new();
@@ -298,7 +369,7 @@ fn play_at_random(
         for block in 0..blocks {
             change(device, &mut random);
             let events: [TimedEvent; 6] = std::array::from_fn(|i| {
-                let event = match random() % 6 {
+                let event = match random() % 8 {
                     0 | 1 => DeviceEvent::NoteOn {
                         key: NoteKey(block * 6 + i as u32),
                         pitch: pitch(random()),
@@ -308,6 +379,11 @@ fn play_at_random(
                         // One of the latest 60 keys, which may be up already.
                         key: NoteKey((block * 6).saturating_sub(random() % 60)),
                     },
+                    // The key of the next event, which joins if that starts a note.
+                    6 => DeviceEvent::Join {
+                        key: NoteKey(block * 6 + i as u32 + 1),
+                    },
+                    7 if random().is_multiple_of(8) => DeviceEvent::LetGoKept,
                     4 if random().is_multiple_of(4) => DeviceEvent::Cut,
                     // Any bits at all, so these include values that are not numbers.
                     4 if random() % 2 == 0 => {
@@ -319,7 +395,7 @@ fn play_at_random(
                             from: value(),
                             to: value(),
                             samples: value() * 1_000.0,
-                            control: NoteControl::ALL[random() as usize % 3],
+                            control: NoteControl::ALL[random() as usize % NoteControl::ALL.len()],
                             key: NoteKey((block * 6).saturating_sub(random() % 60)),
                         }
                     }
@@ -328,8 +404,9 @@ fn play_at_random(
                             0 => f32::from_bits(random()),
                             _ => (random() % 200) as f32 / 100.0 - 1.0,
                         };
-                        match random() % 2 {
+                        match random() % 3 {
                             0 => DeviceEvent::Bend { amount },
+                            1 => DeviceEvent::Pressure { amount },
                             _ => DeviceEvent::Wheel { amount },
                         }
                     }

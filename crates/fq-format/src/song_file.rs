@@ -6,10 +6,10 @@ use std::{
 };
 
 use fq_model::{
-    Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, EditError, Effect, Key, KitDials,
-    LoopRange, MoveKind, Note, NoteId, NoteMoveKind, NoteMoves, Pad, PadId, PadInfo, PresetId,
-    Recorded, Recording, Scale, Song, Sound, SoundClip, SoundFile, SoundTimes, Swing, Timing,
-    Track, TrackId, TrackInfo, WordLine, Zone, words::Splice,
+    Clip, ClipId, ClipTimes, Command, ControlId, Cover, Details, DeviceId, EditError, Effect, Key,
+    KitDials, LoopRange, MoveKind, Note, NoteId, NoteMoveKind, NoteMoves, Pad, PadId, PadInfo,
+    PresetId, Recorded, Recording, Scale, Song, Sound, SoundClip, SoundFile, SoundNote, SoundTimes,
+    Swing, Timing, Track, TrackId, TrackInfo, WordLine, Zone, words::Splice,
 };
 use fq_time::{Tempo, bar_at, bar_start, grid::GridSize};
 use serde::{Deserialize, Serialize};
@@ -33,8 +33,9 @@ const FORMAT: &str = "freequency";
 /// version 12 notes could not move by themselves. In version 13 every clip was heard as it was
 /// played. In version 14 songs had no key. Version 15 had no instruments made of many
 /// recordings. In version 16 no note could be switched off. Version 17 had no sound tracks.
-/// Version 18 had no swing, and version 19 no words.
-const VERSION: u32 = 20;
+/// Version 18 had no swing, version 19 no words, and version 20 songs had no title, artist or
+/// cover.
+const VERSION: u32 = 21;
 /// Ids stay below this, because every JSON reader keeps such numbers exact.
 pub const LARGEST_ID: u64 = 1 << 53;
 /// A song whose ids have come this far must get new ones before anyone adds to
@@ -72,15 +73,20 @@ struct SongData {
     /// It is there from version 14 on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     keys: Vec<String>,
+    /// What exported files say about the song. Left out while it is empty. It is there from
+    /// version 21 on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    details: Option<DetailsData>,
     /// It is there from version 19 on. One that is straight is written too.
     swing: SwingData,
     /// The words of the song. Left out while it has none. They are there from version 20 on,
     /// and come before the tracks, so that a file cut short is more likely to have them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     words: Vec<WordData>,
-    /// The rows of the live grid. There are none yet, so it only holds marks for older
-    /// versions: see [`marks`].
-    scenes: Vec<&'static str>,
+    /// The rows of the live grid. There are none yet, so it only holds marks for older versions
+    /// (see [`marks`]) and what was typed about sounds. Every earlier version says that it left
+    /// something out when this is not empty, and keeps the rest of the song.
+    scenes: Vec<Scene>,
     tracks: Vec<TrackData>,
 }
 
@@ -419,6 +425,8 @@ pub enum ControlData {
     Pedal,
     Bend,
     Wheel,
+    Pressure,
+    Swell,
 }
 
 impl From<MoveKind> for ControlData {
@@ -427,6 +435,8 @@ impl From<MoveKind> for ControlData {
             MoveKind::Pedal => Self::Pedal,
             MoveKind::Bend => Self::Bend,
             MoveKind::Wheel => Self::Wheel,
+            MoveKind::Pressure => Self::Pressure,
+            MoveKind::Swell => Self::Swell,
         }
     }
 }
@@ -437,15 +447,69 @@ impl From<ControlData> for MoveKind {
             ControlData::Pedal => Self::Pedal,
             ControlData::Bend => Self::Bend,
             ControlData::Wheel => Self::Wheel,
+            ControlData::Pressure => Self::Pressure,
+            ControlData::Swell => Self::Swell,
+        }
+    }
+}
+
+/// A song's title, artist, album, year and cover. Each is left out while it is empty.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DetailsData {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    title: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    artist: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    album: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    year: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cover: Option<CoverData>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct CoverData {
+    file: String,
+    cut: f32,
+}
+
+impl DetailsData {
+    pub fn new(details: &Details) -> Self {
+        Self {
+            title: details.title.clone(),
+            artist: details.artist.clone(),
+            album: details.album.clone(),
+            year: details.year.clone(),
+            cover: details.cover.as_ref().map(|cover| CoverData {
+                file: cover.file.clone(),
+                cut: cover.cut,
+            }),
+        }
+    }
+
+    pub fn details(self) -> Details {
+        Details {
+            title: self.title,
+            artist: self.artist,
+            album: self.album,
+            year: self.year,
+            cover: self.cover.map(|cover| Cover {
+                file: cover.file,
+                cut: cover.cut,
+            }),
         }
     }
 }
 
 /// The names of the lists of movements in a clip, and what the user reads about each.
-const MOVES: [(MoveKind, &str, &str); 3] = [
+const MOVES: [(MoveKind, &str, &str); 5] = [
     (MoveKind::Pedal, "pedal", "sustain pedal"),
     (MoveKind::Bend, "bend", "pitch wheel"),
     (MoveKind::Wheel, "wheel", "modulation wheel"),
+    (MoveKind::Pressure, "pressure", "pressure"),
+    (MoveKind::Swell, "swell", "swell"),
 ];
 
 /// A key as it is written: "5 major" is F major, and "none" is no key.
@@ -491,6 +555,11 @@ pub struct ClipData {
     bend: MovesData,
     #[serde(default, skip_serializing_if = "MovesData::is_empty")]
     wheel: MovesData,
+    /// An older version leaves this and the next out. See [`marks`].
+    #[serde(default, skip_serializing_if = "MovesData::is_empty")]
+    pressure: MovesData,
+    #[serde(default, skip_serializing_if = "MovesData::is_empty")]
+    swell: MovesData,
     /// It is `null` if the clip is heard as it was played. It is there from version 13 on.
     #[serde(default)]
     timing: Option<TimingData>,
@@ -574,13 +643,17 @@ pub struct MovingNoteData {
     brightness_moves: PointsData,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     loudness_moves: PointsData,
+    /// An older version leaves this out. See [`marks`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pressure_moves: PointsData,
 }
 
 /// The names of those lists.
-const NOTE_MOVES: [(NoteMoveKind, &str); 3] = [
+const NOTE_MOVES: [(NoteMoveKind, &str); 4] = [
     (NoteMoveKind::Pitch, "pitch_moves"),
     (NoteMoveKind::Brightness, "brightness_moves"),
     (NoteMoveKind::Loudness, "loudness_moves"),
+    (NoteMoveKind::Pressure, "pressure_moves"),
 ];
 
 impl MovingNoteData {
@@ -592,6 +665,7 @@ impl MovingNoteData {
             pitch_moves: points(NoteMoveKind::Pitch),
             brightness_moves: points(NoteMoveKind::Brightness),
             loudness_moves: points(NoteMoveKind::Loudness),
+            pressure_moves: points(NoteMoveKind::Pressure),
         }
     }
 
@@ -602,6 +676,7 @@ impl MovingNoteData {
             .with(NoteMoveKind::Pitch, self.pitch_moves)
             .with(NoteMoveKind::Brightness, self.brightness_moves)
             .with(NoteMoveKind::Loudness, self.loudness_moves)
+            .with(NoteMoveKind::Pressure, self.pressure_moves)
             .with_on(!self.off);
         Some((id, note, moves))
     }
@@ -614,6 +689,7 @@ pub enum NoteControlData {
     Pitch,
     Brightness,
     Loudness,
+    Pressure,
 }
 
 impl From<NoteMoveKind> for NoteControlData {
@@ -622,6 +698,7 @@ impl From<NoteMoveKind> for NoteControlData {
             NoteMoveKind::Pitch => Self::Pitch,
             NoteMoveKind::Brightness => Self::Brightness,
             NoteMoveKind::Loudness => Self::Loudness,
+            NoteMoveKind::Pressure => Self::Pressure,
         }
     }
 }
@@ -632,6 +709,7 @@ impl From<NoteControlData> for NoteMoveKind {
             NoteControlData::Pitch => Self::Pitch,
             NoteControlData::Brightness => Self::Brightness,
             NoteControlData::Loudness => Self::Loudness,
+            NoteControlData::Pressure => Self::Pressure,
         }
     }
 }
@@ -940,6 +1018,8 @@ impl ClipData {
             pedal: MovesData::new(clip.moves(MoveKind::Pedal)),
             bend: MovesData::new(clip.moves(MoveKind::Bend)),
             wheel: MovesData::new(clip.moves(MoveKind::Wheel)),
+            pressure: MovesData::new(clip.moves(MoveKind::Pressure)),
+            swell: MovesData::new(clip.moves(MoveKind::Swell)),
             timing: clip.timing().map(TimingData::new),
             key: clip.own_key().map(key_text),
             notes: (clip.notes())
@@ -973,6 +1053,8 @@ impl ClipData {
             .with_moves(MoveKind::Pedal, self.pedal.points()?)
             .with_moves(MoveKind::Bend, self.bend.points()?)
             .with_moves(MoveKind::Wheel, self.wheel.points()?)
+            .with_moves(MoveKind::Pressure, self.pressure.points()?)
+            .with_moves(MoveKind::Swell, self.swell.points()?)
             .with_timing(timing)
             .with_key(own_key)
             .with_lock(self.locked)
@@ -1061,7 +1143,13 @@ impl TrackData {
 pub fn write(song: &Song, identity: &Identity) -> String {
     let data = SongData {
         format: FORMAT,
-        version: VERSION,
+        // An older version refuses a file with a newer number, so a song keeps the older one
+        // unless it holds what that version cannot.
+        version: if song.details().is_empty() {
+            VERSION - 1
+        } else {
+            VERSION
+        },
         identity: IdentityData::new(identity),
         tempo: song.tempo().bpm(),
         main_volume_db: song.main_volume_db(),
@@ -1076,9 +1164,17 @@ pub fn write(song: &Song, identity: &Identity) -> String {
             .map(|key| key_text(Some(key)))
             .into_iter()
             .collect(),
+        details: (!song.details().is_empty()).then(|| DetailsData::new(song.details())),
         words: song.words().iter().map(WordData::new).collect(),
         swing: SwingData::new(song.swing()),
-        scenes: marks(song),
+        scenes: marks(song)
+            .into_iter()
+            .map(Scene::Mark)
+            .chain(
+                song.sound_notes()
+                    .map(|(file, note)| Scene::Note(SoundNoteData::new(file, note))),
+            )
+            .collect(),
         tracks: song
             .tracks()
             .map(|(id, track)| TrackData::new(id, track))
@@ -1087,6 +1183,27 @@ pub fn write(song: &Song, identity: &Identity) -> String {
     let mut text = layout::to_string(&data).expect("plain data always has a JSON form");
     text.push('\n');
     text
+}
+
+/// What was typed about one sound. No name here is like those of anything else in the file, so
+/// that it is found in a damaged one.
+#[derive(Debug, Serialize, Deserialize)]
+struct SoundNoteData {
+    sound_note_file: String,
+    #[serde(default)]
+    source: String,
+    #[serde(default)]
+    licence: String,
+}
+
+impl SoundNoteData {
+    fn new(file: &str, note: &SoundNote) -> Self {
+        Self {
+            sound_note_file: file.into(),
+            source: note.source.clone(),
+            licence: note.licence.clone(),
+        }
+    }
 }
 
 /// In the list of scenes when something is locked. Older versions of the app open such a
@@ -1098,6 +1215,12 @@ const LOCKS: &str = "locks";
 /// file without them, and say that some of the song was left out, as they do whenever that list
 /// is not empty. So the version number stays as it was.
 const KIT_DIALS: &str = "kit-dials";
+
+/// These are in the list of scenes when the song has what they name. Older versions of the app
+/// open such a file without it, and say that some of the song was left out, as they do whenever
+/// that list is not empty. So the version number stays as it was.
+const PRESSURE: &str = "pressure";
+const SWELLS: &str = "swells";
 
 /// The dials of a whole kit that change what a track plays: only a rack hears them.
 fn heard_dials(track: &Track) -> Option<KitDials> {
@@ -1111,11 +1234,30 @@ fn marks(song: &Song) -> Vec<&'static str> {
         .tracks()
         .any(|(_, track)| track.is_locked() || track.clips().any(|(_, clip)| clip.is_locked()));
     let turned = song.tracks().any(|(_, track)| heard_dials(track).is_some());
+    let clips = || song.tracks().flat_map(|(_, track)| track.clips());
+    let has = |kind| clips().any(|(_, clip)| clip.moves(kind).next().is_some());
+    let presses_a_note = || {
+        let mut notes = clips().flat_map(|(_, clip)| clip.moving_notes());
+        notes.any(|(_, moves)| !moves.points(NoteMoveKind::Pressure).is_empty())
+    };
+    let pressure = has(MoveKind::Pressure) || presses_a_note();
+    let pressure = pressure.then_some(PRESSURE);
+    let swells = has(MoveKind::Swell).then_some(SWELLS);
     let locks = locked.then_some(LOCKS);
     locks
         .into_iter()
         .chain(turned.then_some(KIT_DIALS))
+        .chain(pressure)
+        .chain(swells)
         .collect()
+}
+
+/// One entry in the list of scenes.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Scene {
+    Mark(&'static str),
+    Note(SoundNoteData),
 }
 
 #[derive(Debug)]
@@ -1146,6 +1288,7 @@ pub fn read(bytes: &[u8]) -> Result<Loaded, Unreadable> {
     reader.check_version(version)?;
     reader.loop_range = value.get("loop").map(LoopData::deserialize);
     reader.keys = value.get("keys").cloned();
+    reader.details = value.get("details").cloned();
     match value.get("words").map(|words| words.as_array()) {
         Some(Some(words)) => words.iter().for_each(|word| reader.add_word(word)),
         Some(None) => reader.unread_word = true,
@@ -1159,8 +1302,18 @@ pub fn read(bytes: &[u8]) -> Result<Loaded, Unreadable> {
             if tracks.is_empty() {
                 reader.problems.push("The list of tracks is empty.".into());
             }
-            let known = |mark: &Value| *mark == json!(LOCKS) || *mark == json!(KIT_DIALS);
+            let is_note = |scene: &Value| scene.get("sound_note_file").is_some();
+            let known = |scene: &Value| {
+                let marks = [LOCKS, KIT_DIALS, PRESSURE, SWELLS];
+                marks.iter().any(|mark| scene == mark) || is_note(scene)
+            };
             let scenes = value.get("scenes").and_then(Value::as_array);
+            reader.sound_notes = scenes
+                .into_iter()
+                .flatten()
+                .filter(|scene| is_note(scene))
+                .cloned()
+                .collect();
             if !scenes.is_some_and(|scenes| scenes.iter().all(known)) {
                 let unknown = "Some of the song is not known to this version of Echea, so \
                                it was left out.";
@@ -1256,6 +1409,12 @@ fn salvage(text: &str) -> Result<Loaded, Unreadable> {
             if is_whole {
                 continue;
             }
+        }
+        if object.contains("\"sound_note_file\":") {
+            reader
+                .sound_notes
+                .extend(serde_json::from_str::<Value>(object).ok());
+            continue;
         }
         // A pad starts like a track, but has a note and what it is cut by. No name of anything
         // else in the file is like these.
@@ -1386,6 +1545,11 @@ fn salvage(text: &str) -> Result<Loaded, Unreadable> {
     reader.keys = text.split_once("\"keys\":").map(|(_, list)| {
         let end = list.find(']').map_or(0, |end| end + 1);
         serde_json::from_str(&list[..end]).unwrap_or_default()
+    });
+    // It has commas inside it, so one whole value is read from where it starts.
+    reader.details = text.split_once("\"details\":").and_then(|(_, rest)| {
+        let mut values = serde_json::Deserializer::from_str(rest).into_iter();
+        values.next().and_then(Result::ok)
     });
     reader.swing = text.split_once("\"swing\":").map(|(_, swing)| {
         let end = swing.find('}').map_or(0, |end| end + 1);
@@ -1559,14 +1723,18 @@ pub fn with_low_ids(song: &Song) -> Song {
         Command::SetMainVolume(song.main_volume_db()),
         Command::SetLoop(song.loop_range()),
         Command::SetKey(song.key()),
+        Command::SetDetails(Box::new(song.details().clone())),
         Command::SpliceWords(Splice {
             at: 0,
             remove: 0,
             insert: song.words().to_vec(),
         }),
     ];
+    let notes = song
+        .sound_notes()
+        .map(|(file, note)| Command::SetSoundNote(file.into(), note.clone()));
     let rest = tracks.map(|(id, track)| Command::AddTrack(id, usize::MAX, Box::new(track)));
-    for command in whole.into_iter().chain(rest) {
+    for command in whole.into_iter().chain(notes).chain(rest) {
         low.apply(command).expect("only the ids are different");
     }
     low
@@ -1896,6 +2064,7 @@ struct Reader {
     loop_range: Option<serde_json::Result<LoopData>>,
     /// What the file says about the key, if it is there.
     keys: Option<Value>,
+    details: Option<Value>,
     /// What the file says about the swing, if it is there.
     swing: Option<serde_json::Result<SwingData>>,
     /// The file is new enough to have a swing.
@@ -1934,6 +2103,8 @@ struct Reader {
     pad_skipped: bool,
     /// The type of the instrument of that track could not be read.
     kind_lost: bool,
+    /// What was typed about sounds, as it is in the file.
+    sound_notes: Vec<Value>,
     /// That track has clips of sound.
     has_sound: bool,
     /// The file is new enough to say how each track sounds.
@@ -3065,6 +3236,15 @@ impl Reader {
             problems: self.problems,
         };
         let song = &mut loaded.song;
+        if let Some(details) = self.details {
+            let details = DetailsData::deserialize(&details).map(DetailsData::details);
+            let set = details.map(|details| song.apply(Command::SetDetails(Box::new(details))));
+            if !matches!(set, Ok(Ok(_))) {
+                let problem =
+                    "The title, artist and cover could not be read, so the song has none.";
+                loaded.problems.push(problem.into());
+            }
+        }
         let tempo = bpm.and_then(Tempo::new);
         match tempo.map(|tempo| song.apply(Command::SetTempo(tempo))) {
             Some(Ok(_)) => {}
@@ -3094,6 +3274,21 @@ impl Reader {
                     loaded.problems.push(problem.into());
                 }
             }
+        }
+        let mut unread = false;
+        for value in self.sound_notes {
+            let note = SoundNoteData::deserialize(&value).ok().map(|data| {
+                let note = SoundNote {
+                    source: data.source,
+                    licence: data.licence,
+                };
+                Command::SetSoundNote(data.sound_note_file, note)
+            });
+            unread |= note.is_none_or(|note| song.apply(note).is_err());
+        }
+        if unread {
+            let problem = "Something typed about a sound could not be read, so it was left out.";
+            loaded.problems.push(problem.into());
         }
         let words = Splice {
             at: 0,

@@ -13,6 +13,7 @@ use std::sync::Arc;
 use crate::meter::Readings;
 use crate::plan::{Stereo, StereoMut};
 use crate::sample::{Recordings, Runs, Sample};
+use crate::scope::Scope;
 
 /// An instrument or effect.
 ///
@@ -44,6 +45,11 @@ pub trait Device: Send {
     /// Where it reports what it does to the sound, if it does. Always the same one. Not for
     /// the audio thread.
     fn readings(&self) -> Option<Arc<Readings>> {
+        None
+    }
+    /// Where it sends its sound for a picture, if it does. Always the same one. Not for the
+    /// audio thread.
+    fn scope(&self) -> Option<Arc<Scope>> {
         None
     }
 }
@@ -115,12 +121,26 @@ pub enum DeviceEvent {
     },
     /// Ends every sounding note within 5 ms, without a click. Later notes are not affected.
     Cut,
+    /// The note that starts with this key next, on the same sample, adds its pitch to the
+    /// chord that keeps going, or takes it away if it is there. Only a
+    /// [`DeviceKind::Notes`] device is told this.
+    Join {
+        key: NoteKey,
+    },
+    /// Forgets the notes that go on although their keys came up, as when the keyboard that
+    /// played them is unplugged. Only a [`DeviceKind::Notes`] device is told this.
+    LetGoKept,
     /// How far all notes are bent, from -1 to 1 of the device's own range.
     Bend {
         amount: f32,
     },
     /// The modulation wheel, from 0 to 1.
     Wheel {
+        amount: f32,
+    },
+    /// How hard the whole keyboard is pressed after its keys are down, from 0 to 1. A note whose
+    /// own [`NoteControl::Pressure`] is higher follows that.
+    Pressure {
         amount: f32,
     },
     /// Moves one control of only the note with this key. The control is at `from` on this
@@ -148,16 +168,25 @@ pub enum NoteControl {
     Brightness,
     /// From -1, which is silent, to 1, which is 6 dB louder.
     Loudness,
+    /// From 0 to 1: how hard its key is pressed after it is down. What that does is up to the
+    /// device, which glides to it over 20 ms.
+    Pressure,
 }
 
 impl NoteControl {
-    pub const ALL: [Self; 3] = [Self::Pitch, Self::Brightness, Self::Loudness];
+    pub const ALL: [Self; 4] = [
+        Self::Pitch,
+        Self::Brightness,
+        Self::Loudness,
+        Self::Pressure,
+    ];
 
     /// The values that it can have. Real-time safe.
     pub fn values(self) -> RangeInclusive<f32> {
         match self {
             Self::Pitch => -48.0..=48.0,
             Self::Brightness | Self::Loudness => -1.0..=1.0,
+            Self::Pressure => 0.0..=1.0,
         }
     }
 }

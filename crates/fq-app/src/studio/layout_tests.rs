@@ -184,8 +184,16 @@ fn nothing_overlaps_or_leaves_the_window() {
 fn bar(t: &Test) -> Vec<WidgetId> {
     let parts = t.studio.ids.parts();
     let items = parts.middle.iter().chain(&parts.right);
-    // In a narrow window, Record's menu has Rub out.
-    let items = items.filter(|item| t.is_visible(item.id) || item.id != parts.bar_gives_way);
+    // In a narrow window, Record's menu has Rub out and the speeds, and the menu beside Export is
+    // not there while it does not fit. The speed itself only shows when the song plays slower.
+    let export_menu = t.studio.ids.export_menu;
+    let folds = [
+        parts.bar_gives_way,
+        parts.speed_menu,
+        parts.slow,
+        export_menu,
+    ];
+    let items = items.filter(|item| t.is_visible(item.id) || !folds.contains(&item.id));
     items.map(|item| item.id).collect()
 }
 
@@ -211,7 +219,10 @@ fn playback_is_in_the_middle_of_the_window() {
         for size in [SMALLEST, (1000.0, 700.0), (1280.0, 800.0), (1728.0, 1117.0)] {
             t.resize(size);
             let rect = |id| t.studio.tree.rect(id);
-            let (left, right) = (rect(play).x, rect(tempo).x + rect(tempo).w);
+            // The menu of speeds ends the middle, where the bar has room for it.
+            let speed = t.studio.ids.speed_menu;
+            let last = if t.is_visible(speed) { speed } else { tempo };
+            let (left, right) = (rect(play).x, rect(last).x + rect(last).w);
             let off = (left + right - size.0) / 2.0;
             // In the smallest window, the buttons beside Record and the key's icon leave too
             // little room to centre.
@@ -228,8 +239,9 @@ fn playback_is_in_the_middle_of_the_window() {
                 assert!(gap >= 4.0, "{gap} after {i} in {size:?}");
             }
             let parts = t.studio.ids.parts();
+            let shown = bar(&t);
             let items = parts.middle.iter().chain(&parts.right);
-            for item in items.filter(|item| bar(&t).contains(&item.id)) {
+            for item in items.filter(|item| shown.contains(&item.id)) {
                 assert!(t.is_visible(item.id) || item.id == t.studio.ids.position);
                 assert_eq!(rect(item.id).w, item.width);
             }
@@ -407,7 +419,9 @@ fn the_line_under_the_chosen_tab_is_on_the_rows_line() {
         Primitive::Quad { rect, fill, .. } if *fill == Theme::Charcoal.text() => Some(*rect),
         _ => None,
     });
-    let under = quads.find(|rect| rect.h == 1.0 && rect.x == tabs.x + 12.0);
+    // With this many tools the tabs move closer together, and the line starts further left.
+    let starts = tabs.x..=tabs.x + 12.0;
+    let under = quads.find(|rect| rect.h == 1.0 && starts.contains(&rect.x));
     let under = under.expect("the chosen tab has a line");
     assert_eq!((under.y, tabs.x), (line.y, crate::rail::WIDTH + 12.0));
     t.leave();
@@ -557,12 +571,13 @@ fn the_empty_parts_of_the_top_bar_move_the_window() {
         t.resize((w, h));
         let rects = bar_rects(&t);
         let [name, play] = [rects[0], rects[1]];
-        let [tempo, click] = [rects[7], rects[8]];
+        let [tempo, speed, click] = [rects[7], rects[8], rects[9]];
         let key = t.studio.tree.rect(t.studio.ids.key);
-        assert!(key.x >= tempo.x + tempo.w, "the key follows the tempo");
+        assert!(speed.x >= tempo.x + tempo.w);
+        assert!(key.x >= speed.x + speed.w, "the key follows the tempo");
         for (left, right) in [(name.x + name.w, play.x), (key.x + key.w, click.x)] {
-            // In a window of 1000 points, the menu beside Record leaves less room after the key.
-            // The rest of the bar's empty room is as it was.
+            // In a window of 1000 points, the menus beside Record and the tempo leave less room
+            // after the key. The rest of the bar's empty room is as it was.
             let after_key = right == click.x && w == 1000.0;
             let least = if after_key { 16.0 } else { 40.0 };
             assert!(right - left > least, "{left} to {right}");
@@ -590,11 +605,23 @@ fn the_tools_sit_beside_expand() {
         snap,
         quantise,
         reshape,
+        choose_notes,
+        others,
         note_menu,
         expand,
         ..
     } = t.studio.ids;
-    let tools = [length, grid, draw, snap, quantise, reshape, note_menu];
+    let tools = [
+        length,
+        grid,
+        draw,
+        snap,
+        quantise,
+        reshape,
+        choose_notes,
+        others,
+        note_menu,
+    ];
     // There is something to quantise.
     t.click(60, 0);
     for (size, expands) in [((1280.0, 800.0), true), (SMALLEST, false)] {
@@ -602,12 +629,13 @@ fn the_tools_sit_beside_expand() {
         let rect = |id| t.studio.tree.rect(id);
         // The smallest window has no room for Reshape beside the tabs, so it is in More.
         let mut shown = tools.to_vec();
-        let mut widths = vec![92.0, 108.0, 28.0, 28.0, 70.0, 72.0, 28.0];
-        if !expands {
-            shown.remove(5);
-            widths.remove(5);
-            assert!(!t.is_visible(reshape));
-        }
+        let mut widths = vec![92.0, 108.0, 28.0, 28.0, 70.0, 72.0, 76.0, 100.0, 28.0];
+        // With the buttons for steps and rows as well, Choose and Other tracks are in the
+        // menu at the first window size, and Reshape too in the smallest one.
+        let folded = if expands { 6..8 } else { 5..8 };
+        shown.drain(folded.clone());
+        widths.drain(folded);
+        assert_eq!(t.is_visible(reshape), expands);
         assert_eq!(
             shown.iter().map(|id| rect(*id).w).collect::<Vec<_>>(),
             widths
@@ -627,9 +655,12 @@ fn the_tools_sit_beside_expand() {
             assert_eq!(rect(id).y, rect(tabs).y + 8.0);
         }
     }
-    // Reshape goes first and then Quantise, and both are in the menu then. After that, the
+    // Other tracks, Choose, the rows, Steps, Reshape and Quantise go first, in that order,
+    // and all are in the menu then. After that, the
     // one at the right goes first, and never over the tabs.
     // Before a tool that cannot be folded goes, the tabs close up as far as they can.
+    // The widest of these would open the list of instruments, which takes room.
+    t.close_instruments();
     t.resize((420.0, 420.0));
     let close = t.studio.tree.rect(tabs).w;
     t.resize((1280.0, 800.0));
@@ -642,36 +673,48 @@ fn the_tools_sit_beside_expand() {
         (close, 244.0),
         (close, 280.0),
         (close, 316.0),
-        (usual, 394.0),
+        // They already close up a little before Quantise goes.
+        (200.0, 394.0),
         (usual, 474.0),
+        // Steps and the choice of rows come back between Reshape and Choose. A window this
+        // wide also has the rail down its left side.
+        (usual, 742.0 + crate::rail::WIDTH),
+        (usual, 850.0 + crate::rail::WIDTH),
     ]
     .map(width);
-    let [one, two, three, four, five, six, all] = widths;
-    let shows = |shown: &str| [0, 1, 2, 3, 4, 5, 6].map(|i| &shown[i..=i] == "x");
+    let [one, two, three, four, five, six, seven, eight, all] = widths;
+    let shows = |shown: &str| [0, 1, 2, 3, 4, 5, 6, 7, 8].map(|i| &shown[i..=i] == "x");
     for (width, shown) in [
-        (all, "xxxxxxx"),
-        (all - 1.0, "xxxxx.x"),
-        (six, "xxxxx.x"),
-        (six - 1.0, "xxxx..x"),
-        (five, "xxxx..x"),
-        (five - 1.0, "xxxx..."),
-        (four, "xxxx..."),
-        (four - 1.0, "xxx...."),
-        (three, "xxx...."),
-        (three - 1.0, "xx....."),
-        (two, "xx....."),
-        (two - 1.0, "x......"),
-        (one, "x......"),
-        (one - 1.0, "......."),
-        (all, "xxxxxxx"),
+        (all, "xxxxxxxxx"),
+        (all - 1.0, "xxxxxxx.x"),
+        (eight, "xxxxxxx.x"),
+        (eight - 1.0, "xxxxxx..x"),
+        (seven, "xxxxxx..x"),
+        (seven - 1.0, "xxxxx...x"),
+        (six, "xxxxx...x"),
+        (six - 1.0, "xxxx....x"),
+        (five, "xxxx....x"),
+        (five - 1.0, "xxxx....."),
+        (four, "xxxx....."),
+        (four - 1.0, "xxx......"),
+        (three, "xxx......"),
+        (three - 1.0, "xx......."),
+        (two, "xx......."),
+        (two - 1.0, "x........"),
+        (one, "x........"),
+        (one - 1.0, "........."),
+        (all, "xxxxxxxxx"),
     ] {
         let shown = shows(shown);
         t.resize((width, 420.0));
         assert_eq!(tools.map(|id| t.is_visible(id)), shown, "{width}");
         let menu = t.studio.tree.get::<MenuButton>(note_menu).unwrap();
         let items = NoteAction::ALL.len() + usize::from(!shown[4]) + usize::from(!shown[5]);
-        // And the four for Timing and the four for a MIDI keyboard's touch.
-        assert_eq!(menu.items().len(), items + 8, "{width}");
+        // Steps and the four about rows go there before either.
+        let items = items + usize::from(!t.is_visible(t.studio.ids.steps));
+        let items = items + 4 * usize::from(!t.is_visible(t.studio.ids.rows));
+        // And four each for Timing, a MIDI keyboard's touch, and its knobs and buttons.
+        assert_eq!(menu.items().len(), items + 12, "{width}");
     }
 }
 
@@ -946,8 +989,8 @@ fn the_song_and_the_panel_share_the_height() {
     let mut t = Test::new();
     let Ids { song, roll, .. } = t.studio.ids;
     for (size, expanded, heights) in [
-        ((1280.0, 800.0), false, (184.0, 488.0)),
-        ((1280.0, 800.0), true, (28.0, 644.0)),
+        ((1280.0, 800.0), false, (184.0, 456.0)),
+        ((1280.0, 800.0), true, (28.0, 612.0)),
         (SMALLEST, false, (28.0, 264.0)),
         (SMALLEST, true, (28.0, 264.0)),
     ] {
@@ -1007,13 +1050,23 @@ fn hints_and_messages_fit_the_smallest_window() {
     .map(&mut width);
     let empty = width(t.studio.status());
     t.studio.toggle_recording();
-    let recording = width(&t.studio.live.hint(false, false, (48, 71), false).unwrap());
+    let recording = width(
+        &t.studio
+            .live
+            .hint(false, false, (48, 71), false, false)
+            .unwrap(),
+    );
     t.studio.toggle_playing();
     t.show_keys(true);
     // In every octave.
     let hints = (0..=108).step_by(12).map(|first: u8| {
         let range = (first, (first + 23).min(127));
-        width(&t.studio.live.hint(false, false, range, false).unwrap())
+        width(
+            &t.studio
+                .live
+                .hint(false, false, range, false, false)
+                .unwrap(),
+        )
     });
     let keys = hints.fold(0.0, f32::max);
     t.show_keys(false);
@@ -1274,6 +1327,7 @@ fn tab_visits_everything_in_order() {
         redo,
         song_menu,
         export,
+        export_menu,
         find,
         divider,
         tabs,
@@ -1295,9 +1349,13 @@ fn tab_visits_everything_in_order() {
     t.click(60, 0);
     let [name, mute, volume, menu, block] = t.row(0);
     let add = t.studio.tracks.list.add();
+    let speed_menu = t.studio.ids.speed_menu;
     let arrow = t.studio.tracks.list.arrow(0);
     let [strip_menu, strip_block] = t.studio.tracks.list.strip();
-    let length = t.studio.ids.length;
+    // The note is chosen, so the line above the grid has its values.
+    let [start, long, pitch, loudness] = t.studio.info.boxes;
+    let values = t.studio.info.values_button();
+    let (steps, length) = (t.studio.ids.steps, t.studio.ids.length);
     let search = t.studio.instruments.field();
     let [instruments, files] = [0, 1].map(|tab| t.studio.rail.button(tab));
     let sounds = t.studio.instruments.list();
@@ -1311,12 +1369,14 @@ fn tab_visits_everything_in_order() {
         record_menu,
         position,
         tempo,
+        speed_menu,
         key,
         click,
         click_menu,
         undo,
         redo,
         export,
+        export_menu,
         find,
         close,
         search,
@@ -1332,6 +1392,7 @@ fn tab_visits_everything_in_order() {
         block,
         divider,
         tabs,
+        steps,
         length,
         grid,
         draw,
@@ -1342,6 +1403,10 @@ fn tab_visits_everything_in_order() {
         own_window,
         expand,
         roll,
+        start,
+        long,
+        pitch,
+        loudness,
         show_keys,
         output,
     ];
@@ -1370,6 +1435,7 @@ fn tab_visits_everything_in_order() {
         note_menu,
         own_window,
         roll,
+        values,
         show_keys,
         output,
     ];
@@ -1379,7 +1445,12 @@ fn tab_visits_everything_in_order() {
         t.focus(output);
         for id in &order {
             t.key(Key::Tab);
-            assert_eq!(t.focused(), Some(*id));
+            assert_eq!(
+                t.focused(),
+                Some(*id),
+                "{size:?} at {:?} of {order:?}",
+                order.iter().position(|o| o == id)
+            );
             // The list of sounds is longer than its view, so its middle is out of sight.
             if *id == sounds {
                 let view = t.studio.tree.rect(t.studio.instruments.sounds_scroll());
@@ -1586,13 +1657,17 @@ fn the_songs_menu_does_what_the_buttons_did() {
             item("Open", "⌘O"),
             item("Save", "⌘S"),
             item("Earlier saves", "Save first").disabled(),
+            MenuItem::new("Second copy…"),
             MenuItem::new("Import MIDI file…").line_above(),
             MenuItem::new("Save clip as MIDI file…").disabled(),
             MenuItem::new("Save song as MIDI file…").disabled(),
+            MenuItem::new("Sounds in this song…").line_above(),
             MenuItem::new("Use this song for new songs").line_above(),
             item("Export", "⌘E").line_above(),
+            MenuItem::new("Song details…"),
         ];
-        assert_eq!(t.studio.song_menu().menu.items(), items);
+        // After these come the choices of the menu beside Export, while that does not fit.
+        assert_eq!(t.studio.song_menu().menu.items()[..items.len()], items);
         let choose = |t: &mut Test, item: usize| {
             t.focus(t.studio.ids.song_menu);
             t.key(Key::Enter);
@@ -1731,7 +1806,7 @@ fn loudness_shows_below_the_grid_when_there_is_room() {
     t.click(60, 0);
     // The height of the grid with the panel shared or expanded, without and with the keys.
     for (size, heights) in [
-        ((1280.0, 800.0), [[460.0, 356.0], [544.0, 440.0]]),
+        ((1280.0, 800.0), [[428.0, 324.0], [512.0, 408.0]]),
         // Below four rows, the bars give way.
         (SMALLEST, [[236.0, 132.0], [164.0, 132.0]]),
     ] {

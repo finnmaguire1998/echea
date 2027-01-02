@@ -281,9 +281,13 @@ fn check_every_button(t: &mut Test) {
     left_out.extend(t.studio.sound_panel.pad_card().shared_widgets());
     // The window of packs is about what is installed, not about the song.
     left_out.extend(t.studio.pack_window.buttons());
+    // Those of the window of sounds only work inside it.
+    left_out.extend(t.studio.sounds_window.buttons());
     // The card of the tour moves around the window, and does nothing to the song.
     let guide = t.studio.ids.guide;
     left_out.extend([guide.close, guide.back, guide.next, guide.other]);
+    // The list of knobs and buttons is about the links that it shows.
+    left_out.extend(t.studio.links_window.all());
     // The list before an export is about what it found, and the actions have "Check the song".
     left_out.extend(t.studio.check_window.buttons());
     left_out.extend((0..crate::check_window::MOST).map(|line| t.studio.check_window.line(line)));
@@ -293,10 +297,23 @@ fn check_every_button(t: &mut Test) {
     left_out.extend([ornaments.chords, ornaments.by_grid]);
     left_out.extend([panel.melody.shortest, panel.melody.longest]);
     left_out.push(panel.melody.dice);
+    // Choosing notes by rules only changes what is chosen.
+    let choose = &t.studio.choose;
+    left_out.extend(choose.names);
+    left_out.extend([choose.octaves, choose.octave, choose.drums]);
+    left_out.extend(choose.length);
+    left_out.extend([choose.every, choose.first]);
+    left_out.extend(choose.beats);
+    left_out.extend([choose.turn, choose.reset, choose.done]);
     let movements = &panel.movements;
     left_out.extend([movements.what, movements.shape]);
     left_out.extend([movements.speed, movements.triplet]);
     left_out.push(panel.rhythms.length);
+    // The line above the notes. "Tidy up notes" is the action, and these answer it.
+    let info = &t.studio.info;
+    left_out.extend([info.doubled, info.short, info.tidy, info.cancel]);
+    // It only shows the boxes that did not fit.
+    left_out.push(info.values_button());
     // Each row's menu, the strip's and that of "Add track", with how many items they have.
     // They wrap a `MenuButton`, so the tree cannot find one.
     let track_menus = t.studio.tracks.list.menus(&t.studio.tree);
@@ -322,6 +339,8 @@ fn check_every_button(t: &mut Test) {
                 .flat_map(|id| [0, 2, 7].map(|title| (*id, title))),
         );
     }
+    // The heading in the menu beside the metronome.
+    titles.push((t.studio.ids.click_menu, 5));
     for id in every_widget(&t.studio.tree) {
         let is_button = t.studio.tree.get::<Button>(id).is_some();
         let actions = if is_button || wrapped.contains(&id) {

@@ -18,14 +18,14 @@ use crate::{
     versions::{self, Version},
 };
 
-const SONG: &str = "project.json";
+pub(crate) const SONG: &str = "project.json";
 /// A save in progress. A crash can leave this behind, and the next save
 /// replaces it.
 const NEW_SONG: &str = "project.json.new";
 const JOURNAL: &str = "journal.log";
 /// The largest files to read, in bytes. The largest song takes about ten
 /// megabytes. That has every control of eight effects on every track.
-const MOST_SONG: u64 = 16 << 20;
+pub(crate) const MOST_SONG: u64 = 16 << 20;
 /// Room for about 400,000 edits since the last save.
 const MOST_JOURNAL: u64 = 32 << 20;
 /// Room to say that those edits have been saved.
@@ -566,7 +566,7 @@ fn open_journal(folder: &Path) -> Result<File, OpenError> {
 }
 
 /// Writes a new song file, then puts it in place of the old one in one step.
-fn replace_song(folder: &Path, text: &str) -> io::Result<()> {
+pub(crate) fn replace_song(folder: &Path, text: &str) -> io::Result<()> {
     let new = folder.join(NEW_SONG);
     let written = safe_file::replace(&new)
         .and_then(|mut file| {

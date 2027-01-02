@@ -1088,7 +1088,7 @@ struct Pan(Slider);
 
 impl Pan {
     fn new() -> Self {
-        let slider = Slider::new("Pan", "", -100.0..=100.0, PAN_STEP, 0.0);
+        let slider = Slider::new("Pan", "", -100.0..=100.0, PAN_STEP, 0.0).usual(0.0);
         Self(slider.bare().centered())
     }
 }

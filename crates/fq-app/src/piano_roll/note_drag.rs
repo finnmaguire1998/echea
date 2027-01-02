@@ -37,7 +37,7 @@ impl PianoRoll {
         let part = self.grid.ticks().min(TICKS_PER_SIXTEENTH).min(now.length);
         let start = match kind {
             DragKind::Move => now.start + (held - now.start) / part * part,
-            DragKind::Start => now.start,
+            DragKind::Start | DragKind::Paint => now.start,
             DragKind::End | DragKind::Draw | DragKind::Stretch(_) => now.end() - part,
         };
         self.reveal(now.pitch, start..(start + part).min(now.end()));
@@ -60,17 +60,29 @@ impl PianoRoll {
             }
             return;
         }
+        let behind = self.behind_press.take();
         if let Some(choice) = self.choice_box.take() {
+            if !choice.drawn {
+                self.asked_part = behind;
+            }
             self.finish_box(&choice);
         }
         self.finish_loudness();
         self.finish_lane();
         self.finish_steps();
         let Some(drag) = self.drag.take() else {
+            self.end_growth(false);
             return;
         };
+        self.end_growth(false);
         if !self.has_room(&drag.commands) {
             return self.go_back(drag.before);
+        }
+        if drag.kind == DragKind::Paint {
+            self.commands.extend(drag.commands);
+            // The new notes can be moved together.
+            self.chosen = drag.placed.iter().map(|(id, _)| *id).collect();
+            return;
         }
         if drag.removes && !drag.changed {
             return self.commands.push(Command::RemoveNote(drag.id));
@@ -86,6 +98,10 @@ impl PianoRoll {
                 self.chosen = drag.placed.iter().map(|(id, _)| *id).collect();
             }
             return;
+        }
+        // A copy leaves the note where it was.
+        if !drag.copy {
+            self.say_moved(drag.note.pitch, drag.now.pitch);
         }
         // A click means only this one, even if others were chosen with it.
         self.choose(drag.id, drag.now);
@@ -108,7 +124,7 @@ impl PianoRoll {
 
     /// The room between the notes before and after a tick, not counting one that covers it.
     pub(super) fn room(&self, pitch: u8, tick: i64) -> Range<i64> {
-        let mut room = 0..self.length;
+        let mut room = 0..self.reach();
         for (_, note) in self.notes.iter().filter(|(_, note)| note.pitch == pitch) {
             if note.start > tick {
                 room.end = room.end.min(note.start);
@@ -140,10 +156,24 @@ impl PianoRoll {
                 return None;
             }
             // One that was played late in the step before can cover the line. It is shortened.
-            (line, self.grid.ticks().min(HIT))
+            (line, (self.grid.after(line) - line).min(HIT))
         } else {
+            // One step of a dotted grid at the end of a bar is shorter than the others.
+            let on_line = self.snap && self.grid.line(self.grid.index(line)) == line;
+            let length = if on_line && length == self.grid.ticks() {
+                self.grid.after(line) - line
+            } else {
+                length
+            };
+            // Only a note that is put past the end of the part makes it longer.
+            let start = line.max(room.start);
+            let length = if tick < self.length {
+                length.min(self.length - start)
+            } else {
+                length
+            };
             // A shorter note can cover the line.
-            (line.max(room.start), length)
+            (start, length)
         };
         let note = Note {
             pitch,
@@ -162,7 +192,7 @@ impl PianoRoll {
         let (row, at) = self.place(size, point);
         let pitch = self.rows.pitch(usize::try_from(row).ok()?)?;
         // The view can be larger than what there is to see.
-        if !(0.0..self.length as f64).contains(&at) {
+        if !(0.0..self.add_end() as f64).contains(&at) {
             return None;
         }
         // How far across the edges of a note can be held inside it, in ticks.
@@ -235,7 +265,7 @@ impl PianoRoll {
             return;
         }
         if !grid.contains(point) {
-            self.press_bar(size.area(), point);
+            self.press_bar(size.area(), point, held.shift);
             return;
         }
         self.anchor = None;
@@ -264,6 +294,19 @@ impl PianoRoll {
         // Two quick clicks can be on different things, which is not a double click.
         let is_double = clicks == 2 && self.pressed_note == on;
         self.pressed_note = on;
+        // A faint note is not there to be changed. A click goes to its part, and a drag
+        // from it draws a box.
+        if old.is_none() && !held.shift {
+            let (row, tick) = self.place(size, point);
+            let pitch = usize::try_from(row).ok();
+            let pitch = pitch.and_then(|row| self.rows.pitch(row));
+            let behind = pitch.and_then(|pitch| self.behind_at(pitch, tick.floor() as i64));
+            if behind.is_some() {
+                self.press_box(size, point, false);
+                self.behind_press = behind;
+                return;
+            }
+        }
         // A chord takes one click, with Draw or without.
         let adds = self.draws || is_double || self.places_chords();
         match old {
@@ -289,7 +332,10 @@ impl PianoRoll {
         let before = self.before();
         let mut commands = Vec::new();
         let mut group = Vec::new();
-        if kind == DragKind::Draw {
+        if kind == DragKind::Draw && held.word && self.draws {
+            kind = DragKind::Paint;
+        }
+        if matches!(kind, DragKind::Draw | DragKind::Paint) {
             self.hear(note);
             commands = self.place_notes(&[(id, note)]);
             self.glides.grow(id);
@@ -327,6 +373,8 @@ impl PianoRoll {
             removes,
             free: held.command,
             copy: held.word,
+            run: (kind == DragKind::Paint)
+                .then(|| Run::new(note.start, held.command || !self.snap, row)),
             before,
         });
         self.follow_drag();
@@ -391,8 +439,8 @@ impl PianoRoll {
     pub(super) fn touched(&self, rows: RangeInclusive<usize>, time: Range<f64>) -> Vec<NoteId> {
         let fills = |note: &Note| {
             let start = self.grid.before(note.start);
-            if self.shows_steps() {
-                start..start + self.grid.ticks()
+            if self.shows_steps() && !self.is_long(note) {
+                start..self.grid.after(start)
             } else {
                 note.start..note.end()
             }
@@ -414,14 +462,29 @@ impl PianoRoll {
         let (row, at) = self.place(size, point);
         drag.point = point;
         drag.outside = !self.grid(size.area()).contains(point);
+        if drag.kind == DragKind::Paint {
+            self.paint_run(&mut drag, size, point);
+            self.follow_side(size, point[0], at, drag.tick);
+            let end = drag.placed.iter().map(|(_, note)| note.end()).max();
+            self.drag = Some(drag);
+            self.follow_growth(at, end.unwrap_or(0));
+            return self.follow_drag();
+        }
         if let DragKind::Stretch(fixed) = drag.kind {
             // The handle is above the grid, so only the sides count.
             let grid = self.grid(size.area());
             drag.outside = !(grid.x..=grid.x + grid.w).contains(&point[0]);
             self.stretch_to(&mut drag, fixed, size, point[0]);
+            self.follow_side(size, point[0], at, drag.tick);
+            let end = drag.placed.iter().map(|(_, note)| note.end()).max();
             self.drag = Some(drag);
+            // What the part does is said in place of the new size.
+            let size_said = self.message.clone();
+            self.follow_growth(at, end.unwrap_or(0));
+            self.message = self.growth_label.clone().or(size_said);
             return self.follow_drag();
         }
+        self.follow_side(size, point[0], at, drag.tick);
         let by = at - drag.tick;
         let far = (by * self.across.scale()).abs() >= SLACK;
         drag.moved |= far;
@@ -435,9 +498,9 @@ impl PianoRoll {
             DragKind::Draw => {
                 let mut now = note;
                 if changes_time && !self.is_drums() {
-                    let at = (at as i64).clamp(note.start, self.length - 1);
+                    let at = (at as i64).clamp(note.start, self.reach() - 1);
                     // The step under the pointer belongs to it.
-                    let step = self.grid.before(at) + self.grid.ticks();
+                    let step = self.grid.after(at);
                     now = self.end_at(note, if free { at } else { step }, free);
                 }
                 vec![(drag.id, now)]
@@ -469,7 +532,9 @@ impl PianoRoll {
             DragKind::End if changes_time => {
                 self.stretch(&drag.group, (drag.id, note), Edge::End, by, free)
             }
-            DragKind::Start | DragKind::End | DragKind::Stretch(_) => drag.group.clone(),
+            DragKind::Start | DragKind::End | DragKind::Stretch(_) | DragKind::Paint => {
+                drag.group.clone()
+            }
         };
         let held = placed.iter().find(|(id, _)| *id == drag.id);
         let now = held.map_or(note, |(_, note)| *note);
@@ -500,7 +565,9 @@ impl PianoRoll {
             drag.changed = true;
         }
         drag.changed |= drag.moved;
+        let end = drag.placed.iter().map(|(_, note)| note.end()).max();
         self.drag = Some(drag);
+        self.follow_growth(at, end.unwrap_or(0));
         self.follow_drag();
     }
 
@@ -515,7 +582,7 @@ impl PianoRoll {
     ) -> Vec<(NoteId, Note)> {
         if !self.is_drums() {
             let semitones = self.semitones(held, rows);
-            return note_edits::shift(group, semitones, ticks, self.length);
+            return note_edits::shift(group, semitones, ticks, self.reach());
         }
         // Drums are not evenly spaced, so they move by rows.
         let places = || {
@@ -526,7 +593,7 @@ impl PianoRoll {
         let up = places().min().unwrap_or(0) as isize;
         let down = (self.rows.len() - 1 - places().max().unwrap_or(0)) as isize;
         let rows = rows.clamp(-up, down);
-        let mut placed = note_edits::shift(group, 0, ticks, self.length);
+        let mut placed = note_edits::shift(group, 0, ticks, self.reach());
         for (_, note) in &mut placed {
             let row = self.rows.row(note.pitch);
             let row = row.and_then(|row| row.checked_add_signed(rows));
@@ -551,13 +618,13 @@ impl PianoRoll {
         by: i64,
         free: bool,
     ) -> i64 {
-        let limits = note_edits::time_to_move(group, self.length);
+        let limits = note_edits::time_to_move(group, self.reach());
         let (first, last) = (held.start + limits.start(), held.start + limits.end());
         let start = held.start.saturating_add(by).clamp(first, last);
         if free {
             return start - held.start;
         }
-        let first_line = self.grid.before(first + self.grid.ticks() - 1);
+        let first_line = self.grid.at_or_after(first);
         let last_line = self.grid.before(last);
         if first_line > last_line {
             // There is no line that it can reach.
@@ -586,11 +653,11 @@ impl PianoRoll {
         let line = if free {
             asked
         } else {
-            let far = self.length;
+            let far = self.reach();
             self.grid.nearest(asked.clamp(-far, 2 * far))
         };
         let shortest = self.shortest(free);
-        let (all, length) = (&self.notes, self.length);
+        let (all, length) = (&self.notes, self.reach());
         let mut placed = note_edits::stretch(all, group, edge, line - old, shortest, length);
         // This one also stops on a line.
         let now = match edge {
@@ -632,9 +699,9 @@ impl PianoRoll {
         let end = if free {
             end.max(first.min(note.end()))
         } else {
-            let end = end.clamp(0, self.length);
+            let end = end.clamp(0, self.reach());
             // The first line that leaves enough.
-            let first = self.grid.before(first - 1) + self.grid.ticks();
+            let first = self.grid.at_or_after(first);
             self.grid.nearest(end).max(first.min(note.end()))
         };
         let end = end.min(self.room(note.pitch, note.start).end);

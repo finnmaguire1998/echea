@@ -132,6 +132,8 @@ pub enum Asked {
         track: TrackId,
         at: i64,
     },
+    /// Take a sound file of these clips, which are on one track, out of the window.
+    DragOut(Vec<ClipId>),
 }
 
 pub type Shared = Rc<RefCell<Timeline>>;
@@ -300,6 +302,8 @@ struct ClipDrag {
     with: Vec<(ClipId, usize, ClipTimes)>,
     /// Option is held, so copies are moved.
     copy: bool,
+    /// Command and Option were held on a clip, so it can be taken out of the window.
+    out: bool,
     /// Without a move, only this one stays chosen.
     alone_on_click: bool,
 }
@@ -1272,10 +1276,13 @@ impl Timeline {
                 })
                 .collect()
         });
+        let out = id.is_some() && part == Part::Body && modifiers.command && modifiers.word;
         self.clip_drag = Some(ClipDrag {
             alone_on_click: !with.is_empty(),
             with,
-            copy: modifiers.word,
+            // Let go inside the window, it is an ordinary move.
+            copy: modifiers.word && !out,
+            out,
             id,
             part,
             from: row,
@@ -1286,7 +1293,7 @@ impl Timeline {
             at: point,
             point,
             moved: false,
-            free: modifiers.command,
+            free: modifiers.command && !out,
         });
         self.scrolled_at = None;
     }
@@ -1319,9 +1326,16 @@ impl Timeline {
         };
         drag.point = point;
         let [dx, dy] = [point[0] - drag.at[0], point[1] - drag.at[1]];
+        let was_moved = drag.moved;
         drag.moved |= dx.abs().max(dy.abs()) >= SLACK;
         if !drag.moved {
             return;
+        }
+        if drag.out && !was_moved {
+            // Only those of its own track go into one file.
+            let beside = drag.with.iter().filter(|(_, row, _)| *row == drag.from);
+            let clips = drag.id.into_iter().chain(beside.map(|(id, ..)| *id));
+            self.asked.push(Asked::DragOut(clips.collect()));
         }
         drag.now = match drag.id {
             None => {
@@ -1576,7 +1590,7 @@ impl Timeline {
     }
 
     /// Draws the clips of a row, and what a drag would do to them.
-    fn paint_row(&self, place: usize, area: Rect, theme: Theme, hush: f32, scene: &mut Scene) {
+    pub fn paint_row(&self, place: usize, area: Rect, theme: Theme, hush: f32, scene: &mut Scene) {
         let Some(row) = self.rows.get(place) else {
             return;
         };
@@ -2201,7 +2215,9 @@ impl Widget for RowView {
                 let Some(drag) = &mut timeline.clip_drag else {
                     return Handled::No;
                 };
-                (drag.free, drag.copy) = (modifiers.command, modifiers.word);
+                if !drag.out {
+                    (drag.free, drag.copy) = (modifiers.command, modifiers.word);
+                }
                 let point = drag.point;
                 timeline.drag_clip_to(point, self.place.is_none());
             }

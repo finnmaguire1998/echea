@@ -6,6 +6,7 @@
 //! Every edit goes into a journal at once. A song that has not been saved
 //! anywhere yet has its own project in a private folder, so it is just as safe.
 
+use crate::part_export::Held;
 use std::{
     collections::VecDeque,
     fs::{self, File},
@@ -16,10 +17,18 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use fq_format::{EXTENSION, Identity, Media, OpenError, Opened, Project, SongId, Version};
+use fq_format::{
+    EXTENSION, Identity, Media, OpenError, Opened, Project, SongId, Version,
+    second_copy::original_of,
+};
 use fq_model::{Chain, Command, DeviceId, Effect, Pad, Song, Track, words::Splice};
 
-use crate::{drop::Over, export, recent_file, starter};
+use crate::{
+    drop::Over,
+    export, recent_file,
+    second_copy::{News, SecondCopy},
+    starter,
+};
 
 /// How long to wait before the journal is forced to the disk again.
 const DISK_REST: Duration = Duration::from_millis(200);
@@ -49,15 +58,29 @@ pub const NAME_TAKEN: [&str; 2] = [
     "Choose another name.",
 ];
 
+/// What the window about second copies says, and offers.
+const SECOND_COPY: &str = "Keep a second copy of every song";
+const SECOND_COPY_WHY: &str = "Choose another disk or folder, and each save also writes the song \
+    there, so that a lost or broken disk does not take your songs with it.";
+const SECOND_COPY_BUTTONS: &[&str] = &["Choose a folder…", "Cancel", "Off"];
+
 /// Something the window should do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
+    /// Drag a sound file of this out of the window. It needs no reply.
+    DragOut {
+        name: String,
+        colour: [u8; 3],
+        held: Held,
+    },
     /// Let the user choose a project. Reply with its path.
     ChooseProject,
     /// Let the user choose where to put something new. Reply with a path.
     ChoosePlace {
         name: String,
         extension: &'static str,
+        /// Why the window is open, if that needs saying.
+        message: Option<&'static str>,
     },
     /// Let the user choose sound files, or only one. Reply with their paths.
     ChooseSounds {
@@ -65,10 +88,14 @@ pub enum Request {
     },
     /// Let the user choose a folder of sounds. Reply with its path.
     ChooseSoundFolder,
+    /// Let the user choose where second copies go. Reply with its path.
+    ChooseCopyFolder,
     /// Let the user choose a file of recorded instruments. Reply with its path.
     ChoosePack,
     /// Let the user choose a MIDI file. Reply with its path.
     ChooseMidi,
+    /// Let the user choose a picture. Reply with its path.
+    ChoosePicture,
     /// Ask a question. Reply with the number of a button.
     Ask {
         title: String,
@@ -105,15 +132,23 @@ enum Next {
 #[derive(Debug)]
 enum Waiting {
     Project,
+    /// A question of yes or no that the studio asked.
+    Confirm,
     /// Where to save, and what to do after that.
     Place(Option<Next>),
     /// Where to put the sound.
+    /// Where to put a file of a track or parts.
+    PartPlace(Held),
     ExportPlace,
     /// Which sound files to use, and the track whose sound to replace, if any.
     Sounds(Option<Over>),
     SoundFolder,
+    /// Where second copies go, or nowhere.
+    SecondCopy,
+    CopyFolder,
     Pack,
     Midi,
+    Picture,
     /// Where to save this MIDI file.
     MidiPlace(Vec<u8>),
     /// Whether to save first.
@@ -152,6 +187,10 @@ pub struct Files {
     place: Option<PathBuf>,
     /// A damaged project that the song came from. It must not be replaced.
     original: Option<PathBuf>,
+    /// The name of the song that was opened from its second copy, until it is saved.
+    copy_name: Option<String>,
+    /// The second copy of each song.
+    pub(crate) second: SecondCopy,
     /// The project that the song is an earlier save of, until it is saved.
     earlier_of: Option<PathBuf>,
     /// The earlier saves, newest first. Kept here because reading them takes the disk.
@@ -185,9 +224,15 @@ pub struct Files {
     is_starter: bool,
     /// Where the user wants the sound, until that is taken.
     export_place: Option<PathBuf>,
+    /// What to write, and where the user wants it, until it is taken.
+    part_place: Option<(Held, PathBuf)>,
+    /// The picture that was chosen.
+    picture: Option<PathBuf>,
     /// The sound files that the user chose, until they are taken.
     chosen_sounds: Option<(Vec<PathBuf>, Option<Over>)>,
     sound_folder: Option<PathBuf>,
+    /// The answer to a question of the studio's, until it is taken.
+    confirmed: Option<usize>,
     pack: Option<PathBuf>,
     /// The MIDI file that the user chose, until it is taken.
     midi: Option<PathBuf>,
@@ -215,6 +260,8 @@ impl Files {
             sounds: None,
             place: None,
             original: None,
+            copy_name: None,
+            second: SecondCopy::new(folder),
             earlier_of: None,
             earlier: Vec::new(),
             chosen: None,
@@ -230,8 +277,11 @@ impl Files {
             first_time: false,
             is_starter: false,
             export_place: None,
+            part_place: None,
+            picture: None,
             chosen_sounds: None,
             sound_folder: None,
+            confirmed: None,
             pack: None,
             midi: None,
             midi_saved: None,
@@ -278,7 +328,9 @@ impl Files {
     /// The name of the open project.
     pub fn name(&self) -> String {
         let name = self.place.as_ref().and_then(|place| place.file_stem());
-        name.map_or("Untitled".into(), |name| name.to_string_lossy().into())
+        let name = name.map(|name| name.to_string_lossy().into_owned());
+        let name = name.or_else(|| self.copy_name.clone());
+        name.unwrap_or_else(|| "Untitled".into())
     }
 
     /// Which song is open, for remembering how it is viewed.
@@ -347,7 +399,11 @@ impl Files {
             );
             return None;
         };
-        if let Err(error) = keep_copy(&place, song, self.media().as_ref()) {
+        // A new song is another song, so its title and cover are its own.
+        let mut song = song.clone();
+        song.apply(Command::SetDetails(Box::default()))
+            .expect("a song can always have no details");
+        if let Err(error) = keep_copy(&place, &song, self.media().as_ref()) {
             self.tell("The starting song could not be kept", &error.to_string());
             return None;
         }
@@ -551,6 +607,7 @@ impl Files {
     /// The app is closing and nothing more can be asked. Unsaved edits stay in
     /// the journal, and are offered when the app starts again.
     pub fn close(&mut self, song: &Song) {
+        self.second.close();
         if self.is_saved(song) {
             self.forget_current();
             if let Some(private) = self.private.take() {
@@ -574,15 +631,58 @@ impl Files {
         }
     }
 
+    /// Asks for a file of `held`, called `name`, to be dragged out of the window.
+    pub fn ask_to_drag(&mut self, name: String, colour: [u8; 3], held: Held) {
+        if self.waiting.is_none() {
+            let request = Request::DragOut { name, colour, held };
+            self.requests.push_back(request);
+        }
+    }
+
+    /// As [`ask_where_to_export`](Self::ask_where_to_export), for a track or parts.
+    pub fn ask_where_to_export_part(&mut self, name: String, held: Held) {
+        if self.waiting.is_none() {
+            self.waiting = Some(Waiting::PartPlace(held));
+            self.requests.push_back(Request::ChoosePlace {
+                name,
+                extension: SOUND,
+                message: None,
+            });
+        }
+    }
+
+    pub fn take_part_place(&mut self) -> Option<(Held, PathBuf)> {
+        self.part_place.take()
+    }
+
     /// Asks where to put the sound. Does nothing if something else is being asked.
-    pub fn ask_where_to_export(&mut self) {
+    pub fn ask_where_to_export(&mut self, name: &str, message: Option<&'static str>) {
         if self.waiting.is_none() {
             self.waiting = Some(Waiting::ExportPlace);
             self.requests.push_back(Request::ChoosePlace {
-                name: format!("{}.{SOUND}", self.name()),
+                name: format!("{name}.{SOUND}"),
                 extension: SOUND,
+                message,
             });
         }
+    }
+
+    /// Asks for a picture file. Does nothing if something else is being asked.
+    pub fn ask_for_picture(&mut self) {
+        if self.waiting.is_none() {
+            self.waiting = Some(Waiting::Picture);
+            self.requests.push_back(Request::ChoosePicture);
+        }
+    }
+
+    /// The picture that was chosen, once.
+    pub fn take_picture(&mut self) -> Option<PathBuf> {
+        self.picture.take()
+    }
+
+    /// Whether the song has been saved under a name.
+    pub fn is_named(&self) -> bool {
+        self.place.is_some()
     }
 
     /// The place that was chosen, once.
@@ -630,6 +730,59 @@ impl Files {
         self.chosen_sounds.take()
     }
 
+    /// Asks where second copies go. Does nothing if something else is being asked.
+    pub fn ask_about_second_copy(&mut self) {
+        if self.waiting.is_none() {
+            self.waiting = Some(Waiting::SecondCopy);
+            let now = match self.second.folder() {
+                Some(folder) => format!("Copies go to:\n{}", folder.display()),
+                None => "It is off.".into(),
+            };
+            self.requests.push_back(Request::Ask {
+                title: SECOND_COPY.into(),
+                detail: format!("{SECOND_COPY_WHY}\n\n{now}"),
+                buttons: SECOND_COPY_BUTTONS,
+            });
+        }
+    }
+
+    fn choose_copy_folder(&mut self, folder: Option<PathBuf>) {
+        // A song's own files are all that belong in its folder.
+        if let Some(folder) = &folder
+            && is_in_project(&folder.join("copy"))
+        {
+            return self.tell(
+                "Choose another folder",
+                "This folder is an Echea song, and only the song’s own files belong in it.",
+            );
+        }
+        if let Err(error) = self.second.choose(folder) {
+            self.tell("The second copy could not be set up", &format!("{error}."));
+        }
+    }
+
+    /// Takes in what the second copy has to say. Returns what to show on the status line.
+    pub fn follow_second_copy(&mut self) -> Option<String> {
+        let mut status = None;
+        // The others wait until the user can read them.
+        while self.waiting.is_none()
+            && let Some(news) = self.second.news()
+        {
+            match news {
+                News::Away(disk) => {
+                    status = Some(format!(
+                        "Saved. The second copy will follow when “{disk}” is back."
+                    ));
+                }
+                News::Failed { song, why } => self.tell(
+                    &format!("The second copy of “{song}” could not be made"),
+                    &format!("The song itself is safe.\n\n{why}"),
+                ),
+            }
+        }
+        status
+    }
+
     /// Asks for a MIDI file. Does nothing if something else is being asked.
     pub fn ask_for_midi(&mut self) {
         if self.waiting.is_none() {
@@ -652,6 +805,7 @@ impl Files {
             self.requests.push_back(Request::ChoosePlace {
                 name: format!("{name}.{MIDI}"),
                 extension: MIDI,
+                message: None,
             });
         }
     }
@@ -788,9 +942,20 @@ impl Files {
                 }
             }
             (Waiting::ExportPlace, Reply::Path(Some(path))) => self.export_to(path),
+            (Waiting::PartPlace(held), Reply::Path(Some(path))) => {
+                let place = self.checked_place(path, SOUND);
+                self.part_place = place.map(|place| (held, place));
+            }
             (Waiting::MidiPlace(file), Reply::Path(Some(path))) => self.save_midi(path, &file),
             (Waiting::Midi, Reply::Paths(paths)) => self.midi = paths.into_iter().next(),
+            (Waiting::Picture, Reply::Paths(paths)) => self.picture = paths.into_iter().next(),
             (Waiting::SoundFolder, Reply::Path(Some(path))) => self.sound_folder = Some(path),
+            (Waiting::SecondCopy, Reply::Button(0)) => {
+                self.waiting = Some(Waiting::CopyFolder);
+                self.requests.push_back(Request::ChooseCopyFolder);
+            }
+            (Waiting::SecondCopy, Reply::Button(2)) => self.choose_copy_folder(None),
+            (Waiting::CopyFolder, Reply::Path(Some(path))) => self.choose_copy_folder(Some(path)),
             (Waiting::Pack, Reply::Path(Some(path))) => self.pack = Some(path),
             (Waiting::Sounds(over), Reply::Paths(paths)) if !paths.is_empty() => {
                 self.chosen_sounds = Some((paths, over));
@@ -821,6 +986,7 @@ impl Files {
                 return self.ask_about_found();
             }
             (Waiting::Read, _) => return self.ask_about_found(),
+            (Waiting::Confirm, Reply::Button(button)) => self.confirmed = Some(button),
             _ => {}
         }
         None
@@ -894,6 +1060,7 @@ impl Files {
         self.requests.push_back(Request::ChoosePlace {
             name,
             extension: EXTENSION,
+            message: None,
         });
     }
 
@@ -913,6 +1080,13 @@ impl Files {
             return false;
         }
         let here = self.place.as_ref().is_some_and(|p| same(p, &place));
+        if !here && original_of(&place).is_some() {
+            self.tell(
+                "Choose another place",
+                "That song is a second copy, which Echea keeps up to date itself.",
+            );
+            return false;
+        }
         // A song that already has a place stays there, so this is another one.
         let from = self.place.as_ref().or(self.earlier_of.as_ref());
         let identity = match from {
@@ -940,6 +1114,8 @@ impl Files {
         self.remember(Some(&place));
         self.recent = recent_file::add(self.own_folder.as_deref(), &place);
         self.end_first_time();
+        self.second.saved(&place);
+        self.copy_name = None;
         self.place = Some(place);
         self.original = None;
         self.identity = identity;
@@ -960,6 +1136,9 @@ impl Files {
             self.tell("The project could not be opened", FROM_BEFORE);
             return None;
         }
+        if let Some(first) = original_of(path) {
+            return self.open_copy(path, &first);
+        }
         let opened = match Project::open(path) {
             Ok(opened) => opened,
             Err(error) => {
@@ -968,6 +1147,38 @@ impl Files {
             }
         };
         self.open_found(path, opened)
+    }
+
+    /// Opens a second copy as a song that has not been saved anywhere, so that nothing is
+    /// ever saved into it.
+    fn open_copy(&mut self, path: &Path, first: &Path) -> Option<Song> {
+        let opened = match Project::read_saved(path) {
+            Ok(opened) => opened,
+            Err(error) => {
+                self.tell("The project could not be opened", &error.to_string());
+                return None;
+            }
+        };
+        self.end_first_time();
+        self.forget_current();
+        self.identity = opened.identity;
+        self.start_untitled(&opened.song, Some(opened.media));
+        if let Some(private) = &self.private {
+            private.write(EARLIER_OF, Some(path));
+        }
+        self.earlier_of = Some(path.to_owned());
+        self.copy_name = name_of_first(path);
+        self.look_for_earlier();
+        let mut detail = format!(
+            "The first one is here:\n{}\n\nSaving this one asks for a new place.",
+            first.display()
+        );
+        if !opened.problems.is_empty() {
+            let listed = opened.problems.len().min(LISTED);
+            detail += &format!("\n\n{}", opened.problems[..listed].join("\n"));
+        }
+        self.tell("This is a second copy", &detail);
+        Some(opened.song)
     }
 
     /// Opens the song that was open last, or the starter loop, if it is not too late
@@ -1096,6 +1307,7 @@ impl Files {
                 self.original = place;
             }
         }
+        self.copy_name = self.earlier_of.as_deref().and_then(name_of_first);
         self.look_for_earlier();
         self.tell_problems(&opened.problems);
         Some(song)
@@ -1188,6 +1400,20 @@ impl Files {
     }
 
     /// Lets the user read something. Only call this while nothing is being asked.
+    pub fn confirm(&mut self, title: &str, detail: &str, buttons: &'static [&'static str]) {
+        self.waiting = Some(Waiting::Confirm);
+        self.requests.push_back(Request::Ask {
+            title: title.into(),
+            detail: detail.into(),
+            buttons,
+        });
+    }
+
+    /// The button that answered [`confirm`](Self::confirm), once.
+    pub fn take_confirmed(&mut self) -> Option<usize> {
+        self.confirmed.take()
+    }
+
     pub fn tell(&mut self, title: &str, detail: &str) {
         self.waiting = Some(Waiting::Read);
         self.requests.push_back(Request::Ask {
@@ -1213,6 +1439,7 @@ impl Files {
         self.sounds = None;
         self.place = None;
         self.original = None;
+        self.copy_name = None;
         self.earlier_of = None;
         self.earlier.clear();
         self.problem = None;
@@ -1279,6 +1506,12 @@ impl Files {
     }
 }
 
+/// The name of the song that a second copy was made from, if this folder is one.
+fn name_of_first(copy: &Path) -> Option<String> {
+    let first = original_of(copy)?;
+    Some(first.file_stem()?.to_string_lossy().into_owned())
+}
+
 /// Whether anything has this name.
 fn is_there(place: &Path) -> bool {
     place.symlink_metadata().is_ok()
@@ -1317,7 +1550,7 @@ fn keep_copy(place: &Path, song: &Song, sounds: Option<&Media>) -> Result<(), Op
 
 /// The name of the disk that a path is on, if that disk is not connected. The Mac puts
 /// other disks under `/Volumes`.
-fn unconnected_disk(place: &Path) -> Option<String> {
+pub fn unconnected_disk(place: &Path) -> Option<String> {
     let volumes = Path::new("/Volumes");
     let disk = place.strip_prefix(volumes).ok()?.components().next()?;
     let there = volumes.join(disk).is_dir();
@@ -1337,6 +1570,18 @@ pub fn edits_between(from: &Song, to: &Song) -> Vec<Command> {
         debug_assert!(made.is_ok(), "{command:?} was refused: {made:?}");
         edits.push(command);
     };
+    // What was typed about sounds. Notes that go are taken away first, to make room.
+    for (file, _) in from.sound_notes() {
+        if to.sound_note(file).is_none() {
+            let gone = Command::SetSoundNote(file.into(), Default::default());
+            edit(&mut song, gone);
+        }
+    }
+    for (file, note) in to.sound_notes() {
+        if from.sound_note(file) != Some(note) {
+            edit(&mut song, Command::SetSoundNote(file.into(), note.clone()));
+        }
+    }
     // A track with another instrument than before is taken out and put back. Other recordings
     // make it another instrument.
     let ids = |track: &Track| {
@@ -1492,6 +1737,10 @@ pub fn edits_between(from: &Song, to: &Song) -> Vec<Command> {
     edit(&mut song, Command::SetSwing(to.swing()));
     edit(&mut song, Command::SetKey(to.key()));
     edit(&mut song, Command::SetMainVolume(to.main_volume_db()));
+    edit(
+        &mut song,
+        Command::SetDetails(Box::new(to.details().clone())),
+    );
     edit(&mut song, Command::SetLoop(to.loop_range()));
     if song.words() != to.words() {
         let words = Splice {
@@ -2007,10 +2256,10 @@ mod tests {
                 let moves = NoteMoves::default().with(NoteMoveKind::Pitch, points);
                 let new = Clip::new(times).with_notes([(note_id, note)]);
                 let new = new.with_note_moves(note_id, moves);
-                let kind = MoveKind::ALL[below(3) as usize];
+                let kind = MoveKind::ALL[below(5) as usize];
                 let new = new.with_moves(kind, [(below(3) as i64, below(2) as i16)]);
                 let timing = (below(2) == 0).then(|| Timing {
-                    grid: GridSize::ALL[below(9) as usize],
+                    grid: GridSize::ALL[below(GridSize::ALL.len() as u64) as usize],
                     strength: 1 + below(100) as u8,
                 });
                 let new = new.with_timing(timing);
@@ -2065,12 +2314,21 @@ mod tests {
             random % limit
         };
         let (mut shared, mut apart, mut sounds) = (0, 0, 0);
-        for _ in 0..1000 {
+        for i in 0..1000 {
             let mut song = || {
                 let (tracks, first_id) = (below(20), below(4) * 6);
                 random_song(&mut below, tracks, first_id)
             };
-            let (from, to) = (song(), song());
+            let (mut from, mut to) = (song(), song());
+            // Typed about files that the other song may also have a note of, or not.
+            for (song, n) in [(&mut from, i % 5), (&mut to, i % 7)] {
+                let note = fq_model::SoundNote {
+                    source: format!("{}", n % 2),
+                    licence: String::new(),
+                };
+                let file = format!("{:016x}.wav", n % 3);
+                song.apply(Command::SetSoundNote(file, note)).unwrap();
+            }
             let common = from.tracks().any(|(id, _)| to.track(id).is_some());
             *(if common { &mut shared } else { &mut apart }) += 1;
             sounds += from

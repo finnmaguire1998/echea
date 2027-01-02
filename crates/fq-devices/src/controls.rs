@@ -60,6 +60,8 @@ pub const BEND_RANGE: ParameterId = ParameterId(73);
 pub const SLIDE_PANEL: ParameterId = ParameterId(74);
 pub const TOUCH_VOLUME: ParameterId = ParameterId(80);
 pub const TOUCH_BRIGHTNESS: ParameterId = ParameterId(81);
+pub const PRESSURE_CHANGES: ParameterId = ParameterId(82);
+pub const PRESSURE_AMOUNT: ParameterId = ParameterId(83);
 pub const SPREAD: ParameterId = ParameterId(90);
 pub const OUTPUT_LEVEL: ParameterId = ParameterId(91);
 pub const SPREAD_PANEL: ParameterId = ParameterId(92);
@@ -126,13 +128,22 @@ const WAVE_CHOICES: [&str; 16] = [
 /// Permanent.
 const WAVE_STATES: [&str; 3] = ["Not added", "On", "Off"];
 
+/// Values of what pressing harder on a held key changes.
+pub const PRESSURE_WOBBLE: f32 = 0.0;
+pub const PRESSURE_BRIGHTNESS: f32 = 1.0;
+pub const PRESSURE_LOUDNESS: f32 = 2.0;
+pub const PRESSURE_NOTHING: f32 = 3.0;
+
+/// Permanent. Add names only at the end.
+const PRESSURES: [&str; 4] = ["Wobble", "Brightness", "Loudness", "Nothing"];
+
 const PANEL_HELP: &str = "Whether this part of the synth shapes the sound.";
 
 /// The sampler has this control too.
 pub(crate) const BEND_RANGE_HELP: &str = "How far the pitch wheel bends notes, up and down.";
 
 /// How many controls there are.
-pub(crate) const COUNT: usize = 57;
+pub(crate) const COUNT: usize = 59;
 
 pub(crate) struct Control {
     pub(crate) id: ParameterId,
@@ -298,6 +309,10 @@ pub(crate) static CONTROLS: [Control; COUNT] = [
         "How much quieter the softest notes are."),
     control(TOUCH_BRIGHTNESS, "Touch", "Brightness", number("octaves", 0.0, 4.0, 1.0, Linear, 20.0),
         "How much darker the softest notes are."),
+    control(PRESSURE_CHANGES, "Touch", "Pressure changes", Kind::Choice(&PRESSURES, 0),
+        "What pressing harder on a held key does. Your keyboard has to send pressure, or aftertouch."),
+    control(PRESSURE_AMOUNT, "Touch", "Pressure amount", number("%", 0.0, 100.0, 50.0, Linear, 20.0),
+        "How much pressing harder on a held key does."),
     control(SPREAD, "Output", "Stereo spread", number("%", 0.0, 100.0, 0.0, Linear, 20.0),
         "Moves the waves of each pair apart, towards the left and right speakers."),
     control(OUTPUT_LEVEL, "Output", "Level", number("dB", -60.0, 6.0, 0.0, Linear, 20.0),
@@ -596,6 +611,16 @@ mod tests {
                 "0.0 to 4.0 octaves, 1.0, Linear, 20.0",
             ),
             (
+                82,
+                "Touch: Pressure changes",
+                "Wobble Brightness Loudness Nothing, 0",
+            ),
+            (
+                83,
+                "Touch: Pressure amount",
+                "0.0 to 100.0 %, 50.0, Linear, 20.0",
+            ),
+            (
                 90,
                 "Output: Stereo spread",
                 "0.0 to 100.0 %, 0.0, Linear, 20.0",
@@ -650,7 +675,7 @@ mod tests {
                 assert_eq!(CONTROLS[i].limit(value), parameter.limit(value));
             }
         }
-        for id in [0, 7, 93, 99, 105, 115, u32::MAX] {
+        for id in [0, 7, 84, 93, 99, 105, 115, u32::MAX] {
             assert_eq!(place(ParameterId(id)), None);
         }
     }

@@ -880,12 +880,12 @@ fn the_words_tab_stays_when_the_chosen_track_holds_sound() {
         tabs.expect("this widget is the tabs").names().to_vec()
     };
     t.studio.run(ActionId::ShowWords, false, &mut t.text);
-    assert_eq!(names(&t), ["Wave", "Sound", "Mixer", "Words"]);
+    assert_eq!(names(&t), ["Wave", "Sound", "Mixer", "Score", "Words"]);
     t.studio.run(ActionId::ShowMixer, false, &mut t.text);
-    assert_eq!(names(&t), ["Wave", "Sound", "Mixer"]);
+    assert_eq!(names(&t), ["Wave", "Sound", "Mixer", "Score"]);
     // A track with notes, and the words again.
     t.click_on(t.row(0)[0]);
-    assert_eq!(names(&t), ["Notes", "Sound", "Mixer"]);
+    assert_eq!(names(&t), ["Notes", "Sound", "Mixer", "Score"]);
     t.studio.run(ActionId::ShowWords, false, &mut t.text);
-    assert_eq!(names(&t), ["Notes", "Sound", "Mixer", "Words"]);
+    assert_eq!(names(&t), ["Notes", "Sound", "Mixer", "Score", "Words"]);
 }

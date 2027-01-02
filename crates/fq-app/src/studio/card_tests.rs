@@ -480,7 +480,7 @@ impl Test {
 
 /// Every card that the app can show: each instrument, and each effect on a synth track.
 fn every_device(size: (f32, f32)) -> Vec<Test> {
-    // One at a time: `map` on the arrays would hold every app on the test's small stack at once.
+    // One at a time, because an array of whole apps is too large for a test's stack.
     let instruments = INSTRUMENTS
         .iter()
         .map(|&(_, kind)| with_instrument(kind, size));
@@ -520,6 +520,8 @@ fn every_dial_and_list_says_what_it_does() {
             let others = others.iter().filter(|_| t.studio.sound_panel.is_synth());
             let fits = others.chain([&name]).any(|name| {
                 let rest = said.strip_prefix(&format!("{name} {about}"));
+                let rest =
+                    rest.map(|rest| rest.strip_prefix(" Scroll to turn it.").unwrap_or(rest));
                 rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(" Also called"))
             });
             assert!(fits, "{name}: {said}");

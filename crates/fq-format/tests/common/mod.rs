@@ -43,7 +43,7 @@ impl Random {
     /// As played, now and then.
     pub fn timing(&mut self) -> Option<Timing> {
         (self.below(4) > 0).then(|| Timing {
-            grid: GridSize::ALL[self.below(9) as usize],
+            grid: GridSize::ALL[self.below(GridSize::ALL.len() as u64) as usize],
             strength: 1 + self.below(100) as u8,
         })
     }
@@ -122,7 +122,7 @@ impl Random {
             }
             43 | 44 => Command::SetTiming(clip, self.timing()),
             39..=41 => {
-                let kind = NoteMoveKind::ALL[self.below(3) as usize];
+                let kind = NoteMoveKind::ALL[self.below(4) as usize];
                 Command::SetNoteMoves(some, kind, self.points(kind))
             }
             42 => {
@@ -152,7 +152,7 @@ impl Random {
                 Command::SetInstrument(id, song.new_device_id(), Box::new(instrument))
             }
             36..=38 => {
-                let kind = MoveKind::ALL[self.below(3) as usize];
+                let kind = MoveKind::ALL[self.below(5) as usize];
                 let start = self.below(8) as i64 * STEP;
                 let end = start + (1 + self.below(8) as i64) * STEP;
                 let moves = self.moves(kind, start..end);
@@ -331,7 +331,7 @@ impl Random {
             length: STEP,
             velocity: 64,
         };
-        let kind = MoveKind::ALL[self.below(3) as usize];
+        let kind = MoveKind::ALL[self.below(5) as usize];
         let clip = Clip::new(times).with_moves(kind, self.moves(kind, 0..40 * STEP));
         let id = song.new_note_id();
         clip.with_notes([(id, note)])

@@ -162,6 +162,42 @@ fn a_music_keyboard_plays_chords_and_letting_go_ends_them() {
 }
 
 #[test]
+fn pressure_on_a_key_reaches_every_note_of_its_chord() {
+    let shared = std::sync::Arc::new(Shared::default());
+    let chords = Some(fq_model::Play {
+        key: SongKey::new(0, Scale::Major),
+        chords: Some(fq_model::Chords::default()),
+    });
+    shared.plays.store(
+        fq_model::Play::pack(chords),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    let mut translator = Translator::new(shared);
+    let mut keys = |message| {
+        let event = MidiEvent {
+            source: MidiSourceId(1),
+            time_nanos: 0,
+            message,
+        };
+        let mut keys = Vec::new();
+        translator.translate(event, |note| keys.push(note.key));
+        keys
+    };
+    let started = keys(MidiMessage::NoteOn {
+        channel: 0,
+        note: 60,
+        velocity: 90,
+    });
+    assert_eq!(started.len(), 3);
+    let pressed = keys(MidiMessage::KeyPressure {
+        channel: 0,
+        note: 60,
+        value: 70,
+    });
+    assert_eq!(pressed, started);
+}
+
+#[test]
 fn the_keys_name_their_chords_and_mark_what_often_comes_next() {
     let mut t = playing_in(0);
     let shown = |t: &mut Test, pitch| {

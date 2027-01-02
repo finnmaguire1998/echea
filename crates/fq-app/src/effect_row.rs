@@ -482,7 +482,7 @@ impl EffectCard {
         effect: &Effect,
         name: &str,
         (place, count): (usize, usize),
-        (color, lit): (u8, bool),
+        (color, lit, travel): (u8, bool, bool),
         now: Now,
     ) -> bool {
         let on = now.on;
@@ -521,7 +521,7 @@ impl EffectCard {
         changed |= std::mem::replace(&mut card.lit, lit) != lit;
         let hears = now.hears_change;
         changed |= std::mem::replace(&mut card.hears_change, hears) != hears;
-        changed |= self.shown.show(tree, effect.sound(), color);
+        changed |= self.shown.show(tree, effect.sound(), color, travel);
         if let Some(panel) = &self.panel {
             let description = &filter_panel::EFFECT;
             changed |= panel.show(tree, description, &self.shown, effect.sound());
@@ -533,7 +533,7 @@ impl EffectCard {
             changed |= parts.show(tree, &self.shown, effect.sound(), color);
         }
         if let Some(points) = &mut self.points {
-            changed |= points.show(tree, &self.shown, effect.sound(), color);
+            changed |= points.show(tree, &self.shown, effect.sound(), color, travel);
             let card = tree.get_mut::<Card>(self.card);
             card.expect("this widget is a card").body = Body::Panel(Box::new(points.parts.clone()));
         }

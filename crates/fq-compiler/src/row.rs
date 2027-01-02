@@ -10,6 +10,7 @@ use fq_engine::device::{Device, ParameterDescriptor, ParameterId};
 use fq_engine::effect::{EffectControls, EffectNode, EffectState};
 use fq_engine::meter::{Peak, Piece, Reading};
 use fq_engine::plan::{Node, NodeId};
+use fq_engine::scope::Scope;
 use fq_engine::song_time::SongTime;
 use fq_model::{ControlId, DeviceId, Effect, Sound, Track};
 
@@ -181,6 +182,15 @@ impl Row {
         let places = self.places.iter().filter(|place| place.id == id);
         let readings = places.filter_map(|place| place.effect.take_reading());
         readings.reduce(Reading::and)
+    }
+
+    /// Where this effect sends its sound for a picture. `None` if it never does, or is not
+    /// here.
+    pub fn scope(&self, id: DeviceId) -> Option<&Arc<Scope>> {
+        // The newest, if an old one of the same name is still on its way out.
+        let places = self.arriving.iter().rev().chain(self.places.iter().rev());
+        let mut places = places.filter(|place| place.id == id);
+        places.find_map(|place| place.effect.scope())
     }
 
     /// The pieces that this effect started since the last call, while watched.

@@ -82,6 +82,11 @@ impl Chain {
         !same
     }
 
+    /// What adds a card, if the chain has a place for it.
+    pub fn add_shown(&self) -> Option<WidgetId> {
+        self.add.filter(|_| !self.add_elsewhere.get())
+    }
+
     /// Brings a card into view.
     pub fn reveal(&mut self, card: usize) {
         self.reveal = Some((card, None));
@@ -332,9 +337,11 @@ impl Widget for Chain {
         let [left, top] = [area.x - self.laid_out[ACROSS], area.y - self.laid_out[DOWN]];
         scene.push_clip(area);
         let add = self.add_place;
+        // The outline goes with the button in it, which may still be on its way.
+        let [dx, dy] = self.add.map_or([0.0; 2], |add| ctx.offset_of(add));
         if add.w > 0.0 {
             scene.push(Primitive::Quad {
-                rect: Rect::new(left + add.x, top + add.y, add.w, add.h),
+                rect: Rect::new(left + add.x + dx, top + add.y + dy, add.w, add.h),
                 radius: crate::card::RADIUS,
                 fill: fq_gfx::Color::TRANSPARENT,
                 border: 1.0,

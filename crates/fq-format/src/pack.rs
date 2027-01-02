@@ -42,6 +42,12 @@ pub struct Pack {
     pub id: String,
     /// The fingerprint of the file that it came from.
     pub sha256: String,
+    /// What the pack calls itself, if its `pack.json` says.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// What its recordings may be used for, if its `pack.json` says.
+    #[serde(default)]
+    pub licence: Option<String>,
     pub instruments: Vec<Instrument>,
 }
 
@@ -361,6 +367,25 @@ pub fn own_id(file: &mut (impl Read + Seek)) -> Option<String> {
     is_good_name(&about.id).then_some(about.id)
 }
 
+/// The longest name or licence that a pack can give.
+const MOST_WORDS: usize = 200;
+
+/// The name and the licence in `pack.json`. One that is missing, too long or not plain text is
+/// `None`, which does not spoil the pack.
+fn own_words(file: &mut (impl Read + Seek), all: &[Entry]) -> (Option<String>, Option<String>) {
+    let about = all.iter().find(|entry| entry.name == ABOUT);
+    let about = about.filter(|entry| entry.size <= MOST_TEXT);
+    let about = about.and_then(|entry| content(file, entry));
+    let about: Option<serde_json::Value> = about.and_then(|b| serde_json::from_slice(&b).ok());
+    let word = |key| {
+        let text = about.as_ref()?.get(key)?.as_str()?.trim();
+        let good =
+            (1..=MOST_WORDS).contains(&text.chars().count()) && !text.chars().any(char::is_control);
+        good.then(|| text.to_owned())
+    };
+    (word("name"), word("licence"))
+}
+
 /// The folders of a pack's instruments, without reading their files.
 pub fn instrument_ids(file: &mut (impl Read + Seek)) -> Option<Vec<String>> {
     let all = entries(file)?;
@@ -433,12 +458,15 @@ impl Changes {
         check: impl Fn(&[u8]) -> Option<(u32, u64)>,
     ) -> Result<Pack, PackError> {
         let (sha256, all) = look(file, id)?;
+        let words = own_words(file, &all);
         let new = self.folder.join(format!(".adding-{id}"));
         let _ = fs::remove_dir_all(&new);
         let added = unpack(file, &all, &new, check).and_then(|instruments| {
             let pack = Pack {
                 id: id.to_owned(),
                 sha256,
+                name: words.0,
+                licence: words.1,
                 instruments,
             };
             let index = serde_json::to_vec(&pack).map_err(|_| PackError::Damaged)?;
@@ -926,6 +954,21 @@ mod tests {
             let through = folder.0.join("other").join("flute").join("060.ogg");
             assert!(read_recording(&through, 100).is_err());
         }
+    }
+
+    #[test]
+    fn a_pack_may_say_its_name_and_licence() {
+        let words = |about: &str| {
+            let bytes = zip(&[(ABOUT, about.as_bytes().to_vec())]);
+            let mut file = io::Cursor::new(bytes);
+            let all = entries(&mut file).unwrap();
+            own_words(&mut file, &all)
+        };
+        let both = words(r#"{"id":"a","name":"Old pianos","licence":"CC0"}"#);
+        assert_eq!(both, (Some("Old pianos".into()), Some("CC0".into())));
+        assert_eq!(words(r#"{"id":"a"}"#), (None, None));
+        assert_eq!(words(r#"{"name":"","licence":"a\nb"}"#), (None, None));
+        assert_eq!(words("not json"), (None, None));
     }
 
     #[test]

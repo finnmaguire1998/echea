@@ -2,17 +2,24 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use fq_engine::sample::SoundData;
+use fq_media::Info;
 use fq_model::{
-    ClipId, Pad, PadId, PlacedSound, Recorded, SoundClip, SoundFile, SoundTimes, TrackId,
-    TrackInfo, WhatSound, Zone,
+    ClipId, ControlId, Key, Pad, PadId, PlacedSound, Recorded, SoundClip, SoundFile, SoundTimes,
+    TrackId, TrackInfo, WhatSound, Zone,
 };
 use fq_time::bar_at;
 
+use super::browser::loop_of;
+use super::parts::Waiting;
 use super::*;
 use crate::effect_row;
+use crate::export::Wanted;
 use crate::{
     drop::{self, Over, Plan, Sign},
+    file_key::{self, Of},
     loader::{Added, Batch, Trouble, recordings},
+    loop_name::find_loop,
     rack,
     sound_panel::{OWN_PITCH, PLAY},
     track_list::{Landing, place_of},
@@ -20,6 +27,9 @@ use crate::{
 };
 
 pub const TOO_MUCH: &str = "A song can have 15 minutes of sounds in all.";
+/// The sampler's controls for how far it is moved, and for its loop.
+const TUNE: ControlId = ControlId(2);
+const LOOP: ControlId = ControlId(8);
 pub const TOO_MUCH_ON_TIMELINE: &str =
     "A song can have 30 minutes of sound on its timeline, and files above 48 kHz count for more.";
 /// The 30 minutes, whatever the rates of the files.
@@ -103,6 +113,13 @@ impl<O: Output> Studio<O> {
     pub fn drop_files(&mut self, paths: Vec<PathBuf>, point: Option<[f32; 2]>) {
         self.hovering = None;
         if self.waits_for_answer() {
+            return;
+        }
+        // The box of Song details takes a picture, and nothing behind it takes anything.
+        if self.shell().is_details_open() {
+            if let Some(picture) = paths.iter().find(|path| crate::cover::is_picture(path)) {
+                self.use_picture(picture);
+            }
             return;
         }
         let over = self.over(point);
@@ -198,6 +215,9 @@ impl<O: Output> Studio<O> {
         let Some(point) = self.hovering.as_ref().map(|hovering| hovering.point) else {
             return;
         };
+        if self.shell().is_details_open() {
+            return;
+        }
         let over = self.over(point);
         let can_keep = self.files.media().is_some();
         let Some(mut hovering) = self.hovering.take() else {
@@ -436,7 +456,7 @@ impl<O: Output> Studio<O> {
 
     /// Takes in the sounds that are ready now. Returns whether anything changed.
     pub(super) fn follow_loader(&mut self) -> bool {
-        let wait = self.export_wait.as_mut().map(|(wait, _)| wait);
+        let wait = self.export_wait.as_mut().map(|(wait, ..)| wait);
         let changed = self.loader.poll(wait);
         if changed {
             let sounds = self.loader.sounds().clone();
@@ -452,10 +472,45 @@ impl<O: Output> Studio<O> {
     /// Starts the export that waited, once every sound is ready, missing or damaged.
     pub(super) fn start_export(&mut self) {
         let ready = self.export_wait.take_if(|(wait, _)| wait.is_over());
-        let Some((wait, place)) = ready else { return };
+        let Some((wait, waiting)) = ready else { return };
         self.loader.end_wait(None);
         self.export_silent = silent_tracks(&wait.song, |file| wait.trouble(file));
-        match Export::start(wait.song, wait.sounds, place) {
+        // Only an export of the song is remembered for "Export again".
+        let (place, wanted, replace, job) = match waiting {
+            Waiting::Song(job) => {
+                let replace = !job.keep_existing && crate::export::exists(&job.place);
+                let wanted = Wanted {
+                    stretch: job.stretch,
+                    ..Wanted::default()
+                };
+                (job.place.clone(), wanted, replace, Some(job))
+            }
+            Waiting::Part {
+                place,
+                from,
+                promise,
+            } => {
+                let replace = crate::export::exists(&place);
+                let wanted = Wanted {
+                    from,
+                    promise,
+                    stretch: None,
+                };
+                (place, wanted, replace, None)
+            }
+        };
+        self.export_options.running = job;
+        let cover = wait.song.details().cover.as_ref().map(|cover| {
+            let media = self.files.media();
+            let kept = media.and_then(|media| media.read(&cover.file).ok());
+            kept.map(|kept| (kept, self.codec))
+        });
+        if matches!(cover, Some(None)) {
+            self.export_ended = Some(Ended::Failed(crate::export::BAD_COVER.into()));
+            return;
+        }
+        let cover = cover.flatten();
+        match Export::start_part(wait.song, wait.sounds, place, cover, wanted, replace) {
             Ok(export) => self.export = Some(export),
             Err(error) => self.export_ended = Some(Ended::Failed(format!("{error}."))),
         }
@@ -524,6 +579,118 @@ impl<O: Output> Studio<O> {
         changed
     }
 
+    /// The part of a new sound that a track plays, and the controls that what its file says
+    /// sets.
+    fn setup(&mut self, new: &Added) -> (Zone, Vec<(ControlId, f32)>) {
+        let mut zone = Zone::whole(new.sound.clone());
+        let mut controls = Vec::new();
+        let points = new.info.loop_within(new.sound.frames);
+        let long_enough = |(start, end): &(u64, u64)| end - start >= Zone::SHORTEST;
+        if let Some((start, end)) = points.filter(long_enough) {
+            (zone.loop_start, zone.loop_end) = (start, end);
+            controls.extend([(PLAY, 1.0), (LOOP, 1.0)]);
+        }
+        if let Some(note) = new.info.root_note {
+            controls.push((OWN_PITCH, f32::from(note)));
+        }
+        // It is remembered with the song's copy too, for the card.
+        if let Some(key) = self.browser.keys.get(Of::Path(&new.from)) {
+            self.browser.keys.set(Of::Copy(&new.sound.file), key);
+        }
+        if file_key::is_drums(&new.from) {
+            self.browser.keys.set_drums_copy(&new.sound.file);
+        }
+        let sound = new.data.sampler();
+        if let Some(shift) = sound.and_then(|data| self.shift_for(&new.from, data, &new.info)) {
+            controls.push((TUNE, f32::from(shift)));
+        }
+        (zone, controls)
+    }
+
+    /// How far a file should move to fit the song's key, if that is wanted, it is a loop in a
+    /// known key, and it does not fit as it is.
+    pub(super) fn shift_for(&self, path: &Path, data: &SoundData, info: &Info) -> Option<i8> {
+        let song = self.song().key().filter(|_| self.browser.fit_key)?;
+        loop_of(path, data, info)?;
+        let name = path.file_name()?.to_string_lossy();
+        let own = file_key::own_key(&name, info.key.as_deref());
+        let key = own.or_else(|| self.browser.keys.get(Of::Path(path)))?;
+        let shift = key.shift_to_fit(song);
+        (shift != 0 && !file_key::is_drums(path)).then_some(shift)
+    }
+
+    /// The key of the sound of a track, if it is a loop in a known key.
+    fn loop_key(&self, id: TrackId) -> Option<Key> {
+        let zone = self.song().track(id)?.zone()?;
+        let sound = &zone.sound;
+        let is_drums = file_key::is_drums(Path::new(&sound.name))
+            || self.browser.keys.is_drums_copy(&sound.file);
+        if is_drums {
+            return None;
+        }
+        let info = self.loader.info(&sound.file)?;
+        let seconds = sound.frames as f64 / f64::from(sound.sample_rate);
+        find_loop(&sound.name, info.tempo, seconds)?;
+        let own = file_key::own_key(&sound.name, info.key.as_deref());
+        own.or_else(|| self.browser.keys.get(Of::Copy(&sound.file)))
+    }
+
+    /// The controls that the file of a track's sound set, and that should not stay for a new
+    /// file.
+    fn left_by_the_old(&self, id: TrackId, new: &Added) -> Vec<ControlId> {
+        let Some(zone) = self.song().track(id).and_then(Track::zone) else {
+            return Vec::new();
+        };
+        let info = self.loader.info(&zone.sound.file);
+        let mut left = Vec::new();
+        if info.is_some_and(|info| info.loop_within(zone.sound.frames).is_some()) {
+            left.extend([PLAY, LOOP]);
+        }
+        if info.is_some_and(|info| info.root_note.is_some()) {
+            left.push(OWN_PITCH);
+        }
+        let name = new.from.file_name().unwrap_or_default().to_string_lossy();
+        let new_key = file_key::own_key(&name, new.info.key.as_deref())
+            .or_else(|| self.browser.keys.get(Of::Path(&new.from)));
+        let new_is_judged = self.browser.fit_key
+            && new_key.is_some()
+            && !file_key::is_drums(&new.from)
+            && new
+                .data
+                .sampler()
+                .and_then(|data| loop_of(&new.from, data, &new.info))
+                .is_some();
+        if self.loop_key(id).is_some() || new_is_judged {
+            left.push(TUNE);
+        }
+        left
+    }
+
+    /// The file of the sound of this track, if it is a loop that no longer fits the song.
+    pub(super) fn misfit(&self, id: TrackId) -> Option<String> {
+        let song = self.song();
+        let track = song.track(id).filter(|track| track.kind() == sampler::ID)?;
+        let tune = track.instrument().1.control(TUNE).unwrap_or(0.0);
+        let misfits = file_key::misfits(self.loop_key(id)?, tune, song.key()?);
+        misfits.then(|| track.zone().map(|zone| zone.sound.file.clone()))?
+    }
+
+    /// Moves the chosen track's loop to the song's key, as one undo step.
+    pub(super) fn fit_loop(&mut self) {
+        let id = self.tracks.chosen;
+        let key = self.loop_key(id).zip(self.song().key());
+        let device = self.song().track(id).map(|track| track.instrument().0);
+        let (Some((key, song)), Some(device)) = (key, device) else {
+            return;
+        };
+        let shift = f32::from(key.shift_to_fit(song));
+        self.keep_typed_names();
+        let edit = Command::SetControl(device, TUNE, Some(shift));
+        if self.history.apply_to(None, &[edit]).is_ok() {
+            self.show_song();
+        }
+    }
+
     /// Gives a track another sound, as one undo step. Does nothing if the track is gone, or
     /// plays something else now.
     fn replace_sound(&mut self, id: TrackId, added: Vec<Added>) -> Result<(), EditError> {
@@ -538,9 +705,25 @@ impl<O: Output> Studio<O> {
         let old = track.zone().map(|zone| &zone.sound.file);
         // The file that was missing brings its start, end and loop back.
         let is_back = old == Some(&file) && self.loader.trouble(&file).is_some();
-        let zone = Box::new(Zone::whole(new.sound));
-        let set = Command::SetZone(track.instrument().0, Some(zone));
-        let edits = if is_back { Vec::new() } else { vec![set] };
+        let device = track.instrument().0;
+        let has = track.instrument().1.clone();
+        let left = self.left_by_the_old(id, &new);
+        let (zone, controls) = self.setup(&new);
+        let clear: Vec<_> = left
+            .into_iter()
+            .filter(|id| has.control(*id).is_some())
+            .filter(|id| !controls.iter().any(|(set, _)| set == id))
+            .map(|id| Command::SetControl(device, id, None))
+            .collect();
+        let set = Command::SetZone(device, Some(Box::new(zone)));
+        let controls = controls
+            .into_iter()
+            .map(|(id, value)| Command::SetControl(device, id, Some(value)));
+        let edits: Vec<_> = if is_back {
+            Vec::new()
+        } else {
+            std::iter::once(set).chain(clear).chain(controls).collect()
+        };
         self.keep_typed_names();
         self.history.apply_to(None, &edits)?;
         self.loader.insert(file, new.data);
@@ -555,11 +738,17 @@ impl<O: Output> Studio<O> {
         let mut song = self.song().clone();
         let (mut edits, mut first) = (Vec::new(), None);
         for new in &added {
+            let (zone, controls) = self.setup(new);
             let (add, id, clip) = self.track_for(&song, Some(&new.name), |_, track| {
+                let mut sound = first_controls(new);
+                for (id, value) in controls {
+                    let set = sound.set_control(id, Some(value));
+                    debug_assert!(set.is_ok(), "a few controls always fit");
+                }
                 track
                     .with_kind(sampler::ID)
-                    .with_sound(first_controls(new))
-                    .with_zone(Some(Zone::whole(new.sound.clone())))
+                    .with_sound(sound)
+                    .with_zone(Some(zone))
             });
             song.apply(add.clone())?;
             edits.push(add);
@@ -859,7 +1048,7 @@ impl<O: Output> Studio<O> {
             }
             Some(Asked::Hear) if pad.is_some() => {
                 if !self.is_playing() {
-                    self.hear_pressed_pad();
+                    self.hear_pressed_pad(None);
                 }
             }
             Some(Asked::Hear) => self.hear_track(track),

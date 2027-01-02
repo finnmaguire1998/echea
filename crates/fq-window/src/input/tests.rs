@@ -12,6 +12,8 @@ use winit::{
     keyboard::SmolStr,
 };
 
+use fq_ui::wheel::ScrollKind;
+
 use super::*;
 
 const NONE: ModifiersState = ModifiersState::empty();
@@ -401,4 +403,40 @@ fn the_pointer_stays_put_when_the_window_zooms() {
         [Event::PointerDown { point, .. }] => assert_eq!(point, [60.0, 120.0]),
         ref other => panic!("not a click: {other:?}"),
     }
+}
+
+#[test]
+fn scrolling_says_whether_it_is_a_wheel_or_fingers_and_whether_shift_is_held() {
+    let mut input = Input::default();
+    let mut source = |held, delta| {
+        hold(&mut input, held);
+        let event = WindowEvent::MouseWheel {
+            device_id: DeviceId::dummy(),
+            delta,
+            phase: TouchPhase::Moved,
+        };
+        input.translate(&event, 1.0, Instant::now());
+        input.scroll_source()
+    };
+    let wheel = source(NONE, MouseScrollDelta::LineDelta(0.0, 1.0));
+    assert_eq!((wheel.kind, wheel.fine), (ScrollKind::Wheel, false));
+    let pixels = MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 4.0));
+    let fingers = source(ModifiersState::SHIFT, pixels);
+    assert_eq!((fingers.kind, fingers.fine), (ScrollKind::Fingers, true));
+}
+
+#[test]
+fn only_the_command_key_counts_as_one() {
+    let (command, other) = if cfg!(target_os = "macos") {
+        (KeyCode::SuperLeft, KeyCode::ControlLeft)
+    } else {
+        (KeyCode::ControlRight, KeyCode::SuperLeft)
+    };
+    assert!(is_command_key(command));
+    for key in [other, KeyCode::ShiftLeft, KeyCode::AltLeft, KeyCode::KeyD] {
+        assert!(!is_command_key(key), "{key:?}");
+    }
+    assert!(command_alone(modifiers(COMMAND)));
+    assert!(!command_alone(modifiers(COMMAND | ModifiersState::SHIFT)));
+    assert!(!command_alone(modifiers(NONE)));
 }

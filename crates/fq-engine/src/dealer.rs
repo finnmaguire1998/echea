@@ -23,6 +23,7 @@ use crate::nodes::check_sample_rate;
 use crate::plan::{Node, Stereo, StereoMut};
 use crate::song_time::SongTime;
 use crate::spsc::{Consumer, Producer, channel};
+use crate::swell::Swell;
 
 /// How many events of one pad fit in its list. It is read once for each block.
 const EVENTS: usize = 1_024;
@@ -281,6 +282,7 @@ impl DealerControls {
             read: 0,
             clock: Arc::clone(&self.clock),
             time,
+            swell: Swell::new(sample_rate),
             messages: messages_out,
             events: EventBuffer::new(MESSAGE_QUEUE + EVENTS),
             due: EventBuffer::new(MESSAGE_QUEUE + EVENTS),
@@ -426,11 +428,14 @@ impl Dealer {
                     line.list.cut(time);
                 }
             }
-            // It has no parameters. Drums ignore both wheels and how single notes move, as in
-            // the drum kit.
+            // It has no parameters. Drums ignore both wheels, pressure and how single notes
+            // move, as in the drum kit.
             DeviceEvent::SetParameter { .. }
+            | DeviceEvent::Join { .. }
+            | DeviceEvent::LetGoKept
             | DeviceEvent::Bend { .. }
             | DeviceEvent::Wheel { .. }
+            | DeviceEvent::Pressure { .. }
             | DeviceEvent::MoveNote { .. } => {}
         }
     }
@@ -523,6 +528,7 @@ pub struct PadNode {
     /// How far the dealer has got, which is the end of this block.
     clock: Arc<AtomicU64>,
     time: Arc<SongTime>,
+    swell: Swell,
     messages: Consumer<(ParameterId, f32)>,
     /// Everything in this block, and then one part of it.
     events: EventBuffer,
@@ -580,7 +586,8 @@ impl PadNode {
 }
 
 impl Node for PadNode {
-    fn process(&mut self, _: &[Stereo<'_>], mut output: StereoMut<'_>) {
+    fn process(&mut self, _: &[Stereo<'_>], mut whole: StereoMut<'_>) {
+        let mut output = whole.reborrow();
         let frames = output.len();
         self.read_events(frames);
         let mut events = self.events.events();
@@ -620,6 +627,7 @@ impl Node for PadNode {
             });
             done = end;
         }
+        self.swell.apply(&self.time.swell, whole);
     }
 
     fn silence(&mut self) {
@@ -643,7 +651,8 @@ mod tests {
     use crate::nodes::{Mix, Synth};
     use crate::plan::{GraphSpec, NodeId, compile};
     use crate::player::{
-        LiveAction, LiveKey, LiveNote, Pattern, PatternNote, Player, PlayerControls, Sounding,
+        LiveAction, LiveKey, LiveNote, Movement, Pattern, PatternNote, Player, PlayerControls,
+        Sounding,
     };
     use crate::workers::WorkerHandle;
 
@@ -787,8 +796,11 @@ mod tests {
                     DeviceEvent::NoteOff { .. } => 1,
                     DeviceEvent::Cut => 2,
                     DeviceEvent::SetParameter { .. }
+                    | DeviceEvent::Join { .. }
+                    | DeviceEvent::LetGoKept
                     | DeviceEvent::Bend { .. }
                     | DeviceEvent::Wheel { .. }
+                    | DeviceEvent::Pressure { .. }
                     | DeviceEvent::MoveNote { .. } => panic!("nobody sent one"),
                 }]
                 .push(at);
@@ -971,6 +983,61 @@ mod tests {
         rack.run(100, 100);
         assert_eq!(rack.heard(0), [vec![100], vec![], vec![]]);
         assert_eq!(rack.heard(1), [vec![0, 200], vec![100], vec![100]]);
+    }
+
+    /// Plays a steady sound of 1.
+    struct Steady;
+
+    impl Device for Steady {
+        fn descriptor(&self) -> Arc<DeviceDescriptor> {
+            Recorder::default().descriptor()
+        }
+
+        fn prepare(&mut self, _: &ProcessConfig) {}
+
+        fn process(&mut self, context: ProcessContext<'_>) {
+            context.output.left.fill(1.0);
+            context.output.right.fill(1.0);
+        }
+
+        fn reset(&mut self) {}
+
+        fn latency_samples(&self) -> u32 {
+            0
+        }
+
+        fn tail(&self) -> Tail {
+            Tail::Samples(0)
+        }
+    }
+
+    #[test]
+    fn the_pedals_of_the_player_move_the_level_of_every_pad() {
+        let mut rack = Rack::new(0);
+        let time = rack.player.song_time();
+        let new = |dealer: &mut DealerControls| {
+            dealer.new_pad(RATE, MOST_FRAMES, Box::new(Steady), Arc::clone(&time))
+        };
+        let mut pads = [new(&mut rack.dealer), new(&mut rack.dealer)];
+        let mut run = |rack: &mut Rack| {
+            let (mut left, mut right) = ([0.0; 1_000], [0.0; 1_000]);
+            let (left, right) = (&mut left[..], &mut right[..]);
+            rack.player.process(&[], StereoMut { left, right });
+            pads.each_mut().map(|(pad, _)| {
+                pad.process(&[], StereoMut { left, right });
+                assert!(left == right);
+                left.to_vec()
+            })
+        };
+        assert_eq!(run(&mut rack), [[1.0; 1_000], [1.0; 1_000]]);
+        rack.live(1, LiveAction::Move(Movement::Volume(0)));
+        for heard in run(&mut rack) {
+            // It glides over 20 ms.
+            assert!((heard[479] - 0.5).abs() < 1e-3);
+            assert!(heard.is_sorted_by(|a, b| a >= b));
+            assert!(heard[960..].iter().all(|sample| *sample == 0.0));
+        }
+        assert_eq!(run(&mut rack), [[0.0; 1_000], [0.0; 1_000]]);
     }
 
     #[test]

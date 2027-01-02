@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use fq_gfx::{Color, Rect, Scene, TextLayout, TextSystem};
-use fq_model::TrackInfo;
+use fq_model::{Key, TrackInfo};
 use fq_ui::{
     accesskit,
     help::Help,
@@ -23,13 +23,14 @@ use fq_ui::{
 
 use crate::{
     file_browser::{dots, shorten_middle},
+    file_key,
     instruments::INSET,
     song_area::draw_text,
     track_list::shorten,
 };
 
 /// The whole strip, with the line above it.
-pub const HEIGHT: f32 = 132.0;
+pub const HEIGHT: f32 = 164.0;
 /// Above the first row.
 const ABOVE: f32 = 8.0;
 /// The name and the length.
@@ -140,6 +141,8 @@ pub struct Heard {
     pub muted: Option<String>,
     /// What Return does.
     pub returns: String,
+    /// Such as "F minor. 4 semitones up fits your song, …", over two lines. It can be empty.
+    pub key: String,
     pub playing: Playing,
     pub picture: Option<Picture>,
 }
@@ -156,6 +159,8 @@ struct Shaped {
     length: Option<TextLayout>,
     tempo: Line,
     returns: Line,
+    /// Over the last two rows, and all of it if it was cut.
+    key: Line,
     /// Why it cannot be read, over the last two rows.
     refused: Option<TextLayout>,
 }
@@ -169,6 +174,7 @@ enum Part {
     Picture,
     Tempo,
     Returns,
+    Key,
 }
 
 /// Sends [`Action::Pressed`] for a click on ▸, ■ or the picture.
@@ -204,6 +210,11 @@ impl FileStrip {
             }
             None => heard.tempo.clone(),
         };
+        let key = shorten(&heard.key, look::SMALL_TEXT, 1.8 * room, text).0;
+        let key = Line {
+            cut: (key != heard.key).then(|| heard.key.clone()),
+            layout: text.layout(&key, look::SMALL_TEXT, Some(room)),
+        };
         let refused = heard.refused.then(|| {
             // It has two lines.
             let why = shorten(&heard.about, look::SMALL_TEXT, 1.8 * room, text).0;
@@ -215,6 +226,7 @@ impl FileStrip {
             length,
             tempo: line(&tempo, room, text),
             returns: line(&heard.returns, room, text),
+            key,
             refused,
         }
     }
@@ -234,6 +246,7 @@ impl FileStrip {
             }),
             y if (words..words + WORDS_ROW).contains(&y) => Some(Part::Tempo),
             y if (words + WORDS_ROW..words + 2.0 * WORDS_ROW).contains(&y) => Some(Part::Returns),
+            y if (words + 2.0 * WORDS_ROW..words + 4.0 * WORDS_ROW).contains(&y) => Some(Part::Key),
             _ => None,
         }
     }
@@ -344,6 +357,14 @@ impl Widget for FileStrip {
                 let top = top + row as f32 * WORDS_ROW;
                 write(top, WORDS_ROW, &words.layout, theme.faint_text(), scene);
             }
+            let key = &shaped.key.layout;
+            let area = Rect::new(
+                x + INSET,
+                top + 2.0 * WORDS_ROW,
+                w - 2.0 * INSET,
+                key.height(),
+            );
+            draw_text(scene, key, area, theme.faint_text());
         }
     }
 
@@ -356,7 +377,9 @@ impl Widget for FileStrip {
             Part::Play | Part::Picture => "Stop it".into(),
             Part::Tempo if shaped.refused.is_none() => shaped.tempo.cut.clone()?,
             Part::Returns if shaped.refused.is_none() => shaped.returns.cut.clone()?,
+            Part::Key if shaped.refused.is_none() => shaped.key.cut.clone()?,
             Part::Tempo | Part::Returns => heard.about.clone(),
+            Part::Key => return None,
         };
         Some(Help {
             name,
@@ -381,6 +404,21 @@ impl Widget for FileStrip {
 /// The items of the menu, by their place.
 pub const IN_TIME: usize = 0;
 pub const ON_TRACK: usize = 1;
+pub const FIT_KEY: usize = 2;
+/// The first of [`file_key::choices`], which show for a loop whose key is not known.
+pub const FIRST_KEY: usize = 3;
+
+/// What the items of the strip's menu say.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MenuFor {
+    pub in_time: bool,
+    /// The chosen track, and whether files go through it.
+    pub track: String,
+    pub on_track: bool,
+    pub fit_key: bool,
+    /// For a loop whose key someone can choose: the one that is chosen, if any.
+    pub choose: Option<Option<Key>>,
+}
 
 /// The widgets of the strip.
 pub struct Strip {
@@ -388,8 +426,8 @@ pub struct Strip {
     /// "Preview volume".
     volume: WidgetId,
     menu: WidgetId,
-    /// What the menu was last made for: in time, the track and whether it goes through it.
-    menu_for: Option<(bool, String, bool)>,
+    /// What the menu was last made for.
+    menu_for: Option<MenuFor>,
 }
 
 impl Strip {
@@ -398,6 +436,7 @@ impl Strip {
         let range = f64::from(TrackInfo::SILENT_DB)..=0.0;
         let volume = Slider::new("Preview volume", " dB", range, 1.0, 0.0)
             .bare()
+            .usual(0.0)
             .tells();
         let volume = tree.add(id, volume);
         let menu = MenuButton::new("For the files you hear", Vec::new()).icon_only(Icon::More);
@@ -423,24 +462,24 @@ impl Strip {
     }
 
     /// Ticks the menu's items. Returns whether that changed.
-    pub fn set_menu(
-        &mut self,
-        tree: &mut Tree,
-        in_time: bool,
-        track: &str,
-        on_track: bool,
-        text: &mut TextSystem,
-    ) -> bool {
-        let wanted = (in_time, track.to_owned(), on_track);
+    pub fn set_menu(&mut self, tree: &mut Tree, wanted: MenuFor, text: &mut TextSystem) -> bool {
         if self.menu_for.as_ref() == Some(&wanted) {
             return false;
         }
-        self.menu_for = Some(wanted);
-        let track = shorten(track, look::TEXT, MENU_NAME, text).0;
-        let items = vec![
-            MenuItem::new("Start in time with the song").ticked(in_time),
-            MenuItem::new(format!("Through “{track}”")).ticked(on_track),
+        let track = shorten(&wanted.track, look::TEXT, MENU_NAME, text).0;
+        let mut items = vec![
+            MenuItem::new("Start in time with the song").ticked(wanted.in_time),
+            MenuItem::new(format!("Through “{track}”")).ticked(wanted.on_track),
+            MenuItem::new("Fit the song’s key").ticked(wanted.fit_key),
         ];
+        if let Some(chosen) = wanted.choose {
+            items.extend(file_key::choices().enumerate().map(|(place, key)| {
+                let item = MenuItem::new(format!("This loop is in {}", key.name()));
+                let item = item.ticked(chosen == Some(key));
+                if place == 0 { item.line_above() } else { item }
+            }));
+        }
+        self.menu_for = Some(wanted);
         let menu = tree.get_mut::<MenuButton>(self.menu);
         menu.expect("this widget is a menu").set_items(items);
         true
@@ -474,6 +513,9 @@ impl Strip {
             .as_ref()
             .map_or(0.0, |length| length.width() + NAME_GAP);
         let lines = [&shaped.tempo, &shaped.returns];
+        if shaped.key.cut.is_some() || shaped.key.layout.height() > 2.0 * WORDS_ROW + 1.0 {
+            return false;
+        }
         shaped.name.layout.width() + length <= room
             && lines.iter().all(|line| line.layout.width() <= room)
     }

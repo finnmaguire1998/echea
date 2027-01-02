@@ -9,6 +9,7 @@ use fq_ui::{
     dial::{Dial, DialRange},
     look,
     menu::{MenuButton, MenuItem},
+    slider::Slider,
     tree::{Action, LayoutCtx, Size, Tree, WidgetId},
 };
 
@@ -55,12 +56,19 @@ impl Control {
         value.unwrap_or(self.parameter.default_value())
     }
 
-    /// Makes it agree with the device. Returns its value, and whether that is a change.
-    pub fn show(&self, tree: &mut Tree, sound: &Sound) -> (f32, bool) {
+    /// Makes it agree with the device. A dial turns to it bit by bit with `travel`. Returns
+    /// its value, and whether that is a change.
+    pub fn show(&self, tree: &mut Tree, sound: &Sound, travel: bool) -> (f32, bool) {
         let value = self.value(sound);
         // The types of a filter's panel show themselves.
         let changed = if let Some(dial) = tree.get_mut::<Dial>(self.id) {
-            dial.set_value(value.into())
+            if travel {
+                dial.travel_to(value.into())
+            } else {
+                dial.set_value(value.into())
+            }
+        } else if let Some(slider) = tree.get_mut::<Slider>(self.id) {
+            slider.set_value(value.into())
         } else if let Some(menu) = tree.get_mut::<MenuButton>(self.id) {
             let item = Some(value as usize);
             let changed = menu.chosen() != item;
@@ -79,6 +87,9 @@ impl Control {
     pub fn set_faint(&self, tree: &mut Tree, faint: bool) -> bool {
         if let Some(dial) = tree.get_mut::<Dial>(self.id) {
             return dial.set_faint(faint);
+        }
+        if let Some(slider) = tree.get_mut::<Slider>(self.id) {
+            return slider.set_faint(faint);
         }
         let list = tree.get_mut::<MenuButton>(self.id);
         list.is_some_and(|list| list.set_faint(faint))
@@ -332,6 +343,21 @@ fn small_dial(parameter: &ParameterDescriptor) -> Option<Dial> {
     let show = with_unit(parameter);
     let dial = Dial::new(&*parameter.name, range, show, range.default);
     Some(dial.about(about(parameter)).small())
+}
+
+/// A slider for a part of a hundred, for where a dial has no room. Its box says its name and
+/// value.
+pub fn small_slider(parameter: &ParameterDescriptor) -> Slider {
+    let range = dial_range(parameter).expect("it is a number");
+    let slider = Slider::new(
+        &*parameter.name,
+        " %",
+        range.min..=range.max,
+        1.0,
+        range.default,
+    );
+    let slider = slider.bare().tells().about(about(parameter));
+    slider.resets_to(range.default)
 }
 
 /// What it does to the sound, for the box that shows while the pointer rests on it.

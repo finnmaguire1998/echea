@@ -8,12 +8,14 @@ extern crate self as fq_gfx;
 
 mod atlas;
 mod block_on;
+mod image;
 mod renderer;
 mod scene;
 mod text;
 mod timer;
 mod window;
 
+pub use image::Image;
 pub use renderer::{FrameStats, Renderer};
 pub use scene::{Color, Primitive, Rect, Scene};
 pub use text::{CaretSide, TextLayout, TextStyle, TextSystem};

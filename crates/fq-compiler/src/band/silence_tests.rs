@@ -127,6 +127,7 @@ fn file(through: Option<TrackId>) -> FilePlay {
         sound: tone(),
         start: FileStart::Now,
         through,
+        tune: 0.0,
     }
 }
 

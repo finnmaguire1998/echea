@@ -322,6 +322,10 @@ impl History {
                 clip.is_some_and(|clip| clip.timing() == *timing)
             }
             Command::SetKey(key) => self.song.key() == *key,
+            Command::SetSoundNote(file, note) => {
+                self.song.sound_note(file).cloned().unwrap_or_default() == *note
+            }
+            Command::SetDetails(details) => self.song.details() == &**details,
             Command::LockTrack(id, locked) => {
                 let track = self.song.track(*id);
                 track.is_some_and(|track| track.is_locked() == *locked)

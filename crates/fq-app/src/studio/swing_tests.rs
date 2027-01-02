@@ -14,7 +14,7 @@ use crate::swing::{Amount, Choice};
 const MEDIUM: Choice = Choice::Sixteenth(Amount::Medium);
 const TRIPLET: Choice = Choice::Sixteenth(Amount::Triplet);
 /// Where the swings start in the menu, after the count-in and click choices.
-const FIRST: usize = 4;
+const FIRST: usize = 10;
 /// The smallest window.
 const LEAST: (f32, f32) = crate::SMALLEST_WINDOW;
 
@@ -72,8 +72,8 @@ impl Test {
                 .count()
         };
         let top = index as f32 * ROW + lines(index) as f32 * LINE;
-        // The last row is how loud the clicks are.
-        let all = (items.len() + 1) as f32 * ROW + (lines(items.len() - 1) + 1) as f32 * LINE;
+        // The last two rows are the strong beats and how loud the clicks are.
+        let all = (items.len() + 2) as f32 * ROW + (lines(items.len() - 1) + 2) as f32 * LINE;
         self.click_on(id);
         let (owner, popup) = self.studio.tree.popup().expect("the menu is open");
         assert_eq!(owner, id);
@@ -119,7 +119,8 @@ fn every_swing_can_be_chosen_in_the_menu() {
             t.focus(t.studio.ids.click_menu);
             t.key(Key::Enter);
             t.key(Key::Home);
-            (0..FIRST + place).for_each(|_| t.key(Key::Down));
+            // The keys pass over the heading, which can not be chosen.
+            (1..FIRST + place).for_each(|_| t.key(Key::Down));
             t.key(Key::Enter);
             assert_eq!(t.swing(), choice.swing());
             assert_eq!(t.ticked_swings(), [choice]);

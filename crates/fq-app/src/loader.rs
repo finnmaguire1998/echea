@@ -23,7 +23,7 @@ use fq_compiler::Sounds;
 use fq_devices::{recorded, sampler, sound_track};
 use fq_engine::sample::{LongSound, Side, SmallSound, SoundData, free_unused};
 use fq_format::Media;
-use fq_media::{Audio, LongAudio, Overview, Refused, Samples, peaks::Peaks};
+use fq_media::{Audio, Info, LongAudio, Overview, Refused, Samples, peaks::Peaks};
 use fq_model::{Song, SoundFile};
 
 use crate::{
@@ -60,6 +60,9 @@ pub struct Added {
     pub data: Ready,
     /// For its track or pad.
     pub name: String,
+    /// What the file says about its sound, and where it was.
+    pub info: Arc<Info>,
+    pub from: PathBuf,
     /// The whole file, in case it has to be kept somewhere else after all.
     bytes: Arc<Vec<u8>>,
 }
@@ -102,15 +105,23 @@ type Decode = fn(&[u8]) -> Result<(u32, Ready), Refused>;
 /// A file that is ready to play, in the form that was asked for. Copies share it.
 #[derive(Clone)]
 pub enum Ready {
-    Sampler(Prepared),
+    Sampler(Prepared, Arc<Info>),
     Recording(Option<(u64, u64)>, SmallSound),
     Timeline(LongSound, Arc<Overview>),
 }
 
 impl Ready {
+    /// The sound, if it was read for a sampler.
+    pub fn sampler(&self) -> Option<&SoundData> {
+        match self {
+            Self::Sampler(sound, _) => Some(&sound.data),
+            _ => None,
+        }
+    }
+
     fn add_to(self, sounds: &mut Sounds, file: String) {
         match self {
-            Self::Sampler(sound) => sounds.insert(file, sound.data),
+            Self::Sampler(sound, _) => sounds.insert(file, sound.data),
             Self::Recording(repeat, sound) => sounds.insert_recording(file, repeat, sound),
             Self::Timeline(sound, _) => sounds.insert_long(file, sound),
         }
@@ -119,7 +130,7 @@ impl Ready {
     /// Its length, as [`Form::most`] counts it.
     fn frames(&self) -> u64 {
         match self {
-            Self::Sampler(sound) => sound.data.frames() as u64,
+            Self::Sampler(sound, _) => sound.data.frames() as u64,
             Self::Recording(_, sound) => (sound.frames() as u64).div_ceil(2),
             Self::Timeline(sound, _) => sound.frames() as u64,
         }
@@ -192,6 +203,8 @@ pub struct Loader {
     /// The sounds of the song that are being read, and what to call them.
     loading: BTreeMap<Key, String>,
     sounds: Sounds,
+    /// What the files of samplers say about themselves.
+    infos: BTreeMap<String, Arc<Info>>,
     /// For the picture of each sound of a sampler in `sounds`.
     peaks: BTreeMap<String, Arc<Peaks>>,
     /// What the sounds of the timeline look like.
@@ -226,6 +239,7 @@ impl Loader {
             brought: VecDeque::new(),
             loading: BTreeMap::new(),
             sounds: Sounds::default(),
+            infos: BTreeMap::new(),
             peaks: BTreeMap::new(),
             overviews: BTreeMap::new(),
             lengths: BTreeMap::new(),
@@ -246,6 +260,11 @@ impl Loader {
     /// Where this sound of the timeline is loud and where it is quiet, once it is ready.
     pub fn overview(&self, file: &str) -> Option<&Arc<Overview>> {
         self.overviews.get(file)
+    }
+
+    /// What the file of a sampler's sound says about it, once it is ready.
+    pub fn info(&self, file: &str) -> Option<&Info> {
+        self.infos.get(file).map(Arc::as_ref)
     }
 
     /// Why this sound cannot be played, if it was tried.
@@ -302,6 +321,7 @@ impl Loader {
         Heard {
             stereo,
             trouble: self.trouble(file),
+            misfit: false,
             sound: sound.map(|(data, peaks)| Prepared {
                 data: data.clone(),
                 peaks: Arc::clone(peaks),
@@ -403,11 +423,14 @@ impl Loader {
         self.troubles.remove(&key);
         self.known.retain(|(other, _)| *other != key);
         self.known.push((key.clone(), ready.frames()));
-        if let Ready::Sampler(sound) = &ready {
+        if let Ready::Sampler(sound, _) = &ready {
             self.peaks.insert(key.0.clone(), Arc::clone(&sound.peaks));
         }
         if let Ready::Timeline(_, overview) = &ready {
             self.overviews.insert(key.0.clone(), overview.clone());
+        }
+        if let Ready::Sampler(_, info) = &ready {
+            self.infos.insert(key.0.clone(), info.clone());
         }
         ready.add_to(&mut self.sounds, key.0);
     }
@@ -518,6 +541,7 @@ impl Loader {
         self.troubles.clear();
         self.known.clear();
         self.sounds = Sounds::default();
+        self.infos.clear();
         self.peaks.clear();
         self.overviews.clear();
         free_unused();
@@ -826,6 +850,10 @@ fn add(
     if !is_open() {
         return None;
     }
+    let info = match &data {
+        Ready::Sampler(_, info) => info.clone(),
+        _ => Arc::new(fq_media::info(&bytes)),
+    };
     let added = media.add(&bytes, &ending(path, &bytes));
     Some(match added {
         Err(error) => Err(not_kept(&error)),
@@ -838,6 +866,8 @@ fn add(
             },
             data,
             name: track_name(path),
+            info,
+            from: path.to_owned(),
             bytes: Arc::new(bytes),
         }),
     })
@@ -855,7 +885,10 @@ fn load((file, form): &Key, frames: u64, media: &Media) -> Result<Ready, Trouble
     let audio = read_at_most(&bytes, frames).ok_or(Trouble::Damaged)?;
     let ready = match *form {
         Form::Timeline => None,
-        Form::Sampler => prepare(audio).map(Ready::Sampler),
+        Form::Sampler => {
+            let info = Arc::new(fq_media::info(&bytes));
+            prepare(audio).map(|data| Ready::Sampler(data, info))
+        }
         Form::Recording(repeat) => {
             let right = other_side(&audio.left, audio.right);
             // The instrument limits these to the sound that there is.
@@ -914,7 +947,8 @@ fn decode(bytes: &[u8]) -> Result<(u32, Ready), Refused> {
     let audio = fq_media::read(bytes)?;
     let sample_rate = audio.sample_rate;
     let data = prepare(audio).ok_or(Refused::Empty)?;
-    Ok((sample_rate, Ready::Sampler(data)))
+    let info = Arc::new(fq_media::info(bytes));
+    Ok((sample_rate, Ready::Sampler(data, info)))
 }
 
 /// The longest a file on the timeline can be, at whatever rate it was recorded. One at a
@@ -1059,12 +1093,12 @@ mod tests {
         for (right, is_stereo) in [(&left, false), (&other, true)] {
             let mut file = Vec::new();
             fq_format::wav::write_stereo(&mut file, 48_000, &left, right).unwrap();
-            let (_, Ready::Sampler(added)) = decode(&file).unwrap() else {
+            let (_, Ready::Sampler(added, _)) = decode(&file).unwrap() else {
                 panic!("it was asked for a sampler")
             };
             let kept = project.media().add(&file, "wav").unwrap();
             let key = (kept, Form::Sampler);
-            let Ready::Sampler(opened) = load(&key, 1_000, &project.media()).unwrap() else {
+            let Ready::Sampler(opened, _) = load(&key, 1_000, &project.media()).unwrap() else {
                 panic!("it was asked for a sampler")
             };
             for data in [added, opened] {

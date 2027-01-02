@@ -4,18 +4,24 @@
 mod about;
 mod actions;
 mod auto_grid;
+mod awake;
 mod card;
 mod carry_over;
 mod chain;
 mod check_window;
+mod choose_panel;
 mod clears;
 mod click_file;
+mod click_loudness;
 mod clip_drag;
 mod cloud_picture;
 mod compressor_panel;
 mod control;
+mod cover;
 mod crew;
 mod crowded;
+mod details_box;
+mod dial_value;
 mod dimming;
 mod drop;
 mod edge_scroll;
@@ -23,9 +29,11 @@ mod effect_row;
 mod effects_list;
 mod equaliser_panel;
 mod export;
+mod export_choice;
 mod feedback;
 mod file_browser;
 mod file_index;
+mod file_key;
 mod file_preview;
 mod file_scan;
 mod file_strip;
@@ -43,6 +51,8 @@ mod knobs;
 mod label;
 mod level;
 mod limiter_panel;
+mod links_window;
+mod live_sound;
 mod loader;
 mod loop_name;
 mod loudness;
@@ -57,6 +67,8 @@ mod movement;
 mod muted_file;
 mod new_sound_file;
 mod note_edits;
+mod note_rules;
+mod note_values;
 mod options;
 mod outputs;
 mod pack_window;
@@ -65,26 +77,36 @@ mod pad;
 mod pad_card;
 mod pads;
 mod panel_file;
+mod part_export;
 mod part_length;
 mod piano_roll;
 mod pictures;
+mod played_by;
 mod playing;
 mod rack;
 mod rail;
 mod recent_file;
 mod record_file;
 mod recorder;
+mod reflow;
 mod reshape;
 mod reshape_panel;
 mod route_map;
+mod routing;
 mod row_height;
+mod score;
+mod scroll_file;
+mod second_copy;
 mod shell;
+mod shortcut_panel;
 mod soften_panel;
 mod song_area;
 mod song_check;
+mod song_sounds;
 mod sound;
 mod sound_history;
 mod sound_panel;
+mod sounds_window;
 mod starter;
 mod steadiness;
 mod steps;
@@ -100,6 +122,7 @@ mod track_list;
 mod usual_names;
 mod velocity;
 mod wave_button;
+mod wave_now;
 mod wave_view;
 mod waveform;
 mod window_file;
@@ -107,8 +130,10 @@ mod windows;
 mod words;
 
 use std::{
+    ffi::c_void,
     path::PathBuf,
     process::ExitCode,
+    ptr::NonNull,
     sync::Arc,
     thread,
     time::{Duration, Instant},
@@ -120,6 +145,7 @@ use fq_platform::{
     clock,
     control::OutputControl,
     dialogs,
+    drag_out::{self, News},
     midi::{MidiError, MidiInput, SystemMidi},
     outputs::{OutputList, OutputWatch, watch_outputs},
 };
@@ -149,6 +175,7 @@ use files::{Reply, Request};
 use fq_shell::window::WINDOW_BUTTONS;
 use keys::Letter;
 use options::Options;
+use part_export::Held;
 use studio::{KeyChange, Share, Studio, Wake};
 use window_file::Spot;
 use windows::{Pane, Place};
@@ -177,6 +204,8 @@ enum Message {
     /// Someone chose this from the menu bar.
     #[cfg(target_os = "macos")]
     Menu(usize),
+    /// What has happened to a file of this that is being dragged out.
+    DragOut(Held, News),
     /// There is news of the sound device.
     Sound,
     /// The speakers and headphones that are there.
@@ -188,6 +217,17 @@ enum Message {
     Close,
     /// Listening to MIDI keyboards has started, or could not.
     Midi(Result<Box<dyn MidiInput + Send>, MidiError>),
+}
+
+/// The system's view of a window, which only a Mac can drag out of so far.
+fn native_view(window: &Window) -> Option<NonNull<c_void>> {
+    #[cfg(target_os = "macos")]
+    return fq_window::view(window);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window;
+        None
+    }
 }
 
 struct App {
@@ -289,6 +329,8 @@ impl App {
                 bar
             });
         }
+        #[cfg(target_os = "macos")]
+        fq_platform::scroll::watch();
         window.set_visible(true);
         self.studio.set_motion(motion());
         window.request_redraw();
@@ -557,6 +599,18 @@ impl App {
     fn share(&mut self, share: &Share) {
         if matches!(share, Share::Upload(_)) {
             self.studio.upload_opened(false);
+        }
+    }
+
+    /// Tells the studio that Command went down. Only the window that has the keyboard hears
+    /// of it, so a press that began in another app is not heard of.
+    fn follow_command(&mut self, event: &KeyEvent) {
+        let command = match event.physical_key {
+            PhysicalKey::Code(code) => fq_window::is_command_key(code),
+            PhysicalKey::Unidentified(_) => false,
+        };
+        if command && event.state == ElementState::Pressed && !event.repeat {
+            self.studio.command_pressed();
         }
     }
 
@@ -831,10 +885,56 @@ impl App {
         }
     }
 
+    /// Starts to drag a sound file out of the window that has the pointer. Where that
+    /// cannot be done, the drag inside the window carries on as it was.
+    fn start_drag_out(&mut self, name: &str, colour: [u8; 3], held: Held) {
+        let window = self.pane(self.pointer_in).map(|pane| &pane.window);
+        let Some(view) = window.and_then(|window| native_view(window)) else {
+            return;
+        };
+        let messages = self.messages.clone();
+        let news = move |news| {
+            // This only fails when the app is closing, which drops the promise.
+            drop(messages.send_event(Message::DragOut(held.clone(), news)));
+        };
+        // SAFETY: The view was just taken from a live `winit` window.
+        unsafe { drag_out::start(view, name, colour, news) };
+        self.files_in = self.pointer_in;
+    }
+
+    /// Acts on what has happened to a file that is being dragged out. Until it is let go,
+    /// the drag inside the window follows it, because the window hears nothing else.
+    fn follow_drag_out(&mut self, held: &Held, news: News) {
+        let at = self.files_at();
+        match news {
+            News::Moved => {
+                if let Some(point) = at {
+                    self.send(&Event::PointerMove { point });
+                }
+            }
+            News::LetGo => match at {
+                Some(point) => {
+                    self.send(&Event::PointerMove { point });
+                    self.send(&Event::PointerUp { point });
+                }
+                None => self.send(&Event::PointerCancel),
+            },
+            News::Gone => self.send(&Event::PointerCancel),
+            News::Wanted(place, promise) => {
+                let redraw = self.studio.write_dragged(held, place, promise);
+                self.follow(redraw);
+            }
+        }
+    }
+
     /// Does what the studio asked the window for.
     fn handle(&mut self, request: Request, event_loop: &ActiveEventLoop) {
         if request == Request::Quit {
             return event_loop.exit();
+        }
+        // The pointer is still down, so no window comes forward.
+        if let Request::DragOut { name, colour, held } = request {
+            return self.start_drag_out(&name, colour, held);
         }
         // It is asked on the main window, which may be behind another or in the Dock.
         let another = self.panes.len() > 1;
@@ -855,13 +955,22 @@ impl App {
                     Request::ChooseProject => dialogs::choose_folder(view, "Open", move |path| {
                         reply(Reply::Path(path));
                     }),
-                    Request::ChoosePlace { name, extension } => {
-                        dialogs::choose_new_file(view, &name, extension, move |path| {
+                    Request::ChoosePlace {
+                        name,
+                        extension,
+                        message,
+                    } => {
+                        dialogs::choose_new_file(view, &name, extension, message, move |path| {
                             reply(Reply::Path(path));
                         });
                     }
                     Request::ChooseSoundFolder => {
                         dialogs::choose_folder(view, "Add", move |path| {
+                            reply(Reply::Path(path));
+                        });
+                    }
+                    Request::ChooseCopyFolder => {
+                        dialogs::choose_folder(view, "Choose", move |path| {
                             reply(Reply::Path(path));
                         });
                     }
@@ -872,6 +981,12 @@ impl App {
                     }
                     Request::ChooseMidi => {
                         dialogs::choose_files(view, &["mid", "midi"], false, move |paths| {
+                            reply(Reply::Paths(paths));
+                        });
+                    }
+                    Request::ChoosePicture => {
+                        let endings = &["jpg", "jpeg", "png"];
+                        dialogs::choose_files(view, endings, false, move |paths| {
                             reply(Reply::Paths(paths));
                         });
                     }
@@ -888,7 +1003,7 @@ impl App {
                     } => dialogs::ask(view, &title, &detail, buttons, move |button| {
                         reply(Reply::Button(button));
                     }),
-                    Request::Quit => {}
+                    Request::Quit | Request::DragOut { .. } => {}
                 }
             }
             return;
@@ -896,7 +1011,9 @@ impl App {
         // Other systems have no dialogs yet, so every answer is to cancel.
         let _ = self.messages.send_event(Message::Reply(match request {
             Request::Ask { .. } => Reply::Button(usize::MAX),
-            Request::ChooseSounds { .. } | Request::ChooseMidi => Reply::Paths(Vec::new()),
+            Request::ChooseSounds { .. } | Request::ChooseMidi | Request::ChoosePicture => {
+                Reply::Paths(Vec::new())
+            }
             _ => Reply::Path(None),
         }));
     }
@@ -1093,11 +1210,24 @@ impl ApplicationHandler<Message> for App {
                 let scale = zoom::scale(pane.window.scale_factor(), pane.zoom);
                 let events = pane.input.translate(event, scale, Instant::now());
                 let held = pane.input.held();
+                self.studio.set_scroll_source(pane.input.scroll_source());
+                if let WindowEvent::ModifiersChanged(held) = &event {
+                    self.studio.set_shift(held.state().shift_key());
+                }
                 for event in events {
                     self.take_input(place, event);
                 }
                 match event {
-                    WindowEvent::KeyboardInput { event, .. } => self.play_key(event, held),
+                    WindowEvent::KeyboardInput {
+                        event,
+                        is_synthetic,
+                        ..
+                    } => {
+                        if !is_synthetic {
+                            self.follow_command(event);
+                        }
+                        self.play_key(event, held);
+                    }
                     // macOS does not report keys that come up while Command is down.
                     WindowEvent::ModifiersChanged(held) if held.state().super_key() => {
                         if self.studio.release_keys() {
@@ -1115,6 +1245,7 @@ impl ApplicationHandler<Message> for App {
         self.insert_waiting();
         let redraw = match message {
             Message::Reply(reply) => self.studio.reply(reply, &mut self.text),
+            Message::DragOut(held, news) => return self.follow_drag_out(&held, news),
             #[cfg(target_os = "macos")]
             Message::Text => return,
             #[cfg(target_os = "macos")]
@@ -1259,6 +1390,8 @@ fn run() -> Result<(), String> {
     let messages = event_loop.create_proxy();
     // As above.
     studio.set_waker(Box::new(move || drop(messages.send_event(Message::Files))));
+    let messages = event_loop.create_proxy();
+    studio.set_copy_waker(Box::new(move || drop(messages.send_event(Message::Files))));
     // A trial run closes after one frame, so nobody could answer.
     if !options.smoke_test {
         studio.offer_tour();

@@ -47,6 +47,17 @@ pub enum MidiMessage {
         channel: u8,
         value: i16,
     },
+    /// How hard the keyboard is pressed after its keys are down.
+    ChannelPressure {
+        channel: u8,
+        value: u8,
+    },
+    /// The same for one key, from a keyboard that can tell them apart.
+    KeyPressure {
+        channel: u8,
+        note: u8,
+        value: u8,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -179,6 +190,16 @@ fn channel_message(word: u32) -> Option<MidiMessage> {
             channel,
             note: first,
         }),
+        0xA => Some(MidiMessage::KeyPressure {
+            channel,
+            note: first,
+            value: second,
+        }),
+        // It has only one data byte.
+        0xD => Some(MidiMessage::ChannelPressure {
+            channel,
+            value: first,
+        }),
         0xB => Some(MidiMessage::ControlChange {
             channel,
             controller: first,
@@ -279,6 +300,22 @@ mod tests {
                     value: 127,
                 },
             ),
+            (
+                0x20A4_3C40,
+                MidiMessage::KeyPressure {
+                    channel: 4,
+                    note: 60,
+                    value: 64,
+                },
+            ),
+            (
+                // A third byte would mean nothing.
+                0x20D5_7F11,
+                MidiMessage::ChannelPressure {
+                    channel: 5,
+                    value: 127,
+                },
+            ),
         ];
         for (word, message) in cases {
             assert_eq!(decoded(&[word]), [message], "{word:08X}");
@@ -310,8 +347,8 @@ mod tests {
 
     #[test]
     fn channel_messages_we_do_not_use_are_skipped() {
-        // Key pressure, program change and channel pressure.
-        let words = [0x20A0_3C40, 0x20C0_0500, 0x20D0_4000, NOTE];
+        // Program change, and one that only exists without a channel.
+        let words = [0x20C0_0500, 0x20F8_0000, NOTE];
         assert_eq!(decoded(&words), [NOTE_ON]);
     }
 
@@ -393,6 +430,12 @@ mod tests {
                         assert!((-8192..=8191).contains(&value));
                         (channel, [0, 0])
                     }
+                    MidiMessage::ChannelPressure { channel, value } => (channel, [value, 0]),
+                    MidiMessage::KeyPressure {
+                        channel,
+                        note,
+                        value,
+                    } => (channel, [note, value]),
                 };
                 assert!(channel < 16 && data.iter().all(|byte| *byte < 128));
             });

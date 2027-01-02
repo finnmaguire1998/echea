@@ -4,15 +4,18 @@
 use fq_gfx::{Rect, Scene};
 use fq_ui::look::ICON_BUTTON_WIDTH;
 use fq_ui::{
-    accesskit, look,
+    REFLOW, accesskit, look,
     menu::MenuButton,
+    progress,
     tree::{
         Action, Event, EventCtx, Handled, Key, LayoutCtx, PaintCtx, PointerShape, Pointing, Size,
         Widget, WidgetId,
     },
 };
 
-use crate::{instruments, rail, reshape_panel, track_list::shorten};
+use std::time::Instant;
+
+use crate::{instruments, rail, reshape_panel, studio::info_line, track_list::shorten};
 
 /// Between the sides of the window and the text and controls nearest to them.
 pub const MARGIN: f32 = 12.0;
@@ -60,6 +63,8 @@ const DIVIDER: f32 = 8.0;
 pub const TABS: f32 = 40.0;
 /// The row of tabs is never asked to be narrower than this.
 const TABS_LEAST: f32 = 150.0;
+/// The tabs move this close together before the second of [`Parts::folding_tools`] is folded.
+const TABS_CLOSE: f32 = 200.0;
 /// With less than this, the song becomes a strip.
 const LEAST_PANEL: f32 = 280.0;
 /// How far a key moves the divider.
@@ -88,6 +93,7 @@ pub struct Panel {
 
 /// Everything the shell arranges. Add the widgets to the tree in this order,
 /// because Tab follows it.
+#[derive(Clone)]
 pub struct Parts {
     /// The strip at the left edge, which chooses what the panel beside it shows.
     pub rail: WidgetId,
@@ -99,6 +105,10 @@ pub struct Parts {
     pub middle: Vec<BarItem>,
     /// The one of `middle` that a menu has instead, where the bar is too narrow for it.
     pub bar_gives_way: WidgetId,
+    /// The one of `middle` that only shows while the song plays slower.
+    pub slow: WidgetId,
+    /// Goes with `bar_gives_way`, and a menu has it too.
+    pub speed_menu: WidgetId,
     /// Which of the middle shows where the song is.
     pub position: WidgetId,
     /// The time, after the position in the middle. The first thing to go.
@@ -116,7 +126,7 @@ pub struct Parts {
     /// a menu then.
     /// Goes next, so that the tools after it stay. Find still has what it offers.
     pub gives_way: WidgetId,
-    pub folding_tools: [WidgetId; 2],
+    pub folding_tools: [WidgetId; 6],
     /// Gives the panel a window of its own. Left of its tools, where there is room after
     /// them, so that it takes none of theirs.
     pub own_window: BarItem,
@@ -133,6 +143,10 @@ pub struct Parts {
     pub start_empty: WidgetId,
     /// Chooses the sound output, at the right end of the status line.
     pub output: WidgetId,
+    /// The two boxes for the bars to export, below the top bar's buttons while open.
+    pub bars_box: WidgetId,
+    /// The one of `right` that goes where the top bar has no room for it.
+    pub export_menu: WidgetId,
     /// Covers the whole window, while it is open.
     pub finder: WidgetId,
     /// The box of Send feedback, which covers everything too.
@@ -141,15 +155,31 @@ pub struct Parts {
     pub guide: WidgetId,
     /// The window of sound packs, which also covers everything.
     pub packs: WidgetId,
+    /// The window of the sounds in the song, which also covers everything.
+    pub sounds: WidgetId,
+    /// The box of Song details, which covers everything too.
+    pub details: WidgetId,
+    /// The window of connected knobs and buttons, which covers everything too.
+    pub links: WidgetId,
     /// The list of what may be wrong before an export, which covers everything too.
     pub check: WidgetId,
     /// The words in the full window, which cover everything too.
     pub words_full: WidgetId,
 }
 
+/// The Instruments panel on its way.
+struct Slide {
+    /// How much of it showed when it set out.
+    from: f32,
+    /// `None` until the first layout after it was asked for.
+    start: Option<Instant>,
+}
+
 /// Arranges the whole window.
 pub struct Shell {
     parts: Option<Parts>,
+    /// The song plays slower, so the top bar says so.
+    slow: bool,
     /// Where the pointer was when the menu of what was right-clicked opened.
     pub context_at: [f32; 2],
     /// Width that the window's own buttons cover in the top left corner.
@@ -165,19 +195,31 @@ pub struct Shell {
     both: Option<[f32; 2]>,
     /// Tools to leave out, because they mean nothing now.
     unused_tools: Vec<WidgetId>,
+    /// The ones of `Parts::folding_tools` that stay with the others for now.
+    pinned_tools: Vec<WidgetId>,
     /// The ones of `Parts::folding_tools` that the last layout had no room for.
     folded: Vec<WidgetId>,
     /// The last layout left `Parts::bar_gives_way` out of the top bar.
     bar_folded: bool,
     finder_open: bool,
+    bars_open: bool,
+    /// The last layout had no room for the menu beside Export.
+    export_menu_folded: bool,
     packs_open: bool,
+    sounds_open: bool,
+    links_open: bool,
     check_open: bool,
     feedback_open: bool,
+    details_open: bool,
     /// Where the card of the tour goes, while it shows.
     guide_at: Option<[f32; 2]>,
     words_full: bool,
     /// Whether people want the Instruments panel. It only shows if there is room.
     instruments_open: bool,
+    /// The panel is on its way out or in.
+    slide: Option<Slide>,
+    /// The time that the next frame shows.
+    now: Instant,
     /// The width the user chose for it. What is shown can be less.
     instruments_width: f32,
     /// Its width in the last layout, and the most it could have had.
@@ -194,6 +236,7 @@ pub struct Shell {
 impl Shell {
     pub fn new() -> Self {
         Self {
+            slow: false,
             parts: None,
             context_at: [0.0; 2],
             window_buttons: 0.0,
@@ -204,15 +247,23 @@ impl Shell {
             song_height: SONG_HEIGHT,
             both: None,
             unused_tools: Vec::new(),
+            pinned_tools: Vec::new(),
             folded: Vec::new(),
             bar_folded: false,
             finder_open: false,
+            bars_open: false,
+            export_menu_folded: false,
             packs_open: false,
+            sounds_open: false,
+            links_open: false,
             check_open: false,
             feedback_open: false,
+            details_open: false,
             guide_at: None,
             words_full: false,
             instruments_open: true,
+            slide: None,
+            now: Instant::now(),
             instruments_width: instruments::WIDTH,
             edge: [instruments::WIDTH, instruments::MOST_WIDTH],
             wide: false,
@@ -234,6 +285,15 @@ impl Shell {
     /// Shows the "Start empty" button in the status line.
     pub fn set_starter(&mut self, shown: bool) {
         self.starter = shown;
+    }
+
+    /// Whether `Parts::links` covers everything.
+    pub fn is_links_open(&self) -> bool {
+        self.links_open
+    }
+
+    pub fn set_links_open(&mut self, open: bool) {
+        self.links_open = open;
     }
 
     /// Shows the "Share" button in the status line.
@@ -264,8 +324,36 @@ impl Shell {
         self.finder_open
     }
 
+    /// Whether the last layout left out `Parts::export_menu`, so the song's menu must
+    /// have its choices.
+    pub fn is_export_menu_folded(&self) -> bool {
+        self.export_menu_folded
+    }
+
+    pub fn set_bars_open(&mut self, open: bool) {
+        self.bars_open = open;
+    }
+
     pub fn set_finder_open(&mut self, open: bool) {
         self.finder_open = open;
+    }
+
+    /// Whether `Parts::sounds` covers everything.
+    pub fn is_sounds_open(&self) -> bool {
+        self.sounds_open
+    }
+
+    pub fn set_sounds_open(&mut self, open: bool) {
+        self.sounds_open = open;
+    }
+
+    /// Whether `Parts::details` covers everything.
+    pub fn is_details_open(&self) -> bool {
+        self.details_open
+    }
+
+    pub fn set_details_open(&mut self, open: bool) {
+        self.details_open = open;
     }
 
     /// Whether `Parts::feedback` covers everything.
@@ -331,6 +419,11 @@ impl Shell {
         self.folded.contains(&tool)
     }
 
+    /// The top bar has the button of a slower speed only while there is one.
+    pub fn set_slow(&mut self, slow: bool) {
+        self.slow = slow;
+    }
+
     /// Whether the last layout left `Parts::bar_gives_way` out of the top bar.
     pub fn is_bar_folded(&self) -> bool {
         self.bar_folded
@@ -347,6 +440,37 @@ impl Shell {
 
     pub fn set_instruments_open(&mut self, open: bool) {
         self.instruments_open = open;
+        self.slide = None;
+    }
+
+    /// Opens or closes the panel, which slides from the side from the next layout on.
+    pub fn slide_instruments(&mut self, open: bool) {
+        let from = self.instruments_part();
+        self.instruments_open = open;
+        self.slide = Some(Slide { from, start: None });
+    }
+
+    pub fn set_time(&mut self, now: Instant) {
+        self.now = now;
+    }
+
+    /// Whether the panel is still on its way at this time.
+    pub fn is_sliding(&self, now: Instant) -> bool {
+        let is_over = |start| now.saturating_duration_since(start) >= REFLOW;
+        self.slide
+            .as_ref()
+            .is_some_and(|slide| !slide.start.is_some_and(is_over))
+    }
+
+    /// How much of the panel shows, from none of it to all.
+    fn instruments_part(&self) -> f32 {
+        let to = if self.instruments_open { 1.0 } else { 0.0 };
+        self.slide.as_ref().map_or(to, |slide| {
+            let done = slide
+                .start
+                .map_or(0.0, |start| progress(start, REFLOW, self.now));
+            slide.from + (to - slide.from) * done
+        })
     }
 
     pub fn instruments_width(&self) -> f32 {
@@ -376,6 +500,11 @@ impl Shell {
         self.wide
     }
 
+    /// Keeps these from being folded, and no others.
+    pub fn pin(&mut self, tools: Vec<WidgetId>) {
+        self.pinned_tools = tools;
+    }
+
     /// Leaves out these tools of a panel, and no others.
     pub fn leave_out(&mut self, tools: Vec<WidgetId>) {
         self.unused_tools = tools;
@@ -388,6 +517,13 @@ impl Shell {
         }
     }
 
+    /// The middle of the top bar, without what has nothing to show.
+    fn middle(&self, parts: &Parts) -> Vec<BarItem> {
+        let mut items = parts.middle.clone();
+        items.retain(|item| self.slow || item.id != parts.slow);
+        items
+    }
+
     fn lay_out_bar(&mut self, parts: &Parts, ctx: &mut LayoutCtx, width: f32) {
         let end = width - MARGIN;
         let mut place = |id, x: f32, wanted: f32| {
@@ -397,8 +533,21 @@ impl Shell {
             ctx.place_child(id, x, (BAR_HEIGHT - size.h) / 2.0);
         };
         let left = MARGIN.max(self.window_buttons);
+        self.export_menu_folded = self.is_crowded(parts, width);
+        let folded;
+        let parts = if self.export_menu_folded {
+            let mut right = parts.right.clone();
+            right.retain(|item| item.id != parts.export_menu);
+            folded = Parts {
+                right,
+                ..parts.clone()
+            };
+            &folded
+        } else {
+            parts
+        };
         let right = (end - length(&parts.right)).max(left);
-        let mut items = parts.middle.clone();
+        let mut items = self.middle(parts);
         // With the gaps closed up and only the key's icon, would the name still have room?
         let closed = |items: &[BarItem]| {
             let last = items.len().saturating_sub(1);
@@ -418,13 +567,19 @@ impl Shell {
         let key_follows = |whole: f32, last: f32| {
             ((width - whole) / 2.0).round() + whole + last + parts.key.width <= right - ROOM_TO_GRAB
         };
-        let spare = items.iter().find(|item| item.id == parts.bar_gives_way);
-        let spare = spare.map_or(0.0, |item| item.width + parts.key.gap);
+        let gives_way =
+            |item: &&BarItem| item.id == parts.bar_gives_way || item.id == parts.speed_menu;
+        let spare = items.iter().filter(gives_way);
+        let spare: f32 = spare.map(|item| item.width + parts.key.gap).sum();
         let last = items.last().map_or(0.0, |item| item.gap);
         let costs_the_key = !key_follows(whole, last) && key_follows(whole - spare, last);
         self.bar_folded = name < LEAST_NAME || off_centre > MOST_OFF_CENTRE || costs_the_key;
         if self.bar_folded {
-            items.retain(|item| item.id != parts.bar_gives_way);
+            items.retain(|item| item.id != parts.bar_gives_way && item.id != parts.speed_menu);
+            // The tempo is then the last of the middle, unless the speed follows it.
+            if let Some(last) = items.last_mut().filter(|item| item.id != parts.slow) {
+                last.gap = GAP;
+            }
         } else if let Some(with_time) = self.with_time(parts, width) {
             items = with_time;
         }
@@ -439,6 +594,12 @@ impl Shell {
             for item in items.iter_mut().rev().skip(1) {
                 item.gap = item.gap.min(parts.key.gap);
             }
+        }
+        // And the last one too, if the key would still leave next to nothing.
+        if after(&items) + parts.key.width >= right - GAP
+            && let Some(last) = items.last_mut()
+        {
+            last.gap = last.gap.min(parts.key.gap);
         }
         let whole = length(&items);
         let centred = ((width - whole) / 2.0).round();
@@ -470,10 +631,23 @@ impl Shell {
         }
     }
 
+    /// Whether, even with the middle closed up, too little of the top bar would stay empty
+    /// after the key to move the window by.
+    fn is_crowded(&self, parts: &Parts, width: f32) -> bool {
+        let mut items = parts.middle.clone();
+        for item in items.iter_mut().rev().skip(1) {
+            item.gap = item.gap.min(parts.key.gap);
+        }
+        let whole = length(&items);
+        let last = items.last().map_or(0.0, |item| item.gap);
+        let after_key = ((width - whole) / 2.0).round() + whole + last + parts.key.width;
+        after_key > width - MARGIN - length(&parts.right) - ROOM_TO_GRAB
+    }
+
     /// The middle of the top bar with the time in it, if there is room for that without
     /// anything else giving way.
     fn with_time(&self, parts: &Parts, width: f32) -> Option<Vec<BarItem>> {
-        let mut items = parts.middle.clone();
+        let mut items = self.middle(parts);
         let place = items.iter().position(|item| item.id == parts.position)?;
         items[place].gap = TIME_GAP;
         items.insert(place + 1, parts.time);
@@ -498,23 +672,36 @@ impl Shell {
         } else {
             0.0
         };
-        let panel_width = if self.wide && self.instruments_open {
+        if let Some(slide) = &mut self.slide {
+            slide.start.get_or_insert(self.now);
+        }
+        if !self.is_sliding(self.now) {
+            self.slide = None;
+        }
+        let shows = self.instruments_open || self.slide.is_some();
+        let panel_width = if self.wide && shows {
             let most = (width - rail - instruments::LEAST_BESIDE)
                 .clamp(instruments::LEAST_WIDTH, instruments::MOST_WIDTH);
             let shown = self.instruments_width.min(most);
             self.edge = [shown, most];
             ctx.layout_child(parts.instruments, Size::new(shown, height));
-            ctx.place_child(parts.instruments, rail, BAR_HEIGHT);
-            rail + shown
+            let visible = shown * self.instruments_part();
+            ctx.place_child(parts.instruments, rail + visible - shown, BAR_HEIGHT);
+            if visible < shown {
+                // It comes out from under the rail.
+                let area = Rect::new(rail, BAR_HEIGHT, visible, height);
+                ctx.cut_child(parts.instruments, area);
+            }
+            rail + visible
         } else {
             rail
         };
         // Everything else uses what is left.
         let width = (width - panel_width).max(0.0);
-        // With every panel in a window of its own, only the row of tabs is below the song,
-        // unless the words show, which have no window.
-        let all_out =
-            self.panel < self.elsewhere.len() && self.elsewhere.iter().all(Option::is_some);
+        // With every panel in a window of its own, only the row of tabs is below the song.
+        // Score and the words have no window, and may still have to show.
+        let has_window = self.panel < self.elsewhere.len();
+        let all_out = has_window && self.elsewhere.iter().all(Option::is_some);
         let most = height - DIVIDER - TABS - LEAST_PANEL;
         let shown = self.song_height.min(most);
         self.both = (most >= LEAST_SONG && !all_out).then_some([shown, most]);
@@ -560,17 +747,26 @@ impl Shell {
         let mut tools = panel.map_or_else(Vec::new, |panel| panel.tools.clone());
         tools.retain(|tool| !self.unused_tools.contains(&tool.id));
         // The tabs move closer together before a tool that cannot be folded is lost.
-        let stays = |tool: &&BarItem| !parts.folding_tools.contains(&tool.id);
+        let mut folding_tools = parts.folding_tools.to_vec();
+        folding_tools.retain(|tool| !self.pinned_tools.contains(tool));
+        let stays = |tool: &&BarItem| !folding_tools.contains(&tool.id);
         let stay: Vec<_> = tools.iter().filter(stays).copied().collect();
         let spare = (room - GAP - length(&stay)).max(room.min(TABS_LEAST));
-        let tabs = ctx.layout_child(parts.tabs, Size::new(spare, h));
+        let mut tabs = ctx.layout_child(parts.tabs, Size::new(spare, h));
+        let but_first = |tool: &&BarItem| tool.id != parts.folding_tools[0];
+        let most: Vec<_> = tools.iter().filter(but_first).copied().collect();
+        let beside = room - GAP - length(&most);
+        if (TABS_CLOSE..tabs.w).contains(&beside) {
+            tabs = ctx.layout_child(parts.tabs, Size::new(beside, h));
+        }
         ctx.place_child(parts.tabs, margin, top);
         self.folded.clear();
-        self.fold(parts, &mut tools, room - tabs.w - GAP);
+        // Tabs that closed up to what is left can come out a hair wider.
+        self.fold(parts, &mut tools, room - tabs.w - GAP + 0.01);
         let mut x = margin + room - length(&tools);
         let button = parts.own_window;
         let gap = if tools.is_empty() { 0.0 } else { button.gap };
-        if panel.is_some() && real && self.panel < self.elsewhere.len() {
+        if panel.is_some() && real && has_window {
             // The tabs move closer together for it, if that is all it takes. No tool moves.
             let beside = x - margin - GAP - button.width - gap;
             let narrowest = tabs.w > beside
@@ -605,6 +801,9 @@ impl Shell {
     fn fold(&mut self, parts: &Parts, tools: &mut Vec<BarItem>, room: f32) {
         let fit = |tools: &[BarItem]| length(tools) <= room;
         for folding in parts.folding_tools {
+            if self.pinned_tools.contains(&folding) {
+                continue;
+            }
             if !fit(tools) && tools.iter().any(|tool| tool.id == folding) {
                 tools.retain(|tool| tool.id != folding);
                 self.folded.push(folding);
@@ -711,6 +910,11 @@ impl Widget for Shell {
             ctx.layout_child(parts.context, Size::new(0.0, 0.0));
             let [x, y] = self.context_at;
             ctx.place_child(parts.context, x, y);
+            if self.bars_open {
+                let below = (max.h - BAR_HEIGHT).max(0.0);
+                let size = ctx.layout_child(parts.bars_box, Size::new(max.w, below));
+                ctx.place_child(parts.bars_box, max.w - MARGIN - size.w, BAR_HEIGHT);
+            }
             if let Some([x, y]) = self.guide_at {
                 ctx.layout_child(parts.guide, max);
                 ctx.place_child(parts.guide, x, y);
@@ -719,9 +923,17 @@ impl Widget for Shell {
                 ctx.layout_child(parts.finder, max);
                 ctx.place_child(parts.finder, 0.0, 0.0);
             }
+            if self.links_open {
+                ctx.layout_child(parts.links, max);
+                ctx.place_child(parts.links, 0.0, 0.0);
+            }
             if self.packs_open {
                 ctx.layout_child(parts.packs, max);
                 ctx.place_child(parts.packs, 0.0, 0.0);
+            }
+            if self.sounds_open {
+                ctx.layout_child(parts.sounds, max);
+                ctx.place_child(parts.sounds, 0.0, 0.0);
             }
             if self.check_open {
                 ctx.layout_child(parts.check, max);
@@ -730,6 +942,10 @@ impl Widget for Shell {
             if self.feedback_open {
                 ctx.layout_child(parts.feedback, max);
                 ctx.place_child(parts.feedback, 0.0, 0.0);
+            }
+            if self.details_open {
+                ctx.layout_child(parts.details, max);
+                ctx.place_child(parts.details, 0.0, 0.0);
             }
             if self.words_full {
                 ctx.layout_child(parts.words_full, max);
@@ -837,19 +1053,22 @@ impl Widget for SongMenu {
     }
 }
 
-/// The note grid, with the on-screen keys below it and the Reshape panel beside it. Its
-/// three children are in that order.
+/// The note grid, with the on-screen keys below it, the Reshape or Choose notes panel beside
+/// it and a line about the chosen notes above it. Its five children are the grid, the keys,
+/// the two panels and the line, in that order.
 #[derive(Default)]
 pub struct NotesPanel {
     pub show_keys: bool,
     pub show_reshape: bool,
+    /// The Choose notes panel takes the same place, and only one of the two shows.
+    pub show_choose: bool,
     /// The chosen track holds sound, so its shape takes the place of all of them.
     pub show_wave: bool,
 }
 
 impl Widget for NotesPanel {
     fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
-        let [grid, keys, reshape, wave] = ctx.children()[..] else {
+        let [grid, keys, reshape, choose, info, wave] = ctx.children()[..] else {
             return max;
         };
         let mut height = max.h;
@@ -865,14 +1084,29 @@ impl Widget for NotesPanel {
             return max;
         }
         let mut width = max.w;
-        if self.show_reshape {
-            let beside = reshape_panel::WIDTH.min(max.w);
+        let beside_the_grid = if self.show_choose {
+            Some(choose)
+        } else {
+            self.show_reshape.then_some(reshape)
+        };
+        let beside = reshape_panel::WIDTH.min(max.w);
+        if beside_the_grid.is_some() {
             width = max.w - beside;
-            ctx.layout_child(reshape, Size::new(beside, height));
-            ctx.place_child(reshape, width, 0.0);
         }
-        ctx.layout_child(grid, Size::new(width, height));
-        ctx.place_child(grid, 0.0, 0.0);
+        // The line takes its height from the grid, unless there is none to give. It goes by
+        // the height of the whole panel, so that showing the keys does not move it. Over
+        // the grid it keeps clear of the Reshape panel, and above it it has the whole width.
+        let low = max.h < info_line::LOW;
+        let space = if low { width } else { max.w };
+        let line = ctx.layout_child(info, Size::new(space, max.h));
+        let below = if low { 0.0 } else { line.h };
+        ctx.place_child(info, space - line.w, 0.0);
+        if let Some(panel) = beside_the_grid {
+            ctx.layout_child(panel, Size::new(beside, height - below));
+            ctx.place_child(panel, width, below);
+        }
+        ctx.layout_child(grid, Size::new(width, height - below));
+        ctx.place_child(grid, 0.0, below);
         max
     }
 

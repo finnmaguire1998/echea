@@ -348,8 +348,16 @@ impl Panel {
     }
 
     /// Makes everything agree with the sound. The dials are shown with the device's others.
-    /// Returns whether anything changed.
-    pub fn show(&mut self, tree: &mut Tree, shown: &Shown, sound: &Sound, color: u8) -> bool {
+    /// With `travel`, the curve and its points bend to their new places. Returns whether
+    /// anything changed.
+    pub fn show(
+        &mut self,
+        tree: &mut Tree,
+        shown: &Shown,
+        sound: &Sound,
+        color: u8,
+        travel: bool,
+    ) -> bool {
         let points = points_of(shown, sound);
         let places = points.map(|point| point.map(place_in));
         if self.chosen.is_none_or(|chosen| points[chosen].is_none()) {
@@ -371,13 +379,13 @@ impl Panel {
         });
         let graph = tree.get_mut::<Graph>(self.parts.picture);
         let graph = graph.expect("this widget is the picture");
-        let mut changed = graph.show_many(
-            color,
-            draw(&there),
-            spots.into(),
-            self.chosen,
-            wide.collect(),
-        );
+        let (drawing, spots, wide) = (draw(&there), spots.into(), wide.collect());
+        let mut changed = if travel {
+            let time = fq_ui::TRAVEL;
+            graph.travel_many(color, drawing, spots, self.chosen, wide, time)
+        } else {
+            graph.show_many(color, drawing, spots, self.chosen, wide)
+        };
 
         let place = self.chosen.unwrap_or(NONE);
         let [hertz, db, octaves] = self.dials[place];

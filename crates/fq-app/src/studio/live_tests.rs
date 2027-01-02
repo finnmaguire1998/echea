@@ -55,6 +55,7 @@ fn place(letter: char) -> KeyCode {
         'h' => KeyCode::KeyH,
         'j' => KeyCode::KeyJ,
         'k' => KeyCode::KeyK,
+        'u' => KeyCode::KeyU,
         'w' => KeyCode::KeyW,
         'x' => KeyCode::KeyX,
         'z' => KeyCode::KeyZ,
@@ -2036,6 +2037,8 @@ fn five_and_six_do_nothing_while_text_is_typed_or_the_keys_are_hidden() {
 #[test]
 fn the_pointer_and_the_pads_of_a_rack_play_at_the_same_touch() {
     let mut t = Test::with_keys();
+    // A click goes by its height on the key, until that is switched off.
+    t.studio.keys().go_by_place(false);
     touch(&mut t, "5");
     t.shortcut('r');
     t.down(t.white_key(0));

@@ -216,8 +216,12 @@ impl Sampler {
                 self.bend = amount.clamp(-1.0, 1.0);
                 self.follow_wheel();
             }
-            // There is no vibrato for the modulation wheel to add to.
-            DeviceEvent::Bend { .. } | DeviceEvent::Wheel { .. } => {}
+            // There is no vibrato for the modulation wheel to add to, nor for pressure.
+            DeviceEvent::Bend { .. }
+            | DeviceEvent::Wheel { .. }
+            | DeviceEvent::Pressure { .. }
+            | DeviceEvent::Join { .. }
+            | DeviceEvent::LetGoKept => {}
             DeviceEvent::MoveNote {
                 key,
                 control,
@@ -225,7 +229,9 @@ impl Sampler {
                 to,
                 samples,
             } => {
-                if let Some(playing) = &mut self.playing
+                // As above.
+                if control != NoteControl::Pressure
+                    && let Some(playing) = &mut self.playing
                     && self.voices.is_down(key)
                     && let Some(line) = Line::new(control, from, to, samples, playing.clock)
                 {

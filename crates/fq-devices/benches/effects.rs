@@ -134,13 +134,18 @@ fn main() {
         eight.extend([(equaliser::on(place), 1.0), (equaliser::gain(place), 6.0)]);
     }
     for (name, moving) in [("steady", false), ("every control always moving", true)] {
-        let mut device = filter::Filter::new();
-        measure(
-            &format!("Filter, {name}"),
-            &mut device,
-            filter_values,
-            moving,
-        );
+        for (watched, on) in [("not watched", false), ("watched", true)] {
+            let mut device = filter::Filter::new();
+            if let Some(scope) = device.scope() {
+                scope.watch(on);
+            }
+            measure(
+                &format!("Filter, {name}, {watched}"),
+                &mut device,
+                filter_values,
+                moving,
+            );
+        }
         // Not its defaults, which leave the sums out.
         let mut device = utility::Utility::with_values(&[(utility::WIDTH, 150.0)]);
         measure(

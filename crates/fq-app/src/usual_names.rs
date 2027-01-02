@@ -6,8 +6,8 @@ use fq_devices::{
     arpeggiator, cloud, compressor,
     controls::{
         FILTER_ATTACK, FILTER_DECAY, FILTER_RELEASE, FILTER_SUSTAIN, FOLLOW_PITCH, GLIDE,
-        LFO_SPEED, LFO_WAVE, SWEEP_SPEED, SWEEP_WAVE, VOLUME_ATTACK, VOLUME_DECAY, VOLUME_RELEASE,
-        VOLUME_SUSTAIN, WAVE_1, WAVE_2, WAVE_3, WAVE_4,
+        LFO_SPEED, LFO_WAVE, PRESSURE_CHANGES, SWEEP_SPEED, SWEEP_WAVE, VOLUME_ATTACK,
+        VOLUME_DECAY, VOLUME_RELEASE, VOLUME_SUSTAIN, WAVE_1, WAVE_2, WAVE_3, WAVE_4,
     },
     drive, drum_kit, echo, filter, halo, limiter, reverb, sampler, synth, utility,
 };
@@ -29,7 +29,7 @@ const OWN_PITCH: ParameterId = ParameterId(6);
 const PLAY: ParameterId = ParameterId(7);
 
 /// A device, some of its controls, and what their boxes say.
-const NAMES: [(&str, &[ParameterId], &str); 30] = [
+const NAMES: [(&str, &[ParameterId], &str); 31] = [
     (arpeggiator::ID, &[arpeggiator::LENGTH], "Also called gate."),
     (
         arpeggiator::ID,
@@ -53,6 +53,7 @@ const NAMES: [(&str, &[ParameterId], &str); 30] = [
     ),
     (synth::ID, &[FOLLOW_PITCH], "Also called key tracking."),
     (synth::ID, &[GLIDE], "Also called portamento."),
+    (synth::ID, &[PRESSURE_CHANGES], "Also called aftertouch."),
     (
         synth::ID,
         &[WAVE_1, WAVE_2, WAVE_3, WAVE_4],
@@ -163,6 +164,12 @@ mod tests {
                 "Also called key tracking.",
             ),
             (synth::ID, "Playing", "Glide", "Also called portamento."),
+            (
+                synth::ID,
+                "Touch",
+                "Pressure changes",
+                "Also called aftertouch.",
+            ),
             (synth::ID, "Wave 1", "Wave", OSCILLATOR),
             (synth::ID, "Wave 2", "Wave", OSCILLATOR),
             (synth::ID, "Wave 3", "Wave", OSCILLATOR),

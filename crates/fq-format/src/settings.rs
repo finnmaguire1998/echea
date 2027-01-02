@@ -18,12 +18,15 @@ const NAME: &str = "settings.json";
 /// Far more than any real file.
 const MOST_BYTES: u64 = 1_000_000;
 const VERSION: u32 = 1;
+const HIDES_HELD: &str = "hide_held_shortcuts";
 
 /// What the user chose for the whole app, not for one song.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
     /// By action id. `None` means no shortcut.
     pub shortcuts: BTreeMap<String, Option<String>>,
+    /// Whether shortcuts do not show while Command is held.
+    pub hides_held_shortcuts: bool,
     /// Shortcuts that this version cannot read.
     other_shortcuts: Map<String, Value>,
     /// Every other field.
@@ -50,8 +53,22 @@ impl Settings {
             }
             Some(_) => return None,
         }
+        if other.get(HIDES_HELD) == Some(&Value::Bool(true)) {
+            settings.hides_held_shortcuts = true;
+        }
+        other.remove(HIDES_HELD);
         settings.other = other;
         Some(settings)
+    }
+
+    /// Who makes the songs, to offer in a new one. Empty if nobody has said.
+    pub fn artist(&self) -> &str {
+        let artist = self.other.get("artist").and_then(Value::as_str);
+        artist.unwrap_or_default()
+    }
+
+    pub fn set_artist(&mut self, artist: &str) {
+        self.other.insert("artist".into(), artist.into());
     }
 
     fn write(&self) -> Vec<u8> {
@@ -63,6 +80,9 @@ impl Settings {
         // A newer version keeps its own number.
         all.entry("version").or_insert(VERSION.into());
         all.insert("shortcuts".into(), shortcuts.into());
+        if self.hides_held_shortcuts {
+            all.insert(HIDES_HELD.into(), true.into());
+        }
         let mut text = format!("{:#}", Value::Object(all));
         text.push('\n');
         text.into_bytes()
@@ -232,6 +252,20 @@ mod tests {
             ("song.export".into(), None),
         ];
         assert_eq!(shortcuts, expected);
+    }
+
+    #[test]
+    fn hiding_the_held_shortcuts_is_remembered_and_can_be_undone() {
+        let folder = Folder::new();
+        let (mut file, settings, _) = SettingsFile::open(&folder.0);
+        assert!(!settings.hides_held_shortcuts);
+        file.change(|settings| settings.hides_held_shortcuts = true)
+            .unwrap();
+        assert!(SettingsFile::open(&folder.0).1.hides_held_shortcuts);
+        file.change(|settings| settings.hides_held_shortcuts = false)
+            .unwrap();
+        assert!(!folder.read(NAME).contains(HIDES_HELD));
+        assert!(!SettingsFile::open(&folder.0).1.hides_held_shortcuts);
     }
 
     #[test]

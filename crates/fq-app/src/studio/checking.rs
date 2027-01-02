@@ -99,7 +99,7 @@ impl<O: Output> Studio<O> {
             Asked::Close => self.close_check(),
             Asked::Export => {
                 self.close_check();
-                self.files.ask_where_to_export();
+                self.ask_where_to_export();
             }
             Asked::Muted => {
                 let song = self.files.song_id().to_string();

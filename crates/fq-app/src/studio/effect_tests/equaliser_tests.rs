@@ -1,5 +1,7 @@
 //! Shapes a sound with the points of the Equaliser.
 
+use std::time::{Duration, Instant};
+
 use fq_devices::equaliser::{
     LEVEL, LISTEN, POINTS, Point, frequency, gain, on, response, shape, width,
 };
@@ -776,4 +778,37 @@ fn nothing_is_drawn_while_nothing_moves() {
     c.look();
     assert_ne!(c.t.studio.wake(), Wake::NextFrame);
     assert!(!c.t.studio.update());
+}
+
+#[test]
+fn a_ready_made_setting_bends_the_curve_to_its_place() {
+    let mut c = With::new(LARGE);
+    let start = Instant::now();
+    c.t.studio.set_motion(Motion::Full);
+    let curve = |c: &mut With, after: u64| {
+        c.t.studio.set_time(start + Duration::from_millis(after));
+        c.look();
+        let mut scene = Scene::default();
+        c.t.studio.paint(&mut scene);
+        let area = c.t.studio.tree.rect(c.parts().picture);
+        let lines = scene.items().filter_map(|(item, _)| match item {
+            Primitive::Line { from, .. } if area.contains(*from) => Some(*from),
+            _ => None,
+        });
+        lines.collect::<Vec<_>>()
+    };
+    let flat = curve(&mut c, 0);
+    let [_, _, menu] = c.t.slot(0);
+    c.t.pick(menu, 1, Keyboard);
+    let first = curve(&mut c, 0);
+    let half = curve(&mut c, 125);
+    let there = curve(&mut c, 250);
+    assert_ne!(there, flat);
+    assert_ne!(half, there, "it is still on its way");
+    assert_ne!(half, first, "and has set out");
+    // Undo bends it back.
+    assert!(c.t.undo());
+    let back = curve(&mut c, 250);
+    assert_ne!(back, flat, "it is still on its way back");
+    assert_eq!(curve(&mut c, 500), flat);
 }

@@ -15,7 +15,7 @@ use fq_model::{Song, SoundFile};
 
 use crate::{Fingerprint, project::sync_folder, safe_file};
 
-const FOLDER: &str = "media";
+pub(crate) const FOLDER: &str = "media";
 /// The largest file, in bytes. The app cannot read sound from a larger one.
 const MOST_BYTES: u64 = 512 << 20;
 /// How much of a file is copied at a time.
@@ -131,7 +131,7 @@ impl Media {
         check: bool,
         made: &mut Vec<String>,
     ) -> io::Result<()> {
-        let used: BTreeSet<_> = song.sound_files().map(|sound| &sound.file).collect();
+        let used = used_files(song);
         let large: BTreeSet<_> = large_files(song).collect();
         lock(&self.shared.held).retain(|file, _| used.contains(file));
         for file in used {
@@ -164,8 +164,7 @@ impl Media {
     /// Writes back each sound of this song that has been deleted from this folder, if it is still
     /// held and whole. Anything else in its place is left alone.
     pub(crate) fn put_back(&self, song: &Song) -> io::Result<()> {
-        let used: BTreeSet<_> = song.sound_files().map(|sound| &sound.file).collect();
-        for file in used {
+        for file in used_files(song) {
             if !lock(&self.shared.held).contains_key(file) || !self.is_deleted(file) {
                 continue;
             }
@@ -212,7 +211,7 @@ impl Media {
 
     /// Copies a sound from the newest of the earlier folders that has it whole. Returns whether
     /// there was one. With `strict`, this fails if one of them is there but cannot be opened.
-    fn fetch(&self, file: &str, strict: bool) -> io::Result<bool> {
+    pub(crate) fn fetch(&self, file: &str, strict: bool) -> io::Result<bool> {
         for from in &self.earlier {
             if !lock(&from.shared.held).contains_key(file) {
                 match from.open_file(file) {
@@ -267,7 +266,7 @@ impl Media {
 
     /// Holds on to every sound of this song too, if it is there.
     pub(crate) fn hold_all(&self, song: &Song) {
-        for file in large_files(song) {
+        for file in large_files(song).chain(cover_file(song)) {
             self.hold(file);
         }
         for recording in song.recordings() {
@@ -432,6 +431,16 @@ fn too_big(name: &str) -> io::Error {
     io::Error::new(ErrorKind::InvalidData, reason)
 }
 /// The files that are held open and never in memory: all of them but recordings.
+/// Every file in `media/` that the song needs.
+fn used_files(song: &Song) -> BTreeSet<&String> {
+    let sounds = song.sound_files().map(|sound| &sound.file);
+    sounds.chain(cover_file(song)).collect()
+}
+
+fn cover_file(song: &Song) -> Option<&String> {
+    song.details().cover.as_ref().map(|cover| &cover.file)
+}
+
 fn large_files(song: &Song) -> impl Iterator<Item = &String> {
     let sounds = song.zone_files().chain(song.timeline_files());
     sounds.map(|sound| &sound.file)

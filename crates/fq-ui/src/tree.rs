@@ -17,8 +17,9 @@ use crate::{
     access::{AccessCtx, Request},
     help::{Help, HelpBox},
     look::Theme,
-    motion::Movements,
+    motion::{Arrivals, Movements},
     turn::Turn,
+    wheel::{ScrollKind, ScrollSource, Scrolling},
 };
 
 /// Identifies a widget within its tree.
@@ -82,6 +83,8 @@ pub enum Key {
     Escape,
     Backspace,
     Delete,
+    /// The function key that opens menus, with Shift.
+    F10,
     /// A lower case letter, digit or symbol used in a shortcut.
     Character(char),
 }
@@ -201,6 +204,9 @@ pub enum Action {
     Submitted,
     /// A menu item was chosen, counted from 0. Sent even if it already was.
     Chosen(usize),
+    /// One of the [boxes](crate::menu::MenuButton::boxes) of a menu was clicked, counted
+    /// from 0. The menu stays open.
+    BoxClicked(usize),
     /// It asked to be closed, without choosing anything.
     Closed,
     /// A point of a picture was dragged here. See [`Graph`](crate::graph::Graph).
@@ -244,6 +250,8 @@ pub struct Outcome {
     pub actions: Vec<(WidgetId, Action)>,
     /// A widget used the event, so it must not also run a global shortcut.
     pub used: bool,
+    /// Scrolling turned this control, so its action is part of one turn.
+    pub turned: Option<WidgetId>,
     /// Something looks different, so draw again.
     pub redraw: bool,
     /// A field finished its composition by itself, for example because of a
@@ -273,6 +281,10 @@ pub trait Widget: Any {
     /// can be turned.
     fn turn(&mut self) -> Option<&mut dyn Turn> {
         None
+    }
+    /// Whether the box of help says that scrolling turns it, while scrolling does.
+    fn mentions_scrolling(&self) -> bool {
+        false
     }
     /// Whether Tab stays inside this widget while it shows, as in a window that covers
     /// everything else.
@@ -311,6 +323,8 @@ struct Node {
     shown: bool,
     focusable: bool,
     clips_children: bool,
+    /// Nothing of it shows or can be pressed outside this. Measured like `rect`.
+    cut: Option<Rect>,
 }
 
 /// Where Tab carries on from. The widget it names always exists.
@@ -362,6 +376,8 @@ pub struct Tree {
     others: Vec<Rect>,
     /// The left edge of what the window with the keyboard shows: 0 for the first.
     front: f32,
+    /// Tab goes round inside this widget only.
+    tab_within: Option<WidgetId>,
     /// Whether what has the keyboard shows a ring. It does once it is reached or used
     /// with a key, until the next press.
     ring: bool,
@@ -375,7 +391,11 @@ pub struct Tree {
     now: Instant,
     /// Drawing changes these, although it changes no widget.
     movements: RefCell<Movements>,
+    arrivals: Arrivals,
     help: HelpBox,
+    scrolling: Scrolling,
+    /// The time of the input, if it is not the real time.
+    clock: Option<Instant>,
 }
 
 const ROOT: WidgetId = WidgetId(0);
@@ -397,6 +417,7 @@ impl Tree {
             window_active: true,
             others: Vec::new(),
             front: 0.0,
+            tab_within: None,
             ring: true,
             asked: false,
             by_key: true,
@@ -404,7 +425,10 @@ impl Tree {
             motion: Motion::default(),
             now: Instant::now(),
             movements: RefCell::default(),
+            arrivals: Arrivals::default(),
             help: HelpBox::default(),
+            scrolling: Scrolling::default(),
+            clock: None,
         };
         tree.push(None, Box::new(root));
         tree
@@ -497,6 +521,7 @@ impl Tree {
             shown: parent.is_none(),
             focusable: false,
             clips_children: false,
+            cut: None,
         };
         self.nodes.insert(id, node);
         id
@@ -536,6 +561,22 @@ impl Tree {
     /// If the widget does not exist.
     pub fn rect(&self, id: WidgetId) -> Rect {
         self.node(id).rect
+    }
+
+    /// What can be seen of a widget. Empty if its parents hide it, or moved it out of sight.
+    /// It can still be behind a menu.
+    pub fn seen(&self, id: WidgetId) -> Rect {
+        let (mut id, mut seen) = (id, self.rect(id));
+        while let Some(parent) = self.nodes.get(&id).and_then(|node| node.parent) {
+            if !self.is_shown(id) {
+                return Rect::new(0.0, 0.0, 0.0, 0.0);
+            }
+            if self.node(parent).clips_children {
+                seen = seen.intersect(self.rect(parent));
+            }
+            id = parent;
+        }
+        seen
     }
 
     /// # Panics
@@ -627,6 +668,12 @@ impl Tree {
         self.front = if is_open { left } else { 0.0 };
     }
 
+    /// Keeps Tab inside a widget, as for a window that covers everything else, or lets it go
+    /// everywhere again.
+    pub fn set_tab_within(&mut self, id: Option<WidgetId>) {
+        self.tab_within = id;
+    }
+
     /// The left edge of the area of the window where this area is, or would be after
     /// scrolling. 0 for the first.
     fn window_of(&self, area: Rect) -> f32 {
@@ -670,7 +717,46 @@ impl Tree {
     pub fn set_motion(&mut self, motion: Motion) {
         if std::mem::replace(&mut self.motion, motion) != motion {
             self.movements.get_mut().clear();
+            self.arrivals.clear();
         }
+    }
+
+    /// What may move.
+    pub fn motion(&self) -> Motion {
+        self.motion
+    }
+
+    /// Draws a widget and everything inside it `from` away from its place, on the way
+    /// there. It is used at its place all along. Only with [`Full`](Motion::Full) motion.
+    /// A distance of nothing ends a glide.
+    pub fn glide_from(&mut self, id: WidgetId, from: [f32; 2]) {
+        if self.motion == Motion::Full {
+            self.arrivals.glide(id, from, self.now);
+        }
+    }
+
+    /// Lets a widget and everything inside it appear bit by bit.
+    pub fn fade_in(&mut self, id: WidgetId) {
+        if self.motion != Motion::Off {
+            self.arrivals.fade(id, self.now);
+        }
+    }
+
+    /// How solid a widget is drawn at the time of the next frame, from 0 to 1, not
+    /// counting what holds it.
+    pub fn drawn_opacity(&self, id: WidgetId) -> f32 {
+        self.arrivals.opacity(id, self.now)
+    }
+
+    /// Draws a widget solid at once, as when it now shows something else.
+    pub fn end_fade(&mut self, id: WidgetId) {
+        self.arrivals.end_fade(id);
+    }
+
+    /// How far from its place a widget is drawn at the time of the next frame, not
+    /// counting what holds it.
+    pub fn drawn_offset(&self, id: WidgetId) -> [f32; 2] {
+        self.arrivals.offset(id, self.now)
     }
 
     /// The time that the next frame shows.
@@ -681,12 +767,13 @@ impl Tree {
     /// Whether anything is still moving at this time, so that another frame is needed.
     /// This goes by the clock, so it also ends if no more frames are drawn.
     pub fn is_moving(&self, now: Instant) -> bool {
-        self.movements.borrow().is_moving(now)
+        self.movements.borrow().is_moving(now) || self.arrivals.is_moving(now)
     }
 
     /// Arranges every widget within a window of this size. Hides those that
     /// their parents leave out.
     pub fn layout(&mut self, size: Size, text: &mut TextSystem) {
+        self.arrivals.end_arrived(self.now);
         let root = self.layout_widget(ROOT, size, text);
         self.node_mut(ROOT).rect = root.area();
         self.resolve(ROOT);
@@ -704,7 +791,7 @@ impl Tree {
         self.hide(id);
         let node = self.node_mut(id);
         node.shown = true;
-        node.clips_children = false;
+        (node.clips_children, node.cut) = (false, None);
         let mut widget = node.widget.take().expect("widget is not busy");
         let mut ctx = LayoutCtx {
             tree: self,
@@ -758,6 +845,10 @@ impl Tree {
             let rect = &mut self.node_mut(child).rect;
             rect.x += x;
             rect.y += y;
+            if let Some(cut) = &mut self.node_mut(child).cut {
+                cut.x += x;
+                cut.y += y;
+            }
             self.resolve(child);
         }
     }
@@ -768,7 +859,7 @@ impl Tree {
     /// beside this area.
     pub fn paint(&self, scene: &mut Scene) -> Option<Rect> {
         let mut caret = None;
-        self.paint_widget(ROOT, scene, &mut caret);
+        self.paint_widget(ROOT, [0.0; 2], scene, &mut caret);
         if let Some((owner, area)) = self.popup {
             let mut ctx = self.paint_ctx(owner, area, &mut caret);
             self.widget(owner).paint_popup(&mut ctx, scene);
@@ -796,25 +887,51 @@ impl Tree {
             motion: self.motion,
             now: self.now,
             movements: &self.movements,
+            arrivals: &self.arrivals,
             caret,
         }
     }
 
-    fn paint_widget(&self, id: WidgetId, scene: &mut Scene, caret: &mut Option<Rect>) {
-        let mut ctx = self.paint_ctx(id, self.rect(id), caret);
+    /// `carried` is how far what holds the widget is drawn from its place.
+    fn paint_widget(
+        &self,
+        id: WidgetId,
+        carried: [f32; 2],
+        scene: &mut Scene,
+        caret: &mut Option<Rect>,
+    ) {
+        let [x, y] = self.arrivals.offset(id, self.now);
+        let offset = [carried[0] + x, carried[1] + y];
+        let mut rect = self.rect(id);
+        (rect.x, rect.y) = (rect.x + offset[0], rect.y + offset[1]);
+        let opacity = self.arrivals.opacity(id, self.now);
+        if opacity < 1.0 {
+            scene.push_opacity(opacity);
+        }
+        let cut = self.node(id).cut;
+        if let Some(cut) = cut {
+            scene.push_clip(cut);
+        }
+        let mut ctx = self.paint_ctx(id, rect, caret);
         self.widget(id).paint(&mut ctx, scene);
         let clips = self.clips_children(id);
         if clips {
-            scene.push_clip(self.rect(id));
+            scene.push_clip(rect);
         }
         for child in self.shown_children(id) {
-            self.paint_widget(child, scene, caret);
+            self.paint_widget(child, offset, scene, caret);
         }
         if clips {
             scene.pop_clip();
         }
-        let mut ctx = self.paint_ctx(id, self.rect(id), caret);
+        let mut ctx = self.paint_ctx(id, rect, caret);
         self.widget(id).paint_over(&mut ctx, scene);
+        if cut.is_some() {
+            scene.pop_clip();
+        }
+        if opacity < 1.0 {
+            scene.pop_opacity();
+        }
     }
 
     /// The pointer's shape: that of the widget being dragged, or else of the one under the
@@ -847,7 +964,94 @@ impl Tree {
         if self.popup.is_some() || self.is_dragging() {
             return None;
         }
-        self.widget(self.hovered?).help()
+        let widget = self.widget(self.hovered?);
+        let mut help = widget.help()?;
+        if self.scrolling.on && widget.mentions_scrolling() {
+            let about = format!("{} Scroll to turn it.", help.about);
+            help.about = about.trim_start().to_owned().into();
+        }
+        Some(help)
+    }
+
+    /// Whether scrolling over a dial, a slider or a number turns it. It does not unless
+    /// this says so.
+    pub fn set_scroll_turns(&mut self, on: bool) {
+        self.scrolling.on = on;
+    }
+
+    /// Where the scrolling that comes next is from.
+    pub fn set_scroll_source(&mut self, source: ScrollSource) {
+        self.scrolling.source = source;
+    }
+
+    /// The time of the input that comes next, in place of the real time.
+    pub fn set_clock(&mut self, now: Instant) {
+        self.clock = Some(now);
+    }
+
+    fn clock(&self) -> Instant {
+        self.clock.unwrap_or_else(Instant::now)
+    }
+
+    /// Turns what is scrolled over, if this scrolling is for that. Returns whether it was,
+    /// so that nothing else must scroll.
+    fn scroll_turns(
+        &mut self,
+        target: Option<WidgetId>,
+        delta: [f32; 2],
+        outcome: &mut Outcome,
+    ) -> bool {
+        // Fingers that touch without moving yet say nothing.
+        if delta == [0.0; 2] {
+            return false;
+        }
+        let now = self.clock();
+        if self.scrolling.begins(now) {
+            let free = self.popup.is_none() && !self.is_dragging();
+            let claimed = target
+                .filter(|id| free && self.scrolling.claims(*id, delta, now))
+                .and_then(|id| {
+                    let control = self.turn(id).filter(|control| control.can_turn())?;
+                    Some((id, control.place()))
+                });
+            self.scrolling.start(claimed, now);
+        }
+        let Some((id, place)) = self.scrolling.turning(now) else {
+            return false;
+        };
+        let up = self.scrolling.upward(delta);
+        let source = self.scrolling.source;
+        outcome.used = true;
+        // It may have gone, such as when a key changes what shows.
+        if !self.is_shown(id) {
+            return true;
+        }
+        let Some(control) = self.turn(id) else {
+            return true;
+        };
+        let (action, wanted) = match source.kind {
+            ScrollKind::Wheel if up != 0.0 => {
+                let action = control.notch(up > 0.0, source.fine);
+                (action, control.place())
+            }
+            ScrollKind::Fingers => {
+                // Carries on from where it was asked to be, so that small moves add up,
+                // unless something else has moved it.
+                let wanted = place.asked(control.turns_from()) + source.part(up);
+                let wanted = wanted.clamp(0.0, 1.0);
+                (control.turn_to(wanted), wanted)
+            }
+            // A glide never turns anything.
+            _ => return true,
+        };
+        let left = control.place();
+        self.scrolling.left(wanted, left);
+        if let Some(action) = action {
+            outcome.actions.push((id, action));
+            outcome.turned = Some(id);
+            outcome.redraw = true;
+        }
+        true
     }
 
     /// Says something short beside a widget for 3 seconds, or until the next key or click.
@@ -938,7 +1142,8 @@ impl Tree {
     }
 
     fn hit_test_within(&self, id: WidgetId, point: [f32; 2]) -> Option<WidgetId> {
-        if !self.rect(id).contains(point) {
+        let cut = self.node(id).cut;
+        if !self.rect(id).contains(point) || cut.is_some_and(|cut| !cut.contains(point)) {
             return None;
         }
         self.hit_test_children(id, point)
@@ -966,6 +1171,7 @@ impl Tree {
         }
         match event {
             Event::PointerDown { .. } | Event::SecondaryDown { .. } | Event::KeyDown { .. } => {
+                self.scrolling.interrupt();
                 outcome.redraw |= self.help.close(self.hovered) | self.help.forget_result();
             }
             Event::Scroll { .. } | Event::Zoom { .. } => {
@@ -979,6 +1185,8 @@ impl Tree {
                 let hit = self.hit_test(point);
                 outcome.redraw |= self.hovered != hit;
                 self.hovered = hit;
+                let now = self.clock();
+                self.scrolling.pointed(hit, point, now);
                 self.send(self.captured.or(hit), event, services, &mut outcome);
             }
             Event::PointerLeave => {
@@ -1013,8 +1221,14 @@ impl Tree {
                 self.cancel_pointer(services, &mut outcome);
                 self.tell_popup(told, event, services, &mut outcome);
             }
-            Event::Scroll { point, .. } | Event::Zoom { point, .. } => {
+            Event::Scroll { point, delta } => {
                 // During a drag, only what is dragged knows if it may move.
+                let target = self.captured.or_else(|| self.hit_test(point));
+                if !self.scroll_turns(target, delta, &mut outcome) {
+                    self.send(target, event, services, &mut outcome);
+                }
+            }
+            Event::Zoom { point, .. } => {
                 let target = self.captured.or_else(|| self.hit_test(point));
                 self.send(target, event, services, &mut outcome);
             }
@@ -1133,7 +1347,9 @@ impl Tree {
 
     fn move_focus(&mut self, back: bool, services: &mut Services, outcome: &mut Outcome) {
         let mut order = Vec::new();
-        self.collect(ROOT, &mut order);
+        // Another window is not covered by it.
+        let within = self.tab_within.filter(|_| self.front == 0.0);
+        self.collect(within.unwrap_or(ROOT), &mut order);
         // Everything is counted, because the place may be a hidden widget.
         let index = |id| order.iter().position(|other| *other == id).unwrap_or(0);
         let (before, after) = match self.focused.map(Place::At).or(self.place) {
@@ -1332,6 +1548,12 @@ impl LayoutCtx<'_> {
         size
     }
 
+    /// Shows only what of a child is inside this area, measured from this widget's top
+    /// left corner, and lets only that be pressed. Call it in every layout that wants it.
+    pub fn cut_child(&mut self, child: WidgetId, area: Rect) {
+        self.tree.node_mut(child).cut = Some(area);
+    }
+
     /// Positions a child, measured from this widget's top left corner.
     ///
     /// # Panics
@@ -1424,6 +1646,7 @@ pub struct PaintCtx<'a> {
     motion: Motion,
     now: Instant,
     movements: &'a RefCell<Movements>,
+    arrivals: &'a Arrivals,
     caret: &'a mut Option<Rect>,
 }
 
@@ -1456,6 +1679,11 @@ impl PaintCtx<'_> {
     /// Whether that widget shows a focus ring. It can be another one.
     pub fn shows_ring_on(&self, id: WidgetId) -> bool {
         self.ring && self.keyboard == Some(id)
+    }
+
+    /// How far from its place that widget is drawn, for what this one draws beside it.
+    pub fn offset_of(&self, id: WidgetId) -> [f32; 2] {
+        self.arrivals.offset(id, self.now)
     }
 
     /// Where every colour comes from. Ask each time, because it can change.
@@ -1513,6 +1741,7 @@ impl PaintCtx<'_> {
             motion: self.motion,
             now: self.now,
             movements: self.movements,
+            arrivals: self.arrivals,
         }
     }
 
@@ -1566,6 +1795,85 @@ mod tests {
         let mut f = Fixture::new();
         let ids = ["One", "Two", "Three"].map(|label| f.add(Button::new(label)));
         (f, ids)
+    }
+
+    /// Where the fills of this colour are drawn.
+    fn fills(f: &Fixture, colour: fq_gfx::Color) -> Vec<Rect> {
+        let items = f.painted().into_iter();
+        let fills = items.filter_map(|item| match item {
+            fq_gfx::Primitive::Quad { rect, fill, .. } if fill == colour => Some(rect),
+            _ => None,
+        });
+        fills.collect()
+    }
+
+    /// A button in a window that moves, and what colour it is filled with.
+    fn gliding(motion: Motion) -> (Fixture, WidgetId, Instant, fq_gfx::Color) {
+        let mut f = Fixture::new();
+        let id = f.add(Button::new("One"));
+        let start = Instant::now();
+        f.tree.set_motion(motion);
+        f.tree.set_time(start);
+        (f, id, start, Theme::default().control())
+    }
+
+    #[test]
+    fn a_widget_can_be_drawn_on_the_way_to_its_place() {
+        let (mut f, id, start, colour) = gliding(Motion::Full);
+        let place = f.tree.rect(id);
+        f.tree.glide_from(id, [0.0, 100.0]);
+        assert_eq!(fills(&f, colour)[0].y, place.y + 100.0);
+        // It is used where it ends up.
+        assert_eq!(f.tree.rect(id), place);
+        assert!(f.tree.is_moving(start));
+        f.tree.set_time(start + motion::REFLOW / 2);
+        assert_eq!(fills(&f, colour)[0].y, place.y + 12.5);
+        f.tree.set_time(start + motion::REFLOW);
+        assert_eq!(fills(&f, colour)[0].y, place.y);
+        assert!(!f.tree.is_moving(start + motion::REFLOW));
+    }
+
+    #[test]
+    fn only_full_motion_slides_but_a_fade_stays() {
+        for motion in [Motion::Off, Motion::FadesOnly] {
+            let (mut f, id, start, colour) = gliding(motion);
+            let place = f.tree.rect(id);
+            f.tree.glide_from(id, [0.0, 100.0]);
+            assert_eq!(fills(&f, colour), [place]);
+            assert!(!f.tree.is_moving(start));
+            f.tree.fade_in(id);
+            assert_eq!(f.tree.is_moving(start), motion == Motion::FadesOnly);
+        }
+    }
+
+    #[test]
+    fn a_new_widget_fades_in() {
+        let (mut f, id, start, colour) = gliding(Motion::Full);
+        f.tree.fade_in(id);
+        assert!(fills(&f, colour).is_empty(), "still clear");
+        f.tree.set_time(start + motion::REFLOW / 2);
+        assert_eq!(fills(&f, colour.with_opacity(0.875)).len(), 1);
+        f.tree.set_time(start + motion::REFLOW);
+        assert_eq!(fills(&f, colour).len(), 1);
+        assert!(!f.tree.is_moving(start + motion::REFLOW));
+    }
+
+    #[test]
+    fn a_fade_can_be_ended_early() {
+        let (mut f, id, start, colour) = gliding(Motion::Full);
+        f.tree.fade_in(id);
+        f.tree.end_fade(id);
+        assert_eq!(fills(&f, colour).len(), 1);
+        assert!(!f.tree.is_moving(start));
+    }
+
+    #[test]
+    fn a_change_of_motion_ends_a_glide() {
+        let (mut f, id, start, colour) = gliding(Motion::Full);
+        f.tree.glide_from(id, [40.0, 0.0]);
+        f.tree.set_motion(Motion::Off);
+        assert_eq!(fills(&f, colour), [f.tree.rect(id)]);
+        assert!(!f.tree.is_moving(start));
     }
 
     #[test]
@@ -2198,6 +2506,21 @@ mod tests {
             hide(&mut f, outer, &[]);
             assert!(!f.tree.is_dragging());
         }
+    }
+
+    #[test]
+    fn a_widget_is_seen_where_its_parents_show_it() {
+        let (mut f, [outer, child, grandchild]) = nested_panels();
+        let all = f.tree.rect(grandchild);
+        assert!(!all.is_empty());
+        assert_eq!(f.tree.seen(grandchild), all);
+        hide(&mut f, outer, &[child]);
+        assert!(f.tree.seen(grandchild).is_empty());
+        hide(&mut f, outer, &[]);
+        assert_eq!(f.tree.seen(grandchild), all);
+        f.tree.node_mut(child).clips_children = true;
+        f.tree.node_mut(child).rect.w = all.x - f.tree.rect(child).x + 1.0;
+        assert_eq!(f.tree.seen(grandchild), Rect { w: 1.0, ..all });
     }
 
     #[test]

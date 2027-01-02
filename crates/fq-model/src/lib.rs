@@ -10,7 +10,9 @@ mod arrange;
 mod arrange_sound;
 mod change_key;
 mod chord;
+mod chord_name;
 mod clip;
+mod details;
 mod effect;
 mod find_key;
 mod history;
@@ -25,13 +27,14 @@ mod recorded;
 mod sorted;
 mod sound;
 mod sound_clip;
+mod sound_note;
 mod swing;
 mod timing;
 mod track;
 pub mod words;
 mod zone;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
@@ -42,7 +45,9 @@ pub use arrange::{Placed, What};
 pub use arrange_sound::{PlacedSound, WhatSound};
 pub use change_key::{OutOfRange, change_key, semitones};
 pub use chord::{Chord, ChordKind, Spread, Voicing};
+pub use chord_name::played_name;
 pub use clip::{Clip, ClipId, ClipTimes, LoopRange, Pass};
+pub use details::{Cover, Details, MOST_CHARACTERS};
 pub use effect::Effect;
 pub use find_key::{LikelyKey, likely_keys};
 pub use history::{History, StepId};
@@ -56,6 +61,7 @@ pub use play::{Chords, Play, Player, follows, white_key};
 pub use recorded::{Recorded, Recording};
 pub use sound::{ControlId, DeviceId, PresetId, Sound};
 pub use sound_clip::{SoundClip, SoundTimes};
+pub use sound_note::SoundNote;
 pub use swing::Swing;
 pub use timing::{Timing, quantised, quantised_among};
 pub use track::{Instrument, Track, TrackId, TrackInfo};
@@ -161,10 +167,15 @@ pub enum Command {
     SetSwing(Swing),
     /// The key of the song, or none.
     SetKey(Option<Key>),
+    /// Says where a sound came from and what its licence is. An empty note takes it away.
+    /// The name is the file's in `media/`.
+    SetSoundNote(String, SoundNote),
     /// Gives a clip a key of its own, which can be none, or has it follow the song again.
     SetPartKey(ClipId, Option<Option<Key>>),
     /// Changes the volume of the whole song, in decibels. The limits are those of a track.
     SetMainVolume(f32),
+    /// Replaces the title, artist, album, year and cover that exported files carry.
+    SetDetails(Box<Details>),
     SetLoop(LoopRange),
     /// Adds an effect before the one at this place, or puts back one that was removed, with
     /// everything in it. A place past the end means last. The id comes from
@@ -230,6 +241,8 @@ pub enum EditError {
     BadTrack,
     /// The volume of the whole song is not allowed.
     BadVolume,
+    /// A title, artist, album, year or cover that a song cannot have.
+    BadDetails,
     /// The type of an instrument or effect is empty, longer than [`Track::MOST_KIND`], or
     /// has control characters.
     BadDevice,
@@ -275,6 +288,8 @@ pub enum EditError {
     BadZone,
     /// An instrument has no recordings, too many, or one that is not allowed.
     BadRecording,
+    /// A note about a sound is too long, has a line break, or there are too many.
+    BadSoundNote,
     /// The song already has [`Song::MOST_SOUND`], or [`Song::MOST_TIMELINE_SOUND`].
     TooMuchSound,
     /// The song already has [`Song::MOST_SOUND_FILES`].
@@ -309,6 +324,7 @@ impl fmt::Display for EditError {
             Self::LastTrack => "a song needs at least one track",
             Self::BadTrack => "a track cannot have that name, colour, volume or pan",
             Self::BadVolume => "a song cannot have that volume",
+            Self::BadDetails => "a song cannot have those details",
             Self::BadDevice => "an instrument or effect cannot be of that type",
             Self::TooManyEffects => "the track has no room for more effects",
             Self::TooManyEchoesAndReverbs => "the song has no room for more echoes and reverbs",
@@ -337,6 +353,7 @@ impl fmt::Display for EditError {
             Self::Locked => "it is locked",
             Self::MissingPad => "that pad no longer exists",
             Self::BadPad => "a pad cannot be like that there",
+            Self::BadSoundNote => "that cannot be written beside a sound",
             Self::NoteTaken => "another pad has that note",
             Self::TooManyPads => "there is no room for more pads",
         })
@@ -352,6 +369,7 @@ pub struct Song {
     swing: Swing,
     key: Option<Key>,
     main_volume_db: f32,
+    details: Details,
     loop_range: LoopRange,
     /// Shared, so that a copy of the song costs little.
     words: Arc<Vec<WordLine>>,
@@ -365,6 +383,8 @@ pub struct Song {
     next_note: u64,
     next_device: u64,
     next_pad: u64,
+    /// By the file's name in `media/`.
+    sound_notes: BTreeMap<String, SoundNote>,
 }
 
 /// Compares what the songs contain. The next free ids are only bookkeeping, and
@@ -375,8 +395,10 @@ impl PartialEq for Song {
             && self.swing == other.swing
             && self.key == other.key
             && self.main_volume_db == other.main_volume_db
+            && self.details == other.details
             && self.loop_range == other.loop_range
             && self.tracks == other.tracks
+            && self.sound_notes == other.sound_notes
             && self.words == other.words
     }
 }
@@ -392,6 +414,7 @@ impl Default for Song {
             tempo: Tempo::new(120.0).expect("120 is within the range of a tempo"),
             swing: Swing::STRAIGHT,
             main_volume_db: 0.0,
+            details: Details::default(),
             loop_range: LoopRange {
                 start: 0,
                 length,
@@ -405,6 +428,7 @@ impl Default for Song {
             next_note: 0,
             next_device: 1,
             next_pad: 0,
+            sound_notes: BTreeMap::new(),
         }
     }
 }
@@ -468,6 +492,11 @@ impl Song {
         self.main_volume_db
     }
 
+    /// What exported files say about the song.
+    pub fn details(&self) -> &Details {
+        &self.details
+    }
+
     /// The words of the song, in the order that they are read.
     pub fn words(&self) -> &[WordLine] {
         &self.words
@@ -484,6 +513,7 @@ impl Song {
         own.unwrap_or(self.key)
     }
 
+    /// The part that repeats while the song plays.
     pub fn loop_range(&self) -> LoopRange {
         self.loop_range
     }
@@ -806,6 +836,7 @@ impl Song {
             Command::SetTiming(clip, timing) => self.set_timing(clip, timing)?,
             Command::SetKey(key) => Command::SetKey(std::mem::replace(&mut self.key, key)),
             Command::SetPartKey(clip, key) => self.set_part_key(clip, key)?,
+            Command::SetSoundNote(file, note) => self.set_sound_note(file, note)?,
             Command::SetTempo(tempo) => {
                 Command::SetTempo(std::mem::replace(&mut self.tempo, tempo))
             }
@@ -813,6 +844,13 @@ impl Song {
             Command::SetMainVolume(volume_db) => {
                 let new = track::checked_volume(volume_db).ok_or(EditError::BadVolume)?;
                 Command::SetMainVolume(std::mem::replace(&mut self.main_volume_db, new))
+            }
+            Command::SetDetails(details) => {
+                if !details.is_allowed() {
+                    return Err(EditError::BadDetails);
+                }
+                let old = std::mem::replace(&mut self.details, *details);
+                Command::SetDetails(Box::new(old))
             }
             Command::SetLoop(range) => {
                 if !range.is_allowed() {
@@ -2237,7 +2275,7 @@ pub(crate) mod tests {
                 Command::SetInstrument(id, new, Box::new(instrument))
             }
             40..=42 => {
-                let kind = MoveKind::ALL[below(3) as usize];
+                let kind = MoveKind::ALL[below(5) as usize];
                 let start = below(8) as i64;
                 // Some are refused.
                 let moves = (0..below(4))
@@ -2247,7 +2285,7 @@ pub(crate) mod tests {
             }
             46 => Command::SwitchNote(some, below(2) == 0),
             43..=45 => {
-                let kind = NoteMoveKind::ALL[below(3) as usize];
+                let kind = NoteMoveKind::ALL[below(4) as usize];
                 // Some are refused.
                 let points = (0..below(4) as i64).map(|i| (i, below(103) as i16 - 1));
                 Command::SetNoteMoves(some, kind, points.collect())
@@ -2257,7 +2295,7 @@ pub(crate) mod tests {
                 Command::AddMovingNote(clip, song.new_note_id(), new, Box::new(moves))
             }
             48 | 49 => {
-                let grid = GridSize::ALL[below(9) as usize];
+                let grid = GridSize::ALL[below(GridSize::ALL.len() as u64) as usize];
                 // Some are refused.
                 let strength = [0, 50, 75, 100][below(4) as usize];
                 let timing = (below(4) > 0).then_some(Timing { grid, strength });

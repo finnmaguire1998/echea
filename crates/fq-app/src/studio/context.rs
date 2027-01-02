@@ -2,6 +2,7 @@
 //! effect or a sound. Opening it never changes the song. Each item does what its button or
 //! shortcut does.
 
+use crate::part_export::Held;
 use std::borrow::Cow;
 
 use fq_devices::drum_kit;
@@ -15,13 +16,14 @@ use fq_ui::{
     tree::WidgetId,
 };
 
-use super::in_key::PlayMode;
-use super::*;
+use super::{dials::Dial, in_key::PlayMode, played_by::Pick, *};
 use crate::{
+    dial_value,
     effect_row::{self, Request as AskedOfRow},
     instruments::{Item as Sound, Request as AskedOfPanel},
+    knobs::Kind,
     knobs::Target,
-    piano_roll::{ChordChange, Pointed},
+    piano_roll::{ChordChange, Pointed, RowChoice},
     track_list::{self, Choice, INSTRUMENTS, TrackPointed},
 };
 
@@ -45,11 +47,18 @@ pub(super) enum Subject {
     Effect(DeviceId),
     /// A sound in the Instruments panel.
     Sound(Sound),
+    /// The name of a drum row on the step grid.
+    Row {
+        clip: ClipId,
+        pitch: u8,
+    },
     /// Keys suggested for the song. With a way to play, that starts once one is chosen.
     Keys(Option<PlayMode>),
     /// The notes of a chord, by their names.
     Chord(Vec<NoteId>),
     /// Notes, or with `steps` the hits of the step grid.
+    /// The keyboards that can play a track.
+    PlayedBy(TrackId),
     /// A dial or a slider, which a knob can be linked to. `place` is that of its track, if
     /// it is about one.
     Knob {
@@ -57,6 +66,7 @@ pub(super) enum Subject {
         target: Target,
         place: Option<usize>,
     },
+    /// Notes, or with `steps` the hits of the step grid.
     Notes {
         clip: ClipId,
         ids: Vec<NoteId>,
@@ -67,9 +77,11 @@ pub(super) enum Subject {
 }
 
 /// What an item does.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Does {
     OpenNotes,
+    /// A sound file of the track, or of the chosen parts of one.
+    ExportPart,
     Clips(NoteAction),
     Split,
     Lock,
@@ -85,6 +97,7 @@ enum Does {
     Change(Choice),
     Notes(NoteAction),
     CutInTwo,
+    Row(RowChoice),
     Effect(effect_row::Choice),
     PasteEffect,
     HearSound,
@@ -99,6 +112,16 @@ enum Does {
     Chord(ChordChange),
     ConnectKnob,
     DisconnectKnob,
+    CopyValue,
+    PasteValue,
+    UsualValue,
+    KnobKind(Kind),
+    /// A heading, which does nothing.
+    Heading,
+    /// Opens the menu of keyboards.
+    ChooseKeyboard,
+    /// An item of that menu. `None` for a name, which picks nothing.
+    Keyboard(Option<Pick>),
 }
 
 #[derive(Default)]
@@ -196,6 +219,15 @@ impl Items {
 }
 
 impl Context {
+    /// The menu of keyboards for a track has just opened.
+    pub fn open_keyboards(&mut self, track: TrackId, picks: Vec<Option<Pick>>) {
+        let does = picks.into_iter().map(Does::Keyboard).collect();
+        self.open = Some((Subject::PlayedBy(track), does));
+        self.knob = None;
+        self.to_menu = true;
+        self.by_key = false;
+    }
+
     /// Whether the menu of a sound is open.
     pub fn is_about_a_sound(&self) -> bool {
         matches!(self.open, Some((Subject::Sound(_), _)))
@@ -210,6 +242,9 @@ impl<O: Output> Studio<O> {
             shift: true,
             ..Modifiers::default()
         };
+        if matches!(event, Event::KeyDown { key: Key::F10, modifiers, .. } if *modifiers == shift) {
+            return self.open_row_menu_by_key(text);
+        }
         let list = self.instruments.sound_list();
         if !matches!(event, Event::KeyDown { key: Key::Enter, modifiers, .. } if *modifiers == shift)
             || self.tree.focused() != Some(list)
@@ -221,6 +256,18 @@ impl<O: Output> Studio<O> {
         let opened = self.open_context([area.x + x, area.y + y], true, text);
         self.context.by_key = opened;
         opened
+    }
+
+    /// Opens the menu of the drum row that the keyboard is on, beside its name.
+    fn open_row_menu_by_key(&mut self, text: &mut TextSystem) -> bool {
+        if self.tree.focused() != Some(self.ids.roll) {
+            return false;
+        }
+        let area = self.tree.rect(self.ids.roll);
+        let Some([x, y]) = self.roll().point_at_own_row(Size::new(area.w, area.h)) else {
+            return false;
+        };
+        self.open_context([area.x + x, area.y + y], true, text)
     }
 
     /// Opens the menu of what was right-clicked, at the pointer, and returns whether it did.
@@ -241,6 +288,7 @@ impl<O: Output> Studio<O> {
             .clicked
             .take()
             .or_else(|| self.clicked_note())
+            .or_else(|| self.clicked_row())
             .or_else(|| {
                 self.instruments
                     .take_pointed(&mut self.tree)
@@ -315,6 +363,14 @@ impl<O: Output> Studio<O> {
         })
     }
 
+    fn clicked_row(&mut self) -> Option<Subject> {
+        let pitch = self.roll().take_pointed_row()?;
+        Some(Subject::Row {
+            clip: self.tracks.clip?,
+            pitch,
+        })
+    }
+
     /// The dial or slider under the pointer.
     fn clicked_knob(&mut self, point: [f32; 2]) -> Option<Subject> {
         let widget = self.tree.hit_test(point)?;
@@ -386,6 +442,8 @@ impl<O: Output> Studio<O> {
                 let action = Some(ActionId::LoopClip);
                 menu.add("Loop this clip", Does::Loop, action, true);
                 menu.line();
+                menu.add("Export as a sound file…", Does::ExportPart, None, true);
+                menu.line();
                 menu.clip("Delete", NoteAction::Delete);
                 menu.line();
                 let locked = self.all_locked(&self.clips_of_menu(subject));
@@ -437,6 +495,7 @@ impl<O: Output> Studio<O> {
                 item(&mut menu, Choice::Duplicate, "Duplicate track");
                 let empty = "Duplicate without clips";
                 item(&mut menu, Choice::DuplicateEmpty, empty);
+                menu.add("Export as a sound file…", Does::ExportPart, None, true);
                 menu.line();
                 let mute = if muted { "Unmute" } else { "Mute" };
                 menu.add(mute, Does::Mute, Some(ActionId::MuteTrack), true);
@@ -450,6 +509,8 @@ impl<O: Output> Studio<O> {
                 item(&mut menu, Choice::Down, "Move down");
                 menu.line();
                 item(&mut menu, Choice::Delete, "Delete");
+                menu.line();
+                menu.add("Played by…", Does::ChooseKeyboard, None, true);
             }
             Subject::Effect(id) => {
                 let ids = self.effect_ids();
@@ -500,6 +561,17 @@ impl<O: Output> Studio<O> {
                     }
                 }
             }
+            Subject::Row { pitch, .. } => {
+                let roll = self.roll();
+                for choice in RowChoice::ALL {
+                    if matches!(choice, RowChoice::Fill(2) | RowChoice::Clear) {
+                        menu.line();
+                    }
+                    let can = roll.can_change_row(pitch, choice);
+                    let action = Some(ActionId::Note(NoteAction::Row(choice)));
+                    menu.add(choice.name(), Does::Row(choice), action, can);
+                }
+            }
             Subject::Chord(ref ids) => {
                 if let Some(found) = self.roll().chord_of(ids) {
                     for kind in ChordKind::ALL {
@@ -547,13 +619,52 @@ impl<O: Output> Studio<O> {
                     }
                 }
             }
-            Subject::Knob { ref target, .. } => {
+            Subject::Knob {
+                widget,
+                ref target,
+                place,
+            } => {
+                let dial = Dial {
+                    widget,
+                    target: target.clone(),
+                    place,
+                };
+                let copy = Some(ActionId::Note(NoteAction::Copy));
+                menu.add("Copy", Does::CopyValue, copy, true);
+                let paste = self.value_to_paste(&dial);
+                let action = Some(ActionId::Note(NoteAction::Paste));
+                menu.add("Paste", Does::PasteValue, action, paste.is_ok());
+                // Says why Paste is faint, if there is something that could have gone.
+                if let Err(why) = paste
+                    && why != dial_value::NOTHING
+                {
+                    menu.add(why, Does::PasteValue, None, false);
+                }
+                let usual = self.tree.turn(widget).and_then(|turn| turn.usual());
+                let action = Some(ActionId::UsualValue);
+                menu.add(
+                    "Back to the usual value",
+                    Does::UsualValue,
+                    action,
+                    usual.is_some(),
+                );
+                menu.line();
                 let linked = self.is_knob_linked(target);
                 let action = Some(ActionId::ConnectKnob);
                 menu.add("Connect a knob", Does::ConnectKnob, action, true);
                 let action = Some(ActionId::DisconnectKnob);
                 menu.add("Disconnect knob", Does::DisconnectKnob, action, linked);
+                if let Some(seen) = self.knob_kind(target) {
+                    menu.line();
+                    menu.add("Kind of knob", Does::Heading, None, false);
+                    for kind in Kind::CHOICES {
+                        menu.add(kind.name(), Does::KnobKind(kind), None, true);
+                        menu.tick(kind == seen);
+                    }
+                }
             }
+            // It is put together where it opens.
+            Subject::PlayedBy(_) => {}
             Subject::Notes { under, steps, .. } => {
                 let roll = self.roll();
                 let can = |action| roll.can(action);
@@ -628,7 +739,7 @@ impl<O: Output> Studio<O> {
             self.focus(widget, text);
         } else if matches!(
             subject,
-            Subject::Notes { .. } | Subject::Keys(_) | Subject::Chord(_)
+            Subject::Notes { .. } | Subject::Row { .. } | Subject::Keys(_) | Subject::Chord(_)
         ) {
             self.focus(self.ids.roll, text);
         } else if matches!(subject, Subject::Sound(_)) && self.context.by_key {
@@ -649,6 +760,12 @@ impl<O: Output> Studio<O> {
                 let chosen = self.tracks.list.timeline().selection();
                 if chosen.contains(&under) {
                     ids = chosen;
+                }
+                if does == Does::ExportPart {
+                    // Those of the track that was clicked, notes or sound.
+                    let track = self.song().track_of(under);
+                    ids.retain(|id| self.song().track_of(*id) == track);
+                    return self.export_part(Held::Parts(ids));
                 }
                 ids.retain(|id| self.song().track_of(*id).is_some());
                 let Some(&first) = ids.first() else { return };
@@ -683,6 +800,11 @@ impl<O: Output> Studio<O> {
                     _ => {}
                 }
             }
+            Subject::PlayedBy(track) => {
+                if let Does::Keyboard(Some(pick)) = does {
+                    self.pick_keyboard(track, pick);
+                }
+            }
             Subject::Below => match does {
                 Does::AddTrack(kind) => {
                     self.change_tracks(track_list::Request::Add(kind), None, text)
@@ -691,6 +813,9 @@ impl<O: Output> Studio<O> {
                 Does::AddPlayed => self.change_tracks(track_list::Request::AddPlayed, None, text),
                 _ => {}
             },
+            Subject::Track(id) if does == Does::ExportPart => {
+                self.export_part(Held::Track(id));
+            }
             Subject::Track(id) => {
                 let Some(place) = self.place_of_track(id) else {
                     return;
@@ -703,6 +828,7 @@ impl<O: Output> Studio<O> {
                     Does::Change(choice) => {
                         self.change_order(id, place, choice, text);
                     }
+                    Does::ChooseKeyboard => self.open_played_by(id),
                     _ => {}
                 }
             }
@@ -740,11 +866,34 @@ impl<O: Output> Studio<O> {
                 Does::UsualForNewTracks => self.choose_new_sound(None),
                 _ => {}
             },
-            Subject::Knob { target, .. } => match does {
-                Does::ConnectKnob => self.connect_knob(target),
-                Does::DisconnectKnob => self.disconnect_knob(&target),
-                _ => {}
-            },
+            Subject::Knob {
+                widget,
+                target,
+                place,
+            } => {
+                let dial = Dial {
+                    widget,
+                    target,
+                    place,
+                };
+                match does {
+                    Does::ConnectKnob => self.connect_knob(dial.target),
+                    Does::DisconnectKnob => self.disconnect_knob(&dial.target),
+                    Does::CopyValue => self.copy_value(&dial),
+                    Does::PasteValue => self.paste_value(&dial),
+                    Does::UsualValue => self.back_to_usual(&dial),
+                    Does::KnobKind(kind) => self.choose_kind(&dial.target, kind),
+                    _ => {}
+                }
+            }
+            Subject::Row { clip, pitch } => {
+                if let Does::Row(choice) = does
+                    && self.tracks.clip == Some(clip)
+                {
+                    self.roll().change_row(pitch, choice);
+                    self.edit_notes();
+                }
+            }
             Subject::Notes {
                 clip,
                 ids,

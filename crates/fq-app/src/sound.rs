@@ -3,22 +3,27 @@
 //! The song and the wish to play belong to the interface. This sends them to the
 //! engine, and sends them again if the engine could not take them the first time.
 
+use crate::studio::Only;
 use std::collections::{BTreeSet, VecDeque};
 use std::ops::RangeInclusive;
+use std::sync::Arc;
+use std::sync::PoisonError;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use fq_compiler::{
-    Band, Fault, FilePlay, FileStart, Playback, Sounds, TrackError, playback_with_workers,
+    Band, Fault, FilePlay, FileStart, Playback, Sounds, TrackError, TrackPedals,
+    playback_with_workers,
 };
 use fq_devices::{presets::PresetId, silent::Silent};
 use fq_engine::{
     device::{Device, DeviceKind},
-    live::{LiveKeeper, LiveSender, live_queue},
+    live::LiveKeeper,
     meter::{Peak, Piece, Reading},
     phrase::Phrase,
     player::{LiveAction, LiveKey, LiveNote, Place, Played},
     sample::free_unused,
+    scope::Scope,
     workers::Alone,
 };
 use fq_model::{Command, ControlId, DeviceId, Effect, PadId, Song, Track, TrackId};
@@ -26,14 +31,16 @@ use fq_platform::audio::{AudioError, AudioEvent, RateChange, StreamConfig, Strea
 use fq_platform::audio_group::AudioGroup;
 use fq_platform::clock::now_nanos;
 use fq_platform::control::{ControlEvent, MakeRender, OutputControl};
+use fq_platform::midi::MidiSourceId;
 use fq_platform::outputs::OutputId;
-use fq_time::{Tempo, bar_start};
+use fq_time::{TICKS_PER_QUARTER, Tempo, bar_start};
 
 use crate::{
     click_file::Clicks,
     crew::Crew,
     effect_row::plays,
     midi::MIDI_KEYS,
+    routing::{self, Router, Rule, Shared, Table},
     steadiness::{self, Gaps},
 };
 
@@ -84,6 +91,7 @@ pub mod fragile {
 
     use fq_engine::device::{Device, DeviceDescriptor, ProcessConfig, ProcessContext, Tail};
     use fq_engine::sample::{Recordings, Runs, Sample};
+    use fq_engine::scope::Scope;
     use fq_model::{Track, TrackId};
 
     thread_local! {
@@ -130,6 +138,10 @@ pub mod fragile {
 
         fn set_runs(&mut self, runs: Option<Runs>) {
             self.1.set_runs(runs);
+        }
+
+        fn scope(&self) -> Option<Arc<Scope>> {
+            self.1.scope()
         }
     }
 
@@ -225,6 +237,13 @@ pub struct Sound<O> {
     /// How many ticks to count before the song starts, or 0 once that is over. See
     /// [`count_left`](Self::count_left).
     count: i64,
+    /// The song starts with the first live note, which may have come since. See
+    /// [`is_waiting`](Self::is_waiting).
+    waits: bool,
+    /// The share of its tempo that the song plays at, in percent.
+    speed: u8,
+    /// A speed that takes over on the next beat, and where the song was when it was chosen.
+    next_speed: Option<(u8, i64)>,
     /// The track whose instrument and effects are measured.
     watched: Option<TrackId>,
     /// What is listened to, and its track. It is no part of the song.
@@ -238,6 +257,9 @@ pub struct Sound<O> {
     rubbing_unsent: bool,
     /// The tracks to hear instead of all.
     solo: BTreeSet<TrackId>,
+    /// Where the volume and expression pedals of each track were left, when the device last
+    /// closed.
+    pedals: TrackPedals,
     /// Keep the device open, because someone may play at any moment.
     ready: bool,
     /// It closed all the same, because nobody has done anything for a long time.
@@ -252,12 +274,17 @@ pub struct Sound<O> {
     /// Live notes that the engine could not take yet, in order: any that were played while
     /// the device was opening, and otherwise only ends.
     unsent_notes: VecDeque<(TrackId, LiveNote)>,
-    /// The same for MIDI notes: which keys to end, and when that was asked for.
-    unsent_midi_ends: VecDeque<(RangeInclusive<u64>, u64)>,
-    /// Lends one track at a time the queue that MIDI notes arrive in.
-    midi: LiveKeeper,
-    /// The other end of it, until the MIDI thread takes it.
-    midi_sender: Option<LiveSender>,
+    /// The same for MIDI notes: the slot, which keys to end, and when that was asked for.
+    unsent_midi_ends: VecDeque<(usize, RangeInclusive<u64>, u64)>,
+    /// The queues that MIDI notes arrive in. Each is lent to one track.
+    midi: Vec<Slot>,
+    /// The other end of them, until the MIDI thread takes it.
+    router: Option<Router>,
+    /// The table as the MIDI thread has it, and where it reads it.
+    table: Table,
+    shared_table: Shared,
+    /// The tracks that have chosen a keyboard.
+    routes: Vec<Route>,
     /// News from engines that are gone.
     live_news: VecDeque<LiveNews>,
     /// The pads that are soloed, which is not part of the song.
@@ -265,6 +292,8 @@ pub struct Sound<O> {
     /// The last short note that was asked for while the device was opening: its track,
     /// pitch and velocity.
     unsent_preview: Option<(TrackId, u8, u8)>,
+    /// While set, only these notes are heard.
+    only: Option<Only>,
     /// A sound to try once the device is open, on no track of the song.
     unsent_audition: Option<(TrackId, Track, u8, u8)>,
     /// What shows how a sound is, while it plays or is paused.
@@ -291,6 +320,21 @@ pub struct Sound<O> {
     /// The sample rate of the latest stream, or the one to ask for.
     rate: u32,
     gaps: Gaps,
+}
+
+/// A queue of MIDI notes, and the track that it is for.
+struct Slot {
+    keeper: LiveKeeper,
+    track: Option<TrackId>,
+}
+
+/// A track that plays a keyboard, whichever track is chosen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Route {
+    pub track: TrackId,
+    pub source: MidiSourceId,
+    /// One bit for each channel.
+    pub channels: u16,
 }
 
 /// What plays a phrase.
@@ -352,12 +396,8 @@ fn heard(place: i64, late: u32, sample_rate: u32, tempo: Tempo) -> i64 {
 /// The connection to a running engine.
 struct Link {
     band: Band,
-    /// The track that has the queue of MIDI notes.
-    midi_track: Option<TrackId>,
-    /// The track that was asked to give it back.
-    old_midi_track: Option<TrackId>,
-    /// The instrument of whichever of those there is, as [`Track::kind`].
-    midi_kind: String,
+    /// Who has each queue of MIDI notes, in the order of the slots.
+    midi: Vec<Lent>,
     /// Where the song last started, in ticks. It has no other position before the first block.
     from: i64,
     sample_rate: u32,
@@ -373,18 +413,33 @@ struct Link {
     change_of: Option<DeviceId>,
 }
 
+/// Who has one queue of MIDI notes.
+#[derive(Clone, Default)]
+struct Lent {
+    /// The track that has it.
+    track: Option<TrackId>,
+    /// The track that was asked to give it back.
+    old: Option<TrackId>,
+    /// The instrument of whichever of those there is, as [`Track::kind`].
+    kind: String,
+}
+
 impl Link {
-    /// Whether the song still has this track, which MIDI notes play on, with the same
-    /// instrument.
-    fn has_midi_track(&self, song: &Song, id: TrackId) -> bool {
+    /// Whether the song still has this track, which MIDI notes of this slot play on, with
+    /// the same instrument.
+    fn has_midi_track(&self, song: &Song, slot: usize, id: TrackId) -> bool {
         let track = song.track(id).filter(|_| !self.another_song);
-        track.is_some_and(|track| track.kind() == self.midi_kind)
+        track.is_some_and(|track| track.kind() == self.midi[slot].kind)
     }
 }
 
 impl<O: Output> Sound<O> {
     pub fn new(output: O) -> Self {
-        let (midi_sender, midi) = live_queue();
+        let (router, keepers, shared_table) = routing::queues();
+        let slot = |keeper| Slot {
+            keeper,
+            track: None,
+        };
         Self {
             crew: output.group().map(Crew::new),
             output,
@@ -397,6 +452,9 @@ impl<O: Output> Sound<O> {
             metronome: false,
             clicks: Clicks::default(),
             count: 0,
+            waits: false,
+            speed: 100,
+            next_speed: None,
             watched: None,
             listen: None,
             change_of: None,
@@ -404,6 +462,7 @@ impl<O: Output> Sound<O> {
             rubbing: false,
             rubbing_unsent: false,
             solo: BTreeSet::new(),
+            pedals: TrackPedals::new(),
             ready: false,
             dozing: false,
             chosen: None,
@@ -411,10 +470,14 @@ impl<O: Output> Sound<O> {
             live: Vec::new(),
             unsent_notes: VecDeque::new(),
             unsent_midi_ends: VecDeque::new(),
-            midi,
-            midi_sender: Some(midi_sender),
+            midi: keepers.into_iter().map(slot).collect(),
+            router: Some(router),
+            table: Table::default(),
+            shared_table,
+            routes: Vec::new(),
             live_news: VecDeque::new(),
             unsent_preview: None,
+            only: None,
             solo_pads: BTreeSet::new(),
             unsent_audition: None,
             phrase: None,
@@ -594,14 +657,71 @@ impl<O: Output> Sound<O> {
     /// If this moves the song during a count-in, that starts again.
     pub fn set_playing(&mut self, from: Option<i64>, song: &Song) {
         let count = self.count_left().map_or(0, |_| self.count);
-        self.play(from, count, song);
+        let waits = self.is_waiting();
+        self.play(from, count, waits, song);
     }
 
     /// Plays the song from this tick after the count-in, if there is to be one. The song must
     /// be stopped.
     pub fn count_in(&mut self, from: i64, song: &Song) {
         let count = bar_start(self.clicks.count_in.into());
-        self.play(Some(from), count, song);
+        self.play(Some(from), count, false, song);
+    }
+
+    /// Plays the song from this tick as soon as a live note starts. The song must be stopped.
+    pub fn wait_for_note(&mut self, from: i64, song: &Song) {
+        self.play(Some(from), 0, true, song);
+    }
+
+    /// Whether the song is to play, but still waits for its first note.
+    pub fn is_waiting(&self) -> bool {
+        let engine_waits = |link: &Link| link.band.is_waiting();
+        self.playing && self.waits && self.link.as_ref().is_none_or(engine_waits)
+    }
+
+    /// The speed that was chosen, in percent.
+    pub fn speed(&self) -> u8 {
+        self.next_speed.map_or(self.speed, |(speed, _)| speed)
+    }
+
+    /// The speed that the song has now, which follows [`speed`](Self::speed) on the next beat.
+    pub fn applied_speed(&self) -> u8 {
+        self.speed
+    }
+
+    /// Plays the song at this share of its tempo, in percent. While it plays, this takes over
+    /// on the next beat.
+    pub fn set_speed(&mut self, percent: u8, song: &Song) {
+        let at = self.position().filter(|_| self.count_left().is_none());
+        match at {
+            Some(at) if percent != self.speed => self.next_speed = Some((percent, at)),
+            _ => self.take_speed(percent, song),
+        }
+    }
+
+    /// Takes over a chosen speed once the song has reached another beat.
+    fn follow_speed(&mut self, song: &Song) {
+        let Some((percent, from)) = self.next_speed else {
+            return;
+        };
+        let beat = |tick: i64| tick.div_euclid(TICKS_PER_QUARTER);
+        let passed = |at| at < from || beat(at) != beat(from);
+        if self.position().is_none_or(passed) {
+            self.take_speed(percent, song);
+        }
+    }
+
+    fn take_speed(&mut self, percent: u8, song: &Song) {
+        self.next_speed = None;
+        if std::mem::replace(&mut self.speed, percent) == percent {
+            return;
+        }
+        if let Some(link) = &mut self.link {
+            link.band.set_speed(f64::from(percent) / 100.0);
+            link.unsent = true;
+        }
+        self.send(song);
+        self.explain_fault(self.fault(), song);
     }
 
     /// How many ticks of the count-in are left, or `None` if there is none now.
@@ -615,7 +735,7 @@ impl<O: Output> Sound<O> {
         }
     }
 
-    fn play(&mut self, from: Option<i64>, count: i64, song: &Song) {
+    fn play(&mut self, from: Option<i64>, count: i64, waits: bool, song: &Song) {
         if from.is_some() && !self.playing {
             self.close_after_fault();
         }
@@ -623,7 +743,7 @@ impl<O: Output> Sound<O> {
             self.forget_phrase();
         }
         // The song has not moved if it stops during the count-in.
-        if from.is_none() && self.count_left().is_none() {
+        if from.is_none() && self.count_left().is_none() && !self.is_waiting() {
             self.stopped_at = self.reached().or(self.stopped_at);
         }
         if from.is_none() && self.playing {
@@ -631,10 +751,15 @@ impl<O: Output> Sound<O> {
         }
         self.playing = from.is_some() && !self.quitting;
         self.count = if self.playing { count } else { 0 };
+        self.waits = self.playing && waits;
         if let Some(link) = &mut self.link {
             if let Some(from) = from.filter(|_| self.playing) {
                 link.left = link.band.position();
-                link.band.count_in(from, count);
+                if self.waits {
+                    link.band.start_on_note(from);
+                } else {
+                    link.band.count_in(from, count);
+                }
                 link.from = from;
             } else {
                 link.band.stop();
@@ -673,7 +798,7 @@ impl<O: Output> Sound<O> {
 
     /// Forgets the live notes that are down, and everything that no engine could take yet.
     fn forget_waiting(&mut self) {
-        self.midi.discard();
+        self.discard_midi();
         self.live.clear();
         self.unsent_notes.clear();
         self.unsent_midi_ends.clear();
@@ -704,13 +829,6 @@ impl<O: Output> Sound<O> {
         link.band.fault().filter(|fault| !old(fault))
     }
 
-    /// Whether a fault has silenced the track that live notes would play on.
-    fn live_track_failed(&self) -> bool {
-        let link = self.link.as_ref();
-        link.zip(self.live_track)
-            .is_some_and(|(link, track)| link.band.has_failed(track))
-    }
-
     /// Takes whatever a fault has silenced out of the engine, and ends the live notes there.
     fn remove_failed(&mut self) {
         let Some(link) = &mut self.link else { return };
@@ -718,16 +836,17 @@ impl<O: Output> Sound<O> {
             link.unsent = true;
             let band = &link.band;
             // The queue comes back once the engine lets go of the track.
-            link.midi_track.take_if(|track| band.has_failed(*track));
-            link.old_midi_track.take_if(|track| band.has_failed(*track));
+            for lent in &mut link.midi {
+                lent.track.take_if(|track| band.has_failed(*track));
+                lent.old.take_if(|track| band.has_failed(*track));
+            }
             self.live.retain(|(_, track)| !band.has_failed(*track));
             self.unsent_notes
                 .retain(|(track, _)| !band.has_failed(*track));
             if let Some(track) = self.live_track.filter(|track| band.has_failed(*track)) {
                 let place = band.place();
-                while let Some((track, played)) = next_played(&mut link.band, Some(track)) {
-                    self.live_news.push_back(LiveNews::Played(track, played));
-                }
+                self.live_news
+                    .extend(played_news(&mut link.band, Some(track)));
                 // Whoever records can then keep what was held, up to here.
                 if let Some(place) = place {
                     let stopped = Played::Stopped { place };
@@ -736,10 +855,17 @@ impl<O: Output> Sound<O> {
                 self.live_news.push_back(LiveNews::Restarted);
             }
         }
-        if self.live_track_failed() && self.midi.has_queue() {
-            // Nobody wants to hear these later, on another track.
-            self.midi.discard();
-            self.unsent_midi_ends.clear();
+        // Nobody wants to hear these later, on another track.
+        for place in 0..self.midi.len() {
+            let slot = &mut self.midi[place];
+            let link = self.link.as_ref();
+            let failed = link
+                .zip(slot.track)
+                .is_some_and(|(link, track)| link.band.has_failed(track));
+            if failed && slot.keeper.has_queue() {
+                slot.keeper.discard();
+                self.unsent_midi_ends.retain(|(other, ..)| *other != place);
+            }
         }
     }
 
@@ -836,6 +962,7 @@ impl<O: Output> Sound<O> {
         if let Some(link) = &mut self.link {
             link.band.set_metronome(on);
             link.band.set_click_gain(self.clicks.level);
+            link.band.set_click_pattern(self.clicks.pattern);
             link.unsent = true;
         }
         self.send(song);
@@ -918,6 +1045,15 @@ impl<O: Output> Sound<O> {
         link.map_or_else(Peak::default, |link| link.band.take_device_peak(device))
     }
 
+    /// Only these notes are heard from now on, or all of them again. It is only for
+    /// listening, and no part of the song.
+    pub fn set_only(&mut self, only: Option<Only>) {
+        self.only = only;
+        if let Some(link) = &mut self.link {
+            link.unsent = true;
+        }
+    }
+
     /// What this effect of the watched track heard and did since the last call. See
     /// [`Band::take_device_reading`].
     pub fn take_device_reading(&mut self, device: DeviceId) -> Option<Reading> {
@@ -976,6 +1112,16 @@ impl<O: Output> Sound<O> {
         // A song with no room for another value plays as it is.
         let _ = heard.apply(Command::SetControl(effect, control, Some(value)));
         Some(heard)
+    }
+
+    /// Where a device of the watched track sends its sound for a picture. See [`Band::scope`].
+    pub fn scope(&self, device: Option<DeviceId>) -> Option<Arc<Scope>> {
+        self.link.as_ref()?.band.scope(device)
+    }
+
+    /// How many samples of it there are in a second.
+    pub fn rate(&self) -> f32 {
+        self.rate as f32
     }
 
     /// Plays one short note.
@@ -1304,8 +1450,16 @@ impl<O: Output> Sound<O> {
     }
 
     /// Where MIDI notes go. `None` after the first time.
-    pub fn take_midi_sender(&mut self) -> Option<LiveSender> {
-        self.midi_sender.take()
+    pub fn take_midi_sender(&mut self) -> Option<Router> {
+        self.router.take()
+    }
+
+    /// Which tracks play which keyboards, whichever track is chosen. A keyboard that none
+    /// of them names plays the chosen one. This counts from the next
+    /// [`update`](Self::update) or change of the song: notes that are held on a track that
+    /// no longer hears them then end there.
+    pub fn set_routes(&mut self, routes: Vec<Route>) {
+        self.routes = routes;
     }
 
     /// Ends every MIDI note with one of these keys that was sent before now, even if the
@@ -1314,15 +1468,20 @@ impl<O: Output> Sound<O> {
         if self.link.is_none() && !self.is_opening() {
             return;
         }
-        // One that is still waiting ends everything that is sent before it goes.
-        if !self
-            .unsent_midi_ends
-            .iter()
-            .any(|(others, _)| *others == keys)
-        {
-            self.unsent_midi_ends.push_back((keys, time_nanos));
+        for place in 0..self.midi.len() {
+            if self.midi[place].track.is_some() {
+                self.owe_midi_end(place, keys.clone(), time_nanos);
+            }
         }
         self.send_notes();
+    }
+
+    /// One that is still waiting ends everything that is sent before it goes.
+    fn owe_midi_end(&mut self, place: usize, keys: RangeInclusive<u64>, time_nanos: u64) {
+        let mut waiting = self.unsent_midi_ends.iter();
+        if !waiting.any(|(other, others, _)| (*other, others) == (place, &keys)) {
+            self.unsent_midi_ends.push_back((place, keys, time_nanos));
+        }
     }
 
     /// Starts or ends a live note. Returns whether it was taken. The end of a note is
@@ -1369,8 +1528,8 @@ impl<O: Output> Sound<O> {
                 }
                 true
             }
-            // Only MIDI keyboards have a pedal and wheels, and those have their own queue.
-            LiveAction::Move(_) => sent,
+            // Only MIDI keyboards have pedals, wheels and pressure, and those have their own queue.
+            LiveAction::Press(_) | LiveAction::Move(_) => sent,
         }
     }
 
@@ -1398,20 +1557,24 @@ impl<O: Output> Sound<O> {
             }
             self.unsent_notes.pop_front();
         }
-        while let (Some((keys, time_nanos)), Some(link)) =
-            (self.unsent_midi_ends.front(), &mut self.link)
+        let mut next = 0;
+        while let (Some((place, keys, time_nanos)), Some(link)) =
+            (self.unsent_midi_ends.get(next), &mut self.link)
         {
             // While no track has the queue, notes may wait in it for the next one, so this
             // waits as well. It must not hold up the rest, which may bring that track.
-            let Some(track) = link.midi_track else { break };
+            if link.midi[*place].track.is_none() {
+                next += 1;
+                continue;
+            }
             if link
                 .band
-                .end_live(track, keys.clone(), *time_nanos)
+                .end_live_everywhere(keys.clone(), *time_nanos)
                 .is_err()
             {
                 return false;
             }
-            self.unsent_midi_ends.pop_front();
+            self.unsent_midi_ends.remove(next);
         }
         true
     }
@@ -1422,6 +1585,7 @@ impl<O: Output> Sound<O> {
         self.stopped_at = None;
         self.listen = None;
         self.change_of = None;
+        self.pedals.clear();
         self.forget_phrase();
         self.file = None;
         if let Some(link) = &mut self.link {
@@ -1435,50 +1599,135 @@ impl<O: Output> Sound<O> {
         }
     }
 
-    /// Takes the queue of MIDI notes from its track, if they should now play on another.
-    /// Their notes end where they started.
-    fn release_midi(&mut self, song: &Song) {
-        let wanted = self.midi_target(song);
-        if let Some(link) = &mut self.link
-            && let Some(old) = link.midi_track
-            && (Some(old) != wanted || !link.has_midi_track(song, old))
-            && link
-                .band
-                .stop_listening(old, MIDI_KEYS, now_nanos())
-                .is_ok()
-        {
-            link.old_midi_track = link.midi_track.take();
+    /// Gives every track that a keyboard can play a queue of its own, and tells the MIDI
+    /// thread which keyboards go to which. Notes that a track holds and no longer hears end
+    /// there.
+    fn route(&mut self, song: &Song) {
+        for (place, slot) in self.midi.iter_mut().enumerate() {
+            let gone = slot.track.is_some_and(|id| song.track(id).is_none());
+            if gone && slot.keeper.has_queue() {
+                // Nothing of it must be heard on the next track that gets this queue.
+                slot.keeper.discard();
+                slot.track = None;
+                self.unsent_midi_ends.retain(|(other, ..)| *other != place);
+            }
+        }
+        let chosen = self.midi_target(song);
+        let routes = self.routes.iter().map(|route| route.track);
+        let wanted: Vec<TrackId> = chosen.into_iter().chain(routes).collect();
+        for track in wanted.into_iter().filter(|id| song.track(*id).is_some()) {
+            if self.slot_of(track).is_none()
+                && let Some(slot) = self.midi.iter_mut().find(|slot| slot.track.is_none())
+            {
+                slot.track = Some(track);
+            }
+        }
+        let bit = |place: usize| 1_u64 << place;
+        let chosen = chosen.and_then(|id| self.slot_of(id)).map(bit);
+        let used = self.midi.iter().enumerate();
+        let used = used.filter(|(_, slot)| slot.track.is_some());
+        let used = used.fold(0, |used, (place, _)| used | bit(place));
+        let rules = self.routes.iter().filter_map(|route| {
+            let track = song.track(route.track).map(|_| route.track)?;
+            Some(Rule {
+                source: route.source,
+                channels: route.channels,
+                slot: bit(self.slot_of(track)?),
+            })
+        });
+        // With no chosen track yet, the first slot waits for one.
+        let own_notes = self.midi.iter().enumerate().filter(|(_, slot)| {
+            let track = slot.track.and_then(|id| song.track(id));
+            track.is_some_and(|track| {
+                [fq_devices::drum_kit::ID, Track::RACK].contains(&track.kind())
+            })
+        });
+        let own_notes = own_notes.fold(0, |slots, (place, _)| slots | bit(place));
+        let table = Table::new(chosen.unwrap_or(1), used, rules).with_plain(own_notes);
+        if table == self.table {
+            return;
+        }
+        let old = std::mem::replace(&mut self.table, table);
+        // Only the window writes it, and the MIDI thread does not wait for it.
+        *self
+            .shared_table
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = table;
+        let now = now_nanos();
+        for place in 0..self.midi.len() {
+            let lent = self.link.as_ref();
+            let lent = lent.is_some_and(|link| link.midi[place].track.is_some());
+            let deaf = table.deaf_to(bit(place));
+            if lent && deaf != old.deaf_to(bit(place)) {
+                for keys in deaf {
+                    self.owe_midi_end(place, keys, now);
+                }
+            }
         }
     }
 
-    /// Whether a track still has to end its MIDI notes, because it is not in the song any more,
-    /// has another instrument now, or belongs to a song that is not open any more. The track
-    /// gives the queue back after that. If its instrument left the engine first, nobody would
-    /// hear that they ended.
+    fn slot_of(&self, track: TrackId) -> Option<usize> {
+        self.midi.iter().position(|slot| slot.track == Some(track))
+    }
+
+    /// Throws away what arrived while no track had the queues. Returns whether any note
+    /// started.
+    fn discard_midi(&mut self) -> bool {
+        let keepers = self.midi.iter_mut().map(|slot| &mut slot.keeper);
+        keepers.fold(false, |started, keeper| keeper.discard() | started)
+    }
+
+    /// Takes a queue of MIDI notes from its track, if the track has to end them because it
+    /// is not in the song any more, has another instrument now, or belongs to a song that
+    /// is not open any more.
+    fn release_midi(&mut self, song: &Song) {
+        let Some(link) = &mut self.link else { return };
+        for place in 0..self.midi.len() {
+            if let Some(old) = link.midi[place].track
+                && !link.has_midi_track(song, place, old)
+                && link
+                    .band
+                    .stop_listening(old, MIDI_KEYS, now_nanos())
+                    .is_ok()
+            {
+                link.midi[place].old = link.midi[place].track.take();
+            }
+        }
+    }
+
+    /// Whether a track still has to end its MIDI notes, as
+    /// [`release_midi`](Self::release_midi) says. The track gives the queue back after
+    /// that. If its instrument left the engine first, nobody would hear that they ended.
     fn is_ending_midi(&self, song: &Song) -> bool {
-        self.link.as_ref().is_some_and(|link| {
-            let gone =
-                |track: Option<TrackId>| track.is_some_and(|id| !link.has_midi_track(song, id));
-            gone(link.midi_track) || gone(link.old_midi_track) && !self.midi.has_queue()
+        let Some(link) = &self.link else { return false };
+        self.midi.iter().enumerate().any(|(place, slot)| {
+            let gone = |track: Option<TrackId>| {
+                track.is_some_and(|id| !link.has_midi_track(song, place, id))
+            };
+            let lent = &link.midi[place];
+            gone(lent.track) || gone(lent.old) && !slot.keeper.has_queue()
         })
     }
 
-    /// Lends the queue of MIDI notes to the track that they should play on, once the last
-    /// one has given it back.
+    /// Lends each queue of MIDI notes to its track, once the last one has given it back.
     fn lend_midi(&mut self, song: &Song) {
-        if self.live_track_failed() {
-            return;
-        }
-        let wanted = self.midi_target(song);
-        if let Some(link) = &mut self.link
-            && link.midi_track.is_none()
-            && let Some(track) = wanted
-            && let Some(notes) = self.midi.lend()
-            && link.band.listen(track, notes).is_ok()
-        {
-            link.midi_track = Some(track);
-            link.old_midi_track = None;
-            link.midi_kind = song.track(track).map_or("", Track::kind).into();
+        let Some(link) = &mut self.link else { return };
+        for (place, slot) in self.midi.iter_mut().enumerate() {
+            let Some(track) = slot.track else { continue };
+            let Some(kind) = song.track(track).map(Track::kind) else {
+                continue;
+            };
+            if link.midi[place].track.is_none()
+                && !link.band.has_failed(track)
+                && let Some(notes) = slot.keeper.lend()
+                && link.band.listen(track, notes).is_ok()
+            {
+                link.midi[place] = Lent {
+                    track: Some(track),
+                    old: None,
+                    kind: kind.into(),
+                };
+            }
         }
     }
 
@@ -1488,25 +1737,26 @@ impl<O: Output> Sound<O> {
         live.or_else(|| self.chosen_track(song))
     }
 
-    /// Whether the end of a live note is still to be sent, or MIDI notes are moving to
-    /// another track. If so, call [`update`](Self::update) soon.
+    /// Whether the end of a live note is still to be sent, or a track still waits for its
+    /// MIDI notes. If so, call [`update`](Self::update) soon.
     pub fn owes_an_end(&self) -> bool {
-        let waits = self
-            .link
-            .as_ref()
-            .is_some_and(|link| link.midi_track.is_none());
-        // A track with a fault never gets them.
-        let moving = waits && !self.live_track_failed();
+        let moving = self.link.as_ref().is_some_and(|link| {
+            self.midi.iter().zip(&link.midi).any(|(slot, lent)| {
+                // A track with a fault never gets them.
+                let track = slot.track.filter(|track| !link.band.has_failed(*track));
+                track.is_some() && lent.track.is_none()
+            })
+        });
         moving || !self.unsent_notes.is_empty() || !self.unsent_midi_ends.is_empty()
     }
 
     /// What became of live notes since the last call, in order.
     pub fn next_live_news(&mut self) -> Option<LiveNews> {
-        if let Some(old) = self.live_news.pop_front() {
-            return Some(old);
+        if self.live_news.is_empty() {
+            let band = &mut self.link.as_mut()?.band;
+            self.live_news.extend(played_news(band, self.live_track));
         }
-        let band = &mut self.link.as_mut()?.band;
-        next_played(band, self.live_track).map(|(track, played)| LiveNews::Played(track, played))
+        self.live_news.pop_front()
     }
 
     /// Hears only these pads of their racks, or every pad with none.
@@ -1564,6 +1814,8 @@ impl<O: Output> Sound<O> {
 
     /// Sends the engine what it does not have yet, if the sound device is open.
     fn send(&mut self, song: &Song) {
+        self.choose_live_track(song);
+        self.route(song);
         self.forget_listen(song);
         // One whose track has gone since can never start.
         self.unsent_notes
@@ -1573,7 +1825,6 @@ impl<O: Output> Sound<O> {
         if !fresh && !self.send_notes() {
             return;
         }
-        self.choose_live_track(song);
         self.release_midi(song);
         if self.is_ending_midi(song) {
             return;
@@ -1584,9 +1835,11 @@ impl<O: Output> Sound<O> {
                 if std::mem::take(&mut link.another_song) {
                     link.band.start_another_song();
                 }
+                let heard = heard.as_ref().unwrap_or(song);
+                let some = self.only.as_ref().map(|only| only.of(heard));
                 let result = link
                     .band
-                    .update(heard.as_ref().unwrap_or(song), &self.sounds);
+                    .update(some.as_ref().unwrap_or(heard), &self.sounds);
                 self.updated(result, song);
             }
         }
@@ -1633,14 +1886,16 @@ impl<O: Output> Sound<O> {
     /// Deals with news from the sound device. Call this regularly while the
     /// device is open.
     pub fn update(&mut self, song: &Song) {
+        self.follow_speed(song);
         self.send_rubbing();
         self.stop_at_end(song);
         self.follow_output(song);
-        if self.midi.lost_an_end() {
+        let keepers = self.midi.iter_mut().map(|slot| &mut slot.keeper);
+        if keepers.fold(false, |lost, keeper| keeper.lost_an_end() | lost) {
             // Nobody knows which, so this ends them all.
             self.end_midi(MIDI_KEYS, now_nanos());
         }
-        if self.link.is_none() && !self.is_opening() && self.midi.discard() {
+        if self.link.is_none() && !self.is_opening() && self.discard_midi() {
             // These notes are lost, but the next one is not.
             self.open(song);
         }
@@ -1661,6 +1916,8 @@ impl<O: Output> Sound<O> {
         if let Some(link) = &mut self.link {
             link.band.collect_garbage();
             link.unsent |= link.band.end_count();
+            // Once it has begun, a new engine plays on, and does not wait again.
+            self.waits &= !self.playing || link.band.is_waiting();
         }
         self.watch_gaps();
         self.remove_failed();
@@ -1759,7 +2016,10 @@ impl<O: Output> Sound<O> {
     /// If the song should be playing then, it carries on from `place`.
     fn start(&mut self, sample_rate: u32, place: i64, song: &Song) {
         // What was played while nobody listened must not be heard late.
-        self.midi.discard();
+        self.discard_midi();
+        self.rate = sample_rate;
+        // So that a note which ends before the device is open still has somewhere to go.
+        self.route(song);
         let (sender, bands) = channel();
         self.opening = Some(Opening {
             since: Instant::now(),
@@ -1790,6 +2050,9 @@ impl<O: Output> Sound<O> {
         self.problem = None;
         band.set_metronome(self.clicks_with_song());
         band.set_click_gain(self.clicks.level);
+        band.set_click_pattern(self.clicks.pattern);
+        band.set_speed(f64::from(self.speed) / 100.0);
+        band.hear(self.midi[0].keeper.starts());
         band.set_solo_pads(self.solo_pads.clone());
         band.watch_levels(self.watched);
         band.set_file_volume(self.file_volume);
@@ -1797,17 +2060,18 @@ impl<O: Output> Sound<O> {
         // A new engine has no players yet, so there is nothing to refuse it.
         let _ = band.set_rubbing(self.rubbing);
         band.set_solo(self.solo.clone());
+        band.set_pedals(self.pedals.clone());
         if let Some((id, track, pitch, velocity)) = self.unsent_audition.take() {
             band.audition(id, track, pitch, velocity);
         }
-        if self.playing {
+        if self.playing && self.waits {
+            band.start_on_note(opening.from);
+        } else if self.playing {
             band.count_in(opening.from, self.count);
         }
         self.link = Some(Link {
             band,
-            midi_track: None,
-            old_midi_track: None,
-            midi_kind: String::new(),
+            midi: vec![Lent::default(); routing::SLOTS],
             from: opening.from,
             sample_rate: opening.sample_rate,
             left: None,
@@ -1826,7 +2090,7 @@ impl<O: Output> Sound<O> {
         self.playing = false;
         self.forget_engine();
         // Otherwise it would try again at once.
-        self.midi.discard();
+        self.discard_midi();
         self.problem = Some(format!("No sound: {error}."));
     }
 
@@ -1850,9 +2114,9 @@ impl<O: Output> Sound<O> {
         // The last few blocks may still be playing. Nothing is being recorded then, unless
         // the sound has already ended or the app is closing, so this misses nothing.
         if let Some(mut link) = self.link.take() {
-            while let Some((track, played)) = next_played(&mut link.band, self.live_track) {
-                self.live_news.push_back(LiveNews::Played(track, played));
-            }
+            self.keep_pedals(&link);
+            self.live_news
+                .extend(played_news(&mut link.band, self.live_track));
         }
         self.forget_engine();
         // The device has its own sample rate back.
@@ -1861,9 +2125,18 @@ impl<O: Output> Sound<O> {
         self.unplayable = None;
     }
 
+    /// The next engine starts where the pedals were left in this one, unless it has another song.
+    fn keep_pedals(&mut self, link: &Link) {
+        if !link.another_song {
+            self.pedals.clone_from(link.band.pedals());
+        }
+    }
+
     /// There is no engine now, so nothing is held or waiting any more.
     fn forget_engine(&mut self) {
-        self.link = None;
+        if let Some(link) = self.link.take() {
+            self.keep_pedals(&link);
+        }
         self.opening = None;
         self.live_news.push_back(LiveNews::Restarted);
         self.live.clear();
@@ -1939,13 +2212,42 @@ fn make_render(bands: Sender<Band>, crew: Option<Crew>) -> MakeRender {
 
 /// The next news for whoever records live notes on this track. Every track says when it
 /// stopped, but only this one's news is in order with its notes.
-fn next_played(band: &mut Band, live_track: Option<TrackId>) -> Option<(TrackId, Played)> {
-    loop {
-        let (track, played) = band.next_played()?;
-        if matches!(played, Played::Stopped { .. }) && Some(track) != live_track {
-            continue;
+/// What the band says was played since the last call. Only the live track says that it
+/// stopped, because whoever records ends every held note then.
+fn played_news(band: &mut Band, live_track: Option<TrackId>) -> impl Iterator<Item = LiveNews> {
+    let news = std::iter::from_fn(|| band.next_played()).filter(|(track, played)| {
+        !matches!(played, Played::Stopped { .. }) || Some(*track) == live_track
+    });
+    in_order(news.collect())
+        .into_iter()
+        .map(|(track, played)| LiveNews::Played(track, played))
+}
+
+/// The band tells one track's news after another's. This puts them in the order of the song,
+/// so that a stop does not come before what another track played until then. Each track's
+/// own news keeps its order.
+fn in_order(news: Vec<(TrackId, Played)>) -> Vec<(TrackId, Played)> {
+    let mut tracks: Vec<(TrackId, VecDeque<Played>)> = Vec::new();
+    for (track, played) in news {
+        match tracks.iter_mut().find(|(other, _)| *other == track) {
+            Some((_, own)) => own.push_back(played),
+            None => tracks.push((track, VecDeque::from([played]))),
         }
-        return Some((track, played));
+    }
+    // Ticks since Play. A stop comes after what was played in the same tick, and what has no
+    // place can go at once.
+    let when = |played: &Played| match played {
+        Played::Note { place, .. } => place.map_or((i64::MIN, false), |place| (place.total, false)),
+        Played::Stopped { place } => (place.total, true),
+    };
+    let mut ordered = Vec::new();
+    loop {
+        let heads = tracks.iter_mut().filter(|(_, own)| !own.is_empty());
+        let first = heads.min_by_key(|(_, own)| own.front().map(when));
+        let Some((track, own)) = first else {
+            return ordered;
+        };
+        ordered.extend(own.pop_front().map(|played| (*track, played)));
     }
 }
 
@@ -2656,6 +2958,13 @@ mod tests {
         assert_eq!(heard, expected.map(Some));
     }
 
+    /// The track that has the queue of the chosen track.
+    fn midi_track<O: Output>(sound: &Sound<O>) -> Option<TrackId> {
+        let chosen = sound.live_track.or(sound.chosen)?;
+        let place = sound.slot_of(chosen)?;
+        sound.link.as_ref()?.midi[place].track
+    }
+
     fn midi(key: u64, action: LiveAction) -> LiveNote {
         live(MIDI_KEYS.start() + key, action)
     }
@@ -2679,7 +2988,7 @@ mod tests {
             let mut sender = sound.take_midi_sender().unwrap();
             sound.open(&song);
             assert!(sound.is_open());
-            let old = sound.link.as_ref().unwrap().midi_track.unwrap();
+            let old = midi_track(&sound).unwrap();
             sender.send(midi(1, START));
             sound.output.play();
             let new = add_track(&mut song);
@@ -2687,11 +2996,10 @@ mod tests {
                 song.apply(Command::RemoveTrack(old)).unwrap();
             }
             sound.song_changed(&song);
-            assert!(sound.owes_an_end(), "the move needs another update soon");
-            // This arrives during the move.
+            // This arrives as the keyboard moves.
             sender.send(midi(2, START));
             settle(&mut sound, &song);
-            assert_eq!(sound.link.as_ref().unwrap().midi_track, Some(new));
+            assert_eq!(midi_track(&sound), Some(new));
             sender.send(midi(1, end));
             sender.send(midi(2, end));
             sender.send(midi(3, START));
@@ -2829,10 +3137,28 @@ mod tests {
         let new = add_track(&mut song);
         sound.song_changed(&song);
         settle(&mut sound, &song);
-        assert_eq!(sound.link.as_ref().unwrap().midi_track, old);
+        assert_eq!(midi_track(&sound), old);
         sound.play_live(live(1, LiveAction::End), &song);
         settle(&mut sound, &song);
-        assert_eq!(sound.link.as_ref().unwrap().midi_track, Some(new));
+        assert_eq!(midi_track(&sound), Some(new));
+    }
+
+    #[test]
+    fn a_stop_comes_after_what_other_tracks_played_before_it() {
+        let place = |total| Place {
+            tick: total,
+            total,
+            pass: 0,
+        };
+        let note = |total| Played::Note {
+            note: live(1, START),
+            place: Some(place(total)),
+        };
+        let stopped = Played::Stopped { place: place(30) };
+        let [a, b] = [TrackId::new(0), TrackId::new(1)];
+        let told = vec![(a, note(10)), (a, stopped), (b, note(20)), (b, note(40))];
+        let expected = vec![(a, note(10)), (b, note(20)), (a, stopped), (b, note(40))];
+        assert_eq!(in_order(told), expected);
     }
 
     /// Whoever records would file late notes in the wrong place if another track's news
@@ -3455,7 +3781,7 @@ mod tests {
             settle(&mut sound, &song);
             sender.send(midi(1, START));
             settle(&mut sound, &song);
-            assert_eq!(sound.link.as_ref().unwrap().midi_track, Some(bad));
+            assert_eq!(midi_track(&sound), Some(bad));
             BROKEN.set(Some(bad));
             settle(&mut sound, &song);
             let key = MIDI_KEYS.start() + 1;
@@ -3476,7 +3802,7 @@ mod tests {
                 sound.choose_track(good, &song);
             }
             settle(&mut sound, &song);
-            assert_eq!(sound.link.as_ref().unwrap().midi_track, Some(good));
+            assert_eq!(midi_track(&sound), Some(good));
             assert_eq!(news(&mut sound), []);
             sender.send(midi(3, START));
             settle(&mut sound, &song);
@@ -3504,7 +3830,7 @@ mod tests {
         sound.song_changed(&song);
         settle(&mut sound, &song);
         assert_eq!(sound.message(), None);
-        assert_eq!(sound.link.as_ref().unwrap().midi_track, Some(good));
+        assert_eq!(midi_track(&sound), Some(good));
         sender.send(midi(1, START));
         settle(&mut sound, &song);
         assert_eq!(

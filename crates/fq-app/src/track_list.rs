@@ -7,6 +7,7 @@
 use std::{cell::RefMut, collections::BTreeSet, ops::Range};
 
 use fq_devices::drum_kit;
+use fq_format::SongId;
 use fq_gfx::{Color, Rect, Scene, TextLayout, TextStyle, TextSystem};
 use fq_model::{PresetId, Song, Track, TrackId, TrackInfo};
 use fq_ui::{
@@ -27,6 +28,7 @@ use fq_ui::{
 
 use crate::loudness::Line;
 use crate::movement;
+use crate::reflow::Reflow;
 use crate::{
     clears::Clears,
     mixer::is_heard,
@@ -83,7 +85,7 @@ const NAME_IN_STATUS: usize = 24;
 pub const FULL: &str = "A song can have 16 tracks for now.";
 
 /// What a row's menu has, in its order.
-const CHOICES: [Choice; 7] = [
+const CHOICES: [Choice; 8] = [
     Choice::Rename,
     Choice::Duplicate,
     Choice::DuplicateEmpty,
@@ -91,6 +93,7 @@ const CHOICES: [Choice; 7] = [
     Choice::Up,
     Choice::Down,
     Choice::Delete,
+    Choice::PlayedBy,
 ];
 
 /// What "Add track" has, in its order: the name and type of each instrument.
@@ -111,6 +114,8 @@ pub enum Choice {
     Up,
     Down,
     Delete,
+    /// Which keyboard plays the track.
+    PlayedBy,
 }
 
 /// What someone asked for. Tracks are given by their place in the list.
@@ -118,6 +123,8 @@ pub enum Choice {
 pub enum Request {
     /// The name was clicked.
     Open(usize),
+    /// The name is being dragged with Command and Option.
+    DragOut(usize),
     /// The strip's menu.
     Choose(usize),
     /// Choose the track above or below.
@@ -190,6 +197,8 @@ pub struct TrackList {
     timeline: Shared,
     /// What is shown.
     infos: Vec<TrackInfo>,
+    ids: Vec<TrackId>,
+    reflow: Reflow<Option<TrackId>, SongId>,
     /// The tracks that are heard instead of all, if there are any.
     solo: BTreeSet<TrackId>,
     chosen: usize,
@@ -249,6 +258,8 @@ impl TrackList {
             clears,
             timeline,
             infos: Vec::new(),
+            ids: Vec::new(),
+            reflow: Reflow::default(),
             solo: BTreeSet::new(),
             chosen: 0,
         }
@@ -392,6 +403,7 @@ impl TrackList {
         let old = std::mem::take(&mut self.infos);
         let tracks = song.tracks();
         self.infos = tracks.map(|(_, track)| track.info().clone()).collect();
+        self.ids = song.tracks().map(|(id, _)| id).collect();
         self.chosen = place_of(song, chosen).unwrap_or(0);
         let count = self.infos.len();
         let rows = self.rows.iter().zip(song.tracks());
@@ -436,6 +448,27 @@ impl TrackList {
         self.show_arrows(tree);
     }
 
+    /// Nothing slides from what was shown before, as for another song.
+    pub fn forget_shown(&mut self) {
+        self.reflow.forget();
+    }
+
+    /// Slides the rows whose tracks have changed places. Call it after each layout.
+    pub fn follow(&mut self, tree: &mut Tree, song: SongId) {
+        let is_shown = self.is_shown(tree);
+        let rows = self.ids.iter().zip(&self.rows);
+        let mut rows: Vec<_> = rows
+            .map(|(id, row)| {
+                let [name, mute, volume, menu, clips] =
+                    [row.name, row.mute, row.volume, row.menu, row.clips];
+                // The clips first, because they are as high as the row.
+                (Some(*id), vec![clips, name, row.arrow, mute, volume, menu])
+            })
+            .collect();
+        rows.push((None, vec![self.add]));
+        self.reflow.follow(tree, is_shown.then_some(song), rows);
+    }
+
     /// What an action asks for, if the widget is one of these.
     pub fn respond(&self, id: WidgetId, action: &Action) -> Option<Request> {
         let renamed = |keep| Some(Request::Renamed { keep });
@@ -464,6 +497,7 @@ impl TrackList {
         let (place, row) = self.row_of(id)?;
         match action {
             Action::Selected(_) if id == row.name => Some(Request::Open(place)),
+            Action::Lifted(_) if id == row.name => Some(Request::DragOut(place)),
             Action::Submitted if id == row.name => Some(Request::Rename(place)),
             Action::Pressed if id == row.mute => Some(Request::Mute(place)),
             Action::Pressed if id == row.arrow => Some(Request::NextHeight(place)),
@@ -797,6 +831,7 @@ pub fn can_choose(choice: Choice, place: usize, count: usize, can: Copies) -> bo
         Choice::Up => place > 0,
         Choice::Down => place + 1 < count,
         Choice::Delete => count > 1,
+        Choice::PlayedBy => true,
     }
 }
 
@@ -821,6 +856,7 @@ fn menu_items(place: usize, count: usize, can_copy: Copies, locked: bool) -> Vec
             Choice::Up => "Move up",
             Choice::Down => "Move down",
             Choice::Delete => "Delete",
+            Choice::PlayedBy => "Played by…",
         };
         let item = MenuItem::new(name);
         let can = can_choose(choice, place, count, can_copy);
@@ -837,6 +873,8 @@ fn menu_items(place: usize, count: usize, can_copy: Copies, locked: bool) -> Vec
 /// control has a use for them.
 struct Rows {
     timeline: Shared,
+    /// The part of the timeline of each row.
+    clips: Vec<WidgetId>,
     /// See [`TrackList::set_still`].
     still: bool,
     /// The colour of each track.
@@ -852,6 +890,7 @@ impl Rows {
     fn new(timeline: Shared) -> Self {
         Self {
             timeline,
+            clips: Vec::new(),
             still: false,
             colors: Vec::new(),
             chosen: 0,
@@ -872,6 +911,7 @@ impl Widget for Rows {
             ctx.layout_child(id, Size::new(w, h));
             ctx.place_child(id, x - SHIFT, y);
         };
+        self.clips = clips.to_vec();
         let rows = controls
             .chunks(5)
             .zip(clips)
@@ -946,10 +986,12 @@ impl Widget for Rows {
         // From the side of the window, but not over the scroll bar, which is drawn first.
         let (x, w) = (x - SHIFT, SHIFT + w);
         let timeline = self.timeline.borrow();
-        // A track's row, in the window.
+        // A track's row, in the window, which may still be on its way to its place.
         let span = |place| {
             let (top, height) = timeline.span(place);
-            (y + top, height)
+            let clips = self.clips.get(place);
+            let on_the_way = clips.map_or(0.0, |clips| ctx.offset_of(*clips)[1]);
+            (y + top + on_the_way, height)
         };
         let (top, height) = span(self.chosen);
         let row = Rect::new(x, top, w, height);
@@ -993,11 +1035,17 @@ impl Widget for Rows {
     }
 }
 
+/// How far the pointer moves before a press on a name is a drag.
+const DRAG_SLACK: f32 = 4.0;
+
 /// A track's name, with what the track plays below it.
 ///
 /// A click sends [`Action::Selected`]. A double click or Enter sends [`Action::Submitted`].
+/// Dragging it with Command and Option held sends [`Action::Lifted`] once.
 #[derive(Default)]
 struct Name {
+    /// Where it was pressed with Command and Option, until it has been dragged.
+    pressed: Option<[f32; 2]>,
     name: String,
     /// It is not heard.
     faint: bool,
@@ -1065,14 +1113,41 @@ impl Widget for Name {
 
     fn event(&mut self, ctx: &mut EventCtx, event: &Event) -> Handled {
         match *event {
-            Event::PointerDown { clicks, .. } => {
+            Event::PointerDown {
+                point,
+                clicks,
+                modifiers,
+            } => {
                 ctx.request_focus();
-                ctx.emit(if clicks == 2 {
-                    Action::Submitted
+                if clicks == 1 && modifiers.command && modifiers.word {
+                    // Choosing another track would put a stop to the drag, so it waits
+                    // until the button is let go.
+                    self.pressed = Some(point);
                 } else {
-                    Action::Selected(0)
-                });
+                    ctx.emit(if clicks == 2 {
+                        Action::Submitted
+                    } else {
+                        Action::Selected(0)
+                    });
+                }
             }
+            Event::PointerMove { point } => {
+                let far = |from: [f32; 2]| {
+                    let [dx, dy] = [point[0] - from[0], point[1] - from[1]];
+                    dx.abs().max(dy.abs()) >= DRAG_SLACK
+                };
+                if self.pressed.is_some_and(far) {
+                    self.pressed = None;
+                    ctx.emit(Action::Lifted(0.0));
+                }
+            }
+            Event::PointerUp { .. } => {
+                // Without a drag, it was a click.
+                if self.pressed.take().is_some() {
+                    ctx.emit(Action::Selected(0));
+                }
+            }
+            Event::PointerCancel => self.pressed = None,
             Event::KeyDown {
                 key: Key::Enter,
                 modifiers,
@@ -1189,7 +1264,8 @@ struct Volume(Slider);
 impl Volume {
     fn new() -> Self {
         let range = TrackInfo::SILENT_DB.into()..=TrackInfo::LOUDEST_DB.into();
-        Self(Slider::new("Volume", " dB", range, VOLUME_STEP, 0.0).bare())
+        let slider = Slider::new("Volume", " dB", range, VOLUME_STEP, 0.0);
+        Self(slider.bare().usual(0.0))
     }
 }
 

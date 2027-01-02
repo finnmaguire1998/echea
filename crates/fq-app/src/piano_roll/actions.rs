@@ -1,6 +1,7 @@
 //! What the menus and shortcuts do with notes: cutting, copying, quantising and the like.
 
 use super::*;
+use crate::note_rules::Rules;
 
 impl PianoRoll {
     /// Whether an action would do anything now.
@@ -11,9 +12,20 @@ impl PianoRoll {
             _ if self.clip.is_none() => false,
             NoteAction::Fit => true,
             _ if self.is_dragging() => false,
-            NoteAction::ChooseAll | NoteAction::Quantise => self.reachable().next().is_some(),
+            NoteAction::Row(choice) => self.can_change_row(self.pitch, choice),
+            NoteAction::ChooseAll
+            | NoteAction::Choose
+            | NoteAction::Quantise
+            | NoteAction::Tidy => self.reachable().next().is_some(),
             // A part with no notes can be given a melody, or a rhythm if it has drums.
             NoteAction::Reshape => !self.is_drums() || !self.drums().is_empty(),
+            NoteAction::ChooseRow | NoteAction::AddRow => {
+                let pitch = self.pitch;
+                self.reachable().any(|(_, note)| note.pitch == pitch)
+            }
+            NoteAction::ShowOthers => self.can_show_others(),
+            NoteAction::SwitchPart => self.seen_behind().next().is_some(),
+            NoteAction::PlayChosen => !self.chosen.is_empty(),
             NoteAction::Paste => !self.copied.is_empty(),
             NoteAction::Cut
             | NoteAction::Copy
@@ -26,6 +38,7 @@ impl PianoRoll {
                 .any(|(_, moves)| moves.count() > 0),
             NoteAction::ToKey => self.outside_key().next().is_some(),
             NoteAction::MarkCrowded => true,
+            NoteAction::PitchFromKeys => !self.is_drums(),
             NoteAction::Chords => !self.is_drums() && !self.shows_steps(),
             NoteAction::ChordSize | NoteAction::ChordTurn | NoteAction::ChordSpread => {
                 self.places_chords()
@@ -57,6 +70,11 @@ impl PianoRoll {
             NoteAction::Fit
                 | NoteAction::Reshape
                 | NoteAction::MarkCrowded
+                | NoteAction::Tidy
+                | NoteAction::ShowOthers
+                | NoteAction::PlayChosen
+                | NoteAction::Choose
+                | NoteAction::PitchFromKeys
                 | NoteAction::Chords
                 | NoteAction::ChordSize
                 | NoteAction::ChordTurn
@@ -85,7 +103,8 @@ impl PianoRoll {
                 };
                 let copied = self.copied.iter().copied();
                 let mut copied: Vec<_> = copied
-                    .filter(|note| self.rows.row(note.pitch).is_some())
+                    // A row is added for one that has none, while only those in use show.
+                    .filter(|note| self.shows_used() || self.rows.row(note.pitch).is_some())
                     .collect();
                 // The keyboard goes past what is pasted, which no key asked for.
                 self.key_place = false;
@@ -94,7 +113,7 @@ impl PianoRoll {
                         note.length = note.length.min(HIT);
                     }
                 }
-                let mut copies = note_edits::paste(&copied, at, self.length, self.new_id);
+                let mut copies = note_edits::paste(&copied, at, self.reach(), self.new_id);
                 copies.left_out += self.copied.len() - copied.len();
                 let end = copies.notes.iter().map(|(_, note)| note.end()).max();
                 let moving = self.copied_moves.clone();
@@ -102,13 +121,13 @@ impl PianoRoll {
                     && let Some(end) = end
                 {
                     // The first line where nothing that was pasted still sounds.
-                    let line = self.grid.before(end - 1) + self.grid.ticks();
+                    let line = self.grid.at_or_after(end);
                     self.tick = line.min(self.last_line());
                     self.pasted_to_end = line >= self.length;
                 }
             }
             NoteAction::Duplicate => {
-                let copies = note_edits::duplicate(&self.target_notes(), self.length, self.new_id);
+                let copies = note_edits::duplicate(&self.target_notes(), self.reach(), self.new_id);
                 let first = earliest(&copies.notes);
                 if self.add_copies(copies, &self.target_moves())
                     && let Some((_, first)) = first
@@ -171,7 +190,13 @@ impl PianoRoll {
                 self.open_up();
                 self.expect(Cause::Move);
             }
+            NoteAction::Row(choice) => self.change_row(self.pitch, choice),
             NoteAction::MarkCrowded => self.marks_crowded = !self.marks_crowded,
+            NoteAction::ChooseRow => self.choose_row(self.pitch, false),
+            NoteAction::AddRow => self.choose_row(self.pitch, true),
+            NoteAction::ShowOthers => self.show_others = !self.show_others,
+            NoteAction::SwitchPart => self.ask_for_part(),
+            NoteAction::PitchFromKeys => self.set_pitches_from_keys(!self.from_keys),
             NoteAction::Chords => {
                 self.chord_mode = !self.chord_mode;
                 self.shape.tried = None;
@@ -198,9 +223,48 @@ impl PianoRoll {
                 let at = [self.rows.names(), NUMBERS];
                 self.ask_about(ids, at);
             }
-            // The studio does this.
-            NoteAction::Reshape => {}
+            // The studio does these.
+            NoteAction::Reshape
+            | NoteAction::Tidy
+            | NoteAction::Choose
+            | NoteAction::PlayChosen => {}
         }
+    }
+
+    /// Chooses exactly the notes that fit these rules.
+    pub fn choose_matching(&mut self, rules: &Rules) {
+        if self.is_dragging() {
+            return;
+        }
+        self.chosen = rules.matching(self.reachable());
+        (self.anchor, self.key_place) = (None, false);
+    }
+
+    /// The drum rows, from the top, if the rows are drums.
+    pub fn drum_rows(&self) -> Option<Vec<(u8, String)>> {
+        let rows = 0..self.rows.len();
+        let rows = rows.filter_map(|row| Some((self.rows.pitch(row)?, self.row_name(row))));
+        self.is_drums().then(|| rows.collect())
+    }
+
+    /// Chooses every note on this row, as well as those chosen already if `keeps`.
+    pub(super) fn choose_row(&mut self, pitch: u8, keeps: bool) {
+        let rules = Rules {
+            pitches: 1_u128.checked_shl(pitch.into()),
+            ..Rules::default()
+        };
+        let row = rules.matching(self.reachable());
+        if !keeps {
+            self.chosen.clear();
+        }
+        self.chosen.extend(row);
+        self.anchor = None;
+    }
+
+    /// Puts the keyboard's place on this row.
+    #[cfg(test)]
+    pub fn set_keyboard_pitch(&mut self, pitch: u8) {
+        self.pitch = pitch;
     }
 
     /// Remembers a right-click, for the menu.
@@ -271,7 +335,7 @@ impl PianoRoll {
             return;
         }
         // The first and last grid lines inside the note, if any are.
-        let lowest = self.grid.before(first + self.grid.ticks() - 1);
+        let lowest = self.grid.at_or_after(first);
         let highest = self.grid.before(last);
         let free = free || !self.snap;
         let at = if !free && lowest <= highest {
@@ -382,7 +446,7 @@ impl PianoRoll {
             return self.group();
         }
         if self.shows_steps() {
-            let step = self.tick / self.grid.ticks();
+            let step = self.grid.index(self.tick);
             return self.hits_in(self.pitch, step).collect();
         }
         self.note_here().into_iter().collect()
@@ -390,6 +454,10 @@ impl PianoRoll {
 
     /// Whether there is anything to make louder or softer.
     pub fn has_target(&self) -> bool {
+        // Asked of many menu items, so the chosen notes are not copied out each time.
+        if !self.chosen.is_empty() {
+            return self.notes.iter().any(|(id, _)| self.chosen.contains(id));
+        }
         !self.targets().is_empty()
     }
 

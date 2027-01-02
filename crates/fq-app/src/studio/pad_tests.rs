@@ -706,7 +706,9 @@ fn a_pad_pressed_on_the_sound_tab_plays_as_softly_as_the_keys() {
         while t.listen(4_800) > 0.0 {}
         t.key(Key::Space);
     };
+    // A click goes by its height on the pad, until that is switched off.
     let pointer: fn(&mut Test) = |t| {
+        t.studio.keys().go_by_place(false);
         while t.listen(4_800) > 0.0 {}
         t.tap_pad(KICK);
     };
@@ -724,6 +726,30 @@ fn a_pad_pressed_on_the_sound_tab_plays_as_softly_as_the_keys() {
         let (soft, plain) = (loudest(true), loudest(false));
         assert!(soft > 0.0 && soft < plain, "{soft} {plain}");
     }
+}
+
+#[test]
+fn choosing_another_drum_pad_turns_no_dial_bit_by_bit() {
+    let mut t = rack();
+    let start = std::time::Instant::now();
+    t.studio.set_motion(fq_ui::tree::Motion::Full);
+    let hands = |t: &mut Test, after: u64| {
+        t.studio
+            .set_time(start + std::time::Duration::from_millis(after));
+        t.studio.layout(t.size, &mut t.text);
+        t.studio.paint(&mut Scene::default());
+        let dials = t.controls().into_iter();
+        let dials = dials
+            .filter(|(id, _)| t.is_visible(*id))
+            .collect::<Vec<_>>();
+        let dials = dials.into_iter();
+        let dial = |(id, _)| Some(t.studio.tree.get::<fq_ui::dial::Dial>(id)?.hand());
+        dials.filter_map(dial).collect::<Vec<_>>()
+    };
+    hands(&mut t, 0);
+    t.click_on(t.pad(KICK + 2));
+    let there = hands(&mut t, 0);
+    assert_eq!(hands(&mut t, 250), there);
 }
 
 #[test]

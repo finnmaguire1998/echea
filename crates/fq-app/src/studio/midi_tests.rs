@@ -1070,7 +1070,7 @@ fn news_of_keyboards_shows_for_a_while() {
 const STEP_TICKS: i64 = fq_time::TICKS_PER_SIXTEENTH;
 
 /// The pitch, first step and length in steps of each note, by track.
-fn notes_by_track(t: &Test) -> Vec<Vec<(u8, i64, i64)>> {
+pub(super) fn notes_by_track(t: &Test) -> Vec<Vec<(u8, i64, i64)>> {
     let step = |ticks: i64| (ticks + STEP_TICKS / 2).div_euclid(STEP_TICKS);
     let tracks = t.studio.song().tracks();
     tracks
@@ -1336,4 +1336,273 @@ fn a_bend_across_a_locked_clip_reaches_the_one_that_is_not_locked() {
     let heard = fq_compiler::track_moves(song, track);
     assert!(!heard.is_empty(), "the other clip has the rest of it");
     assert!(heard.iter().all(|new| new.tick >= 2 * step));
+}
+
+#[test]
+fn a_wheel_or_the_pedal_does_not_start_a_recording_that_waits() {
+    let mut midi = Midi::new();
+    midi.t.do_it(ActionId::StartOnNote);
+    midi.t.shortcut('r');
+    midi.pedal(true);
+    midi.wheel(127);
+    midi.bend_on(PIANO, 8_191);
+    midi.t.wait(20_000);
+    assert!(midi.t.studio.sound.is_waiting() && midi.t.is_recording());
+    // The pedal is still down when the first note comes, so the note is held by it.
+    midi.tap(60);
+    assert!(!midi.t.studio.sound.is_waiting());
+    assert!(midi.t.listen(4_800) > 0.01, "the pedal holds it");
+    midi.pedal(false);
+    midi.t.wait(STEP);
+    midi.t.key(Key::Space);
+    midi.t.wait(STEP);
+    let pedal = moves(&midi.t, MoveKind::Pedal);
+    assert_eq!(
+        pedal.first(),
+        Some(&(0, 1)),
+        "the pedal was recorded from the start"
+    );
+}
+
+// Pressure and the volume pedals.
+
+impl Midi {
+    fn press(&self, value: u8) {
+        let message = MidiMessage::ChannelPressure { channel: 0, value };
+        self.event(PIANO, now_nanos(), message);
+    }
+
+    fn press_key(&self, note: u8, value: u8) {
+        let message = MidiMessage::KeyPressure {
+            channel: 0,
+            note,
+            value,
+        };
+        self.event(PIANO, now_nanos(), message);
+    }
+
+    fn swell(&self, value: u8) {
+        self.control_on(PIANO, 11, value);
+    }
+}
+
+#[test]
+fn a_midi_keyboard_gives_its_pitch_to_the_chosen_notes() {
+    let mut midi = Midi::new();
+    midi.t.click(48, 0);
+    let id = midi.t.studio.song().notes().next().unwrap().0;
+    midi.t.studio.roll().choose_these(&[id]);
+    let action = ActionId::Note(crate::piano_roll::NoteAction::PitchFromKeys);
+    midi.t.studio.run(action, false, &mut midi.t.text);
+    midi.down(64);
+    midi.t.wait(1_024);
+    midi.up(64);
+    midi.t.wait(1_024);
+    assert_eq!(midi.t.notes(), [(64, 0, 1)]);
+}
+
+/// With an arpeggiator that keeps going.
+fn going() -> Midi {
+    let mut midi = Midi::new();
+    let add = ActionId::AddEffect(fq_devices::arpeggiator::ID);
+    midi.t.studio.run(add, false, &mut midi.t.text);
+    let song = midi.t.studio.song();
+    let (_, track) = song.tracks().next().unwrap();
+    let id = track.effects().next().unwrap().0;
+    let keep = fq_model::ControlId(fq_devices::arpeggiator::KEEP_GOING.0);
+    let set = fq_model::Command::SetControl(id, keep, Some(1.0));
+    midi.t.studio.apply(set);
+    midi.t.studio.refresh();
+    midi
+}
+
+impl Midi {
+    fn tap_key(&mut self, note: u8) {
+        self.down(note);
+        self.t.wait(STEP);
+        self.up(note);
+        self.t.wait(STEP);
+    }
+
+    /// Whether anything is still heard after a second.
+    fn goes_on(&mut self) -> bool {
+        self.t.wait(48_000);
+        self.t.listen(24_000) > 0.001
+    }
+}
+
+#[test]
+fn pressing_harder_is_heard_and_goes_with_the_key() {
+    let ways: [fn(&Midi, u8); 2] = [Midi::press, |midi, value| midi.press_key(48, value)];
+    for way in ways {
+        let heard = |pressed| {
+            let mut midi = Midi::new();
+            midi.t.command_shift_k();
+            midi.t.wait(1_024);
+            midi.down(48);
+            midi.t.wait(1_024);
+            way(&midi, pressed);
+            midi.t.wait(1_024);
+            let heard = midi.t.device.record(STEP);
+            (midi, heard)
+        };
+        let (_, light) = heard(0);
+        let (mut midi, hard) = heard(127);
+        assert_ne!(light, hard);
+        midi.up(48);
+        assert!(midi.is_at_rest(), "pressure ends with its key");
+    }
+}
+
+#[test]
+fn pressure_and_swells_are_recorded_and_played_back() {
+    let mut midi = Midi::new();
+    let info = |t: &Test| t.studio.song().tracks().next().unwrap().1.info().clone();
+    let before = info(&midi.t);
+    midi.t.shortcut('r');
+    midi.t.wait(2 * STEP);
+    midi.swell(40);
+    midi.down(60);
+    midi.t.wait(STEP);
+    midi.press(90);
+    midi.press_key(60, 70);
+    midi.t.wait(STEP);
+    midi.press(0);
+    midi.swell(127);
+    midi.t.wait(STEP);
+    midi.up(60);
+    midi.t.wait(STEP);
+    midi.t.key(Key::Space);
+    midi.t.wait(STEP);
+    let pressure = moves(&midi.t, MoveKind::Pressure);
+    let values: Vec<_> = pressure.iter().map(|point| point.1).collect();
+    assert_eq!(values, [90, 0]);
+    let swells = moves(&midi.t, MoveKind::Swell);
+    assert_eq!(swells[0].1, 40 * 127);
+    assert_eq!(swells.last().unwrap().1, MoveKind::FULL_SWELL);
+    let song = midi.t.studio.song();
+    let track = song.tracks().next().unwrap().1;
+    let clip = track.clips().next().unwrap().1;
+    let (id, _) = clip.notes().next().unwrap();
+    let own = clip.note_moves(id).expect("its own pressure");
+    let own = own.points(fq_model::NoteMoveKind::Pressure);
+    assert_eq!(own.last().unwrap().1, 70);
+    assert_eq!(info(&midi.t), before, "the volume slider does not move");
+}
+
+#[test]
+fn the_sound_stays_where_the_pedal_left_it_until_the_pedal_moves() {
+    type Way = (&'static str, fn(&mut Midi));
+    let ways: [Way; 4] = [
+        ("nothing", |_| ()),
+        ("unplugging", |midi| midi.disconnect(PIANO)),
+        ("another track", |midi| {
+            midi.t.click_clip(1);
+            midi.t.wait(1_024);
+            midi.t.click_clip(0);
+            midi.t.wait(1_024);
+        }),
+        ("the sound device closing", |midi| {
+            midi.disconnect(PIANO);
+            midi.t.studio.set_window_active(false);
+            assert!(!midi.stays_open_for(SPARE_TIME));
+            midi.t.studio.set_window_active(true);
+            midi.t.wait(1_024);
+        }),
+    ];
+    for (name, way) in ways {
+        let level = |swell: Option<u8>| {
+            let mut midi = Midi::new();
+            midi.t.add_track();
+            midi.t.click_clip(0);
+            midi.t.command_shift_k();
+            midi.t.wait(1_024);
+            if let Some(swell) = swell {
+                midi.swell(swell);
+            }
+            midi.t.wait(4_800);
+            way(&mut midi);
+            midi.t.play('a');
+            midi.t.wait(2_400);
+            midi.t.listen(4_800)
+        };
+        let full = level(None);
+        assert!(full > 0.01, "{name}: {full}");
+        assert_eq!(level(Some(0)), 0.0, "{name}");
+        let half = level(Some(64)) / full;
+        assert!((0.1..0.5).contains(&half), "{name}: {half}");
+    }
+}
+
+#[test]
+fn another_song_starts_at_full() {
+    for closes in [false, true] {
+        let mut midi = Midi::new();
+        midi.swell(0);
+        midi.t.wait(4_800);
+        if closes {
+            midi.disconnect(PIANO);
+            midi.t.studio.set_window_active(false);
+            assert!(!midi.stays_open_for(SPARE_TIME));
+        }
+        midi.t
+            .studio
+            .replace_song(Some(Song::default()), &mut midi.t.text);
+        midi.t.studio.set_window_active(true);
+        midi.t.command_shift_k();
+        midi.t.wait(1_024);
+        midi.t.play('a');
+        midi.t.wait(2_400);
+        assert!(midi.t.listen(4_800) > 0.01, "{closes}");
+    }
+}
+
+#[test]
+fn the_pedal_adds_and_takes_away_notes_of_an_arpeggio() {
+    let mut midi = going();
+    midi.tap_key(60);
+    assert!(midi.goes_on());
+    midi.pedal(true);
+    midi.tap_key(64);
+    // Both notes leave, and with the last of them the arpeggio stops.
+    midi.tap_key(60);
+    assert!(midi.goes_on(), "the E is left");
+    midi.tap_key(64);
+    midi.pedal(false);
+    assert!(!midi.goes_on());
+}
+
+#[test]
+fn an_arpeggio_stops_when_its_keyboard_is_unplugged() {
+    let mut midi = going();
+    midi.tap_key(60);
+    assert!(midi.goes_on());
+    midi.disconnect(PIANO);
+    assert!(!midi.goes_on());
+}
+
+#[test]
+fn choosing_another_track_leaves_an_arpeggio_going_until_the_keyboard_is_unplugged() {
+    let mut midi = going();
+    midi.tap_key(60);
+    let add = ActionId::AddTrack(fq_model::Track::SYNTH);
+    midi.t.studio.run(add, false, &mut midi.t.text);
+    midi.t.studio.refresh();
+    midi.t.studio.update();
+    assert!(midi.goes_on(), "the keyboard is still there");
+    midi.disconnect(PIANO);
+    assert!(!midi.goes_on());
+}
+
+#[test]
+fn unplugging_a_keyboard_leaves_an_arpeggio_that_the_letters_started() {
+    let mut midi = going();
+    midi.t.command_shift_k();
+    midi.t.play('a');
+    midi.t.wait(STEP);
+    midi.t.lift('a');
+    midi.t.wait(STEP);
+    assert!(midi.goes_on(), "before");
+    midi.disconnect(PIANO);
+    assert!(midi.goes_on());
 }

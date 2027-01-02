@@ -2,6 +2,7 @@
 
 use crate::actions::{KeyChoice, LoopEdit};
 use crate::auto_grid::{self, Auto};
+use crate::export_choice::Which;
 use fq_devices::{
     drum_kit, one_drum,
     presets::{KITS, PRESETS},
@@ -17,6 +18,7 @@ use super::in_key::{KeyPlaying, PlayMode};
 use crate::effect_row::ON_NOTES;
 
 use super::*;
+use crate::knobs::Does;
 use crate::touch::Touch;
 use crate::{
     actions::{Entry, Keys, RECENT, all, find},
@@ -72,15 +74,18 @@ pub fn song_actions(start: bool) -> Vec<ActionId> {
         ActionId::Open,
         ActionId::Save,
         ActionId::EarlierSaves,
+        ActionId::SecondCopy,
         ActionId::ImportMidi,
         ActionId::SaveClipMidi,
         ActionId::SaveSongMidi,
+        ActionId::SongSounds,
         ActionId::UseAsStart,
     ];
     if start {
         actions.push(ActionId::StartBlank);
     }
     actions.push(ActionId::Export);
+    actions.push(ActionId::SongDetails);
     actions
 }
 
@@ -99,19 +104,26 @@ pub fn song_items(
             ActionId::Open => "Open",
             ActionId::Save => "Save",
             ActionId::EarlierSaves => "Earlier saves",
+            ActionId::SecondCopy => "Second copy…",
             ActionId::ImportMidi => "Import MIDI file…",
             ActionId::SaveClipMidi => "Save clip as MIDI file…",
             ActionId::SaveSongMidi => "Save song as MIDI file…",
+            ActionId::SongSounds => "Sounds in this song…",
             ActionId::UseAsStart => "Use this song for new songs",
             ActionId::StartBlank => "Start new songs blank again",
+            ActionId::SongDetails => "Song details…",
             _ if exporting => "Cancel export",
             _ => "Export",
         });
         let item = with_keys(item, action, shortcuts);
         match (action, no_earlier) {
-            (ActionId::ImportMidi | ActionId::UseAsStart | ActionId::Export, _) => {
-                item.line_above()
-            }
+            (
+                ActionId::ImportMidi
+                | ActionId::SongSounds
+                | ActionId::UseAsStart
+                | ActionId::Export,
+                _,
+            ) => item.line_above(),
             // The reason is where keys would show, so there is room for only a few words.
             (ActionId::EarlierSaves, Some(why)) => {
                 let never_saved = why == crate::files::NEVER_SAVED;
@@ -130,6 +142,12 @@ pub fn song_items(
     items.collect()
 }
 
+/// What the menu beside Export does, by the place of the item.
+fn export_action(item: usize) -> Option<ActionId> {
+    let parts = [Which::Whole, Which::Loop, Which::Bars].map(ActionId::ExportPart);
+    parts.into_iter().chain([ActionId::ExportFade]).nth(item)
+}
+
 /// What "More" beside the notes has. Quantise and Reshape are there while their own buttons
 /// do not fit, which `folded` says for each.
 pub fn note_actions(folded: [bool; 2]) -> Vec<NoteAction> {
@@ -140,10 +158,19 @@ pub fn note_actions(folded: [bool; 2]) -> Vec<NoteAction> {
     actions
 }
 
+/// What the items about rows stand for, in their order.
+const ROW_ACTIONS: [ActionId; 4] = [
+    ActionId::Rows(false),
+    ActionId::Rows(true),
+    ActionId::AddRow(true),
+    ActionId::AddRow(false),
+];
+const DRUM_ROWS: &str = "Drum tracks show every drum.";
+
 /// One for each of [`note_actions`]. Those that cannot be used now are faint.
 pub fn note_items(
     folded: [bool; 2],
-    marks: bool,
+    ticks: [bool; 3],
     chords: (bool, bool),
     can: impl Fn(NoteAction) -> bool,
     shortcuts: &Shortcuts,
@@ -158,8 +185,11 @@ pub fn note_items(
         let mut item = with_keys(MenuItem::new(name), ActionId::Note(action), shortcuts);
         let starts_tools =
             action == NoteAction::Quantise || action == NoteAction::Reshape && !folded[0];
-        if action == NoteAction::MarkCrowded {
-            item = item.ticked(marks);
+        match action {
+            NoteAction::MarkCrowded => item = item.ticked(ticks[0]),
+            NoteAction::PitchFromKeys => item = item.ticked(ticks[1]),
+            NoteAction::ShowOthers => item = item.ticked(ticks[2]),
+            _ => {}
         }
         if action == NoteAction::Chords {
             item = item.ticked(chords.0);
@@ -169,7 +199,11 @@ pub fn note_items(
         }
         let starts_group = matches!(
             action,
-            NoteAction::OctaveUp | NoteAction::OpenUp | NoteAction::Chords | NoteAction::Fit
+            NoteAction::OctaveUp
+                | NoteAction::PlayChosen
+                | NoteAction::OpenUp
+                | NoteAction::Chords
+                | NoteAction::Fit
         );
         if starts_tools || starts_group {
             item = item.line_above();
@@ -314,6 +348,31 @@ pub fn touch_items(chosen: Touch, shortcuts: &Shortcuts) -> Vec<MenuItem> {
     items.into()
 }
 
+/// What is listed after the touches, to connect buttons and see what is connected.
+const LINKS: [ActionId; 4] = [
+    ActionId::ConnectButton(Does::Play),
+    ActionId::ConnectButton(Does::Record),
+    ActionId::ConnectButton(Does::Loop),
+    ActionId::ConnectedList,
+];
+
+/// What the menu beside the notes has about a keyboard's knobs and buttons.
+pub fn link_items(shortcuts: &Shortcuts) -> Vec<MenuItem> {
+    let mut items =
+        LINKS.map(|action| with_keys(MenuItem::new(link_name(action)), action, shortcuts));
+    items[0] = items[0].clone().line_above();
+    items.into()
+}
+
+fn link_name(action: ActionId) -> &'static str {
+    match action {
+        ActionId::ConnectButton(Does::Play) => "Connect a button for Play",
+        ActionId::ConnectButton(Does::Record) => "Connect a button for Record",
+        ActionId::ConnectButton(Does::Loop) => "Connect a button for Loop",
+        _ => "Connected knobs and buttons",
+    }
+}
+
 fn timing_name(strength: Option<u8>) -> String {
     match strength {
         None => "Timing: as played".into(),
@@ -338,6 +397,51 @@ pub(super) fn record_for_name(bars: u8) -> String {
     }
 }
 
+/// The choices in the menu beside the tempo.
+pub(super) const SPEEDS: [u8; 4] = [100, 90, 75, 50];
+
+/// What an item of the menu beside the metronome does. [`click_items`] has the same order.
+fn click_choice(item: usize) -> Option<ActionId> {
+    let bars = usize::from(Clicks::MOST_BARS);
+    // A heading comes before the parts of a beat.
+    match item.checked_sub(bars + 1) {
+        None => u8::try_from(item).ok().map(ActionId::CountIn),
+        Some(0) => Some(ActionId::StartOnNote),
+        Some(1) => Some(ActionId::ClickOnlyRecording),
+        Some(2) => None,
+        Some(after) if after <= 2 + usize::from(MOST_PARTS) => {
+            u8::try_from(after - 2).ok().map(ActionId::ClickParts)
+        }
+        // The swings of the song come last.
+        Some(after) => {
+            let place = after - 3 - usize::from(MOST_PARTS);
+            swing::Choice::all().nth(place).map(ActionId::Swing)
+        }
+    }
+}
+
+pub(super) const START_ON_NOTE: &str = "Start when I play";
+
+/// What the menu beside the metronome calls each choice of clicks between the beats.
+pub(super) fn click_parts_name(parts: u8) -> &'static str {
+    match parts {
+        2 => "Halves",
+        3 => "Thirds",
+        4 => "Quarters",
+        _ => "Nothing",
+    }
+}
+
+/// The same for the menu beside the tempo.
+pub(super) fn speed_name(percent: u8) -> &'static str {
+    match percent {
+        90 => "90%",
+        75 => "75%",
+        50 => "50%",
+        _ => "Full",
+    }
+}
+
 pub(super) fn count_in_name(bars: u8) -> String {
     match bars {
         0 => "No count-in".into(),
@@ -357,6 +461,7 @@ fn note_name(action: NoteAction) -> &'static str {
         NoteAction::SwitchOff => "Switch off",
         NoteAction::Join => "Join",
         NoteAction::ToKey => "Move to the key",
+        NoteAction::PitchFromKeys => "Pitch from keys",
         NoteAction::OctaveUp => "Octave up",
         NoteAction::OctaveDown => "Octave down",
         NoteAction::StretchLonger => "Stretch longer",
@@ -366,8 +471,16 @@ fn note_name(action: NoteAction) -> &'static str {
         NoteAction::ClearMoves => "Clear movements",
         NoteAction::Quantise => "Quantise",
         NoteAction::Reshape => "Reshape",
+        NoteAction::Choose => "Choose notes…",
+        NoteAction::ChooseRow => "Choose this row",
+        NoteAction::AddRow => "Add this row to the choice",
+        NoteAction::PlayChosen => "Play the chosen notes",
+        NoteAction::ShowOthers => "Show other tracks",
+        NoteAction::SwitchPart => "Go to a track behind",
         NoteAction::OpenUp => "Open up low notes",
         NoteAction::MarkCrowded => "Mark crowded low notes",
+        NoteAction::Row(choice) => choice.name_in_find(),
+        NoteAction::Tidy => "Tidy up notes…",
         NoteAction::Chords => "Place whole chords",
         NoteAction::ChordSize => "Next chord: 3, 4 or 5 notes",
         NoteAction::ChordTurn => "Next chord: turn upside down",
@@ -451,6 +564,7 @@ impl<O: Output> Studio<O> {
             ActionId::Save => "Save",
             ActionId::SaveAs => "Save as",
             ActionId::EarlierSaves => "Earlier saves",
+            ActionId::SecondCopy => "Second copy",
             ActionId::UseAsStart => "Use this song for new songs",
             ActionId::StartBlank => "Start new songs blank again",
             ActionId::ImportMidi => "Import MIDI file",
@@ -471,6 +585,15 @@ impl<O: Output> Studio<O> {
                     "Click only while recording",
                 );
             }
+            ActionId::StartOnNote => START_ON_NOTE,
+            ActionId::ClickParts(1) => "No clicks between the beats",
+            ActionId::ClickParts(2) => "Click on halves of a beat",
+            ActionId::ClickParts(3) => "Click on thirds of a beat",
+            ActionId::ClickParts(_) => "Click on quarters of a beat",
+            ActionId::Speed(100) => "Play at full speed",
+            ActionId::Speed(90) => "Play at 90% speed",
+            ActionId::Speed(75) => "Play at 75% speed",
+            ActionId::Speed(_) => "Play at half speed",
             ActionId::GoToBar => "Go to a bar",
             ActionId::Loop => {
                 let on = self.song().loop_range().on;
@@ -500,10 +623,25 @@ impl<O: Output> Studio<O> {
                 return either(self.is_exporting(), "Cancel the export", "Export");
             }
             ActionId::ShareLast => "Share last export",
+            ActionId::ExportAgain => "Export again",
+            ActionId::ExportPart(Which::Whole) => "Export from start to end",
+            ActionId::ExportPart(Which::Loop) => "Export only the loop",
+            ActionId::ExportPart(Which::Bars) => "Export from bar to bar",
+            ActionId::ExportFade => "Let the last sounds fade",
             ActionId::CheckSong => "Check the song",
             ActionId::StartEmpty => "Start empty",
+            ActionId::SongDetails => "Song details",
             ActionId::Find => "Find an action",
             ActionId::SendFeedback => "Send feedback",
+            ActionId::SongSounds => "Sounds in this song",
+            ActionId::HeldShortcuts => {
+                let hides = self.hides_held_shortcuts;
+                return either(
+                    hides,
+                    "Show shortcuts while I hold ⌘",
+                    "Stop showing shortcuts while I hold ⌘",
+                );
+            }
             ActionId::ShowTour => "Show me around",
             ActionId::ShowNotes => "Show Notes",
             ActionId::ShowSound => "Show Sound",
@@ -516,6 +654,7 @@ impl<O: Output> Studio<O> {
                 let out = self.has_window(Place::Sound);
                 return either(out, "Put Sound back", "Open Sound in its own window");
             }
+            ActionId::ShowScore => "Show Score",
             ActionId::ShowWords => "Show Words",
             ActionId::WordsFull => "Show words in the full window",
             ActionId::MarkLine => "Start this line of the words here",
@@ -539,6 +678,15 @@ impl<O: Output> Studio<O> {
             ActionId::Expand => {
                 let expanded = self.shell().is_expanded();
                 return either(expanded, "Shrink the panel", "Expand the panel");
+            }
+            ActionId::ClickLoudness => "Loudness from where I click",
+            ActionId::NameChords => {
+                let on = self.played_name.is_on();
+                return either(
+                    on,
+                    "Stop naming the chords you play",
+                    "Name the chords you play",
+                );
             }
             ActionId::ShowKeys => {
                 let panel = self.tree.get::<NotesPanel>(self.ids.notes);
@@ -564,17 +712,25 @@ impl<O: Output> Studio<O> {
                 Lane::Pedal => "Hold the pedal",
                 Lane::Bend => "Bend up",
                 Lane::Wheel => "More wheel",
+                Lane::Pressure => "More pressure",
+                Lane::Swell => "Swell up",
             },
             ActionId::Quieter => match self.roll().lane_for_keys() {
                 Lane::Loudness => "Quieter",
                 Lane::Pedal => "Lift the pedal",
                 Lane::Bend => "Bend down",
                 Lane::Wheel => "Less wheel",
+                Lane::Pressure => "Less pressure",
+                Lane::Swell => "Swell down",
             },
             ActionId::ShowLane(lane) => return format!("Show {}", lane.name().to_lowercase()),
             ActionId::Steps => {
                 return either(self.roll().shows_steps(), "Turn steps off", "Turn steps on");
             }
+            ActionId::Rows(false) => "Show all note rows",
+            ActionId::Rows(true) => "Show only used note rows",
+            ActionId::AddRow(true) => "Add a row above",
+            ActionId::AddRow(false) => "Add a row below",
             ActionId::Draw => {
                 return either(self.roll().draws(), "Turn draw off", "Turn draw on");
             }
@@ -587,6 +743,9 @@ impl<O: Output> Studio<O> {
             ActionId::Touch(touch) => touch.name(),
             ActionId::ConnectKnob => "Connect a knob",
             ActionId::DisconnectKnob => "Disconnect knob",
+            ActionId::UsualValue => "Back to the usual value",
+            ActionId::ScrollTurnsDials => "Scrolling turns dials",
+            ActionId::ConnectButton(_) | ActionId::ConnectedList => link_name(action),
             ActionId::Grid(size) => return format!("Grid: {}", size.name()),
             ActionId::AutoGrid(auto) => return format!("Grid: {}", auto.name()),
             ActionId::FinerGrid => "Finer grid",
@@ -621,6 +780,7 @@ impl<O: Output> Studio<O> {
                 Choice::Up => "Move the track up",
                 Choice::Down => "Move the track down",
                 Choice::Delete => "Delete the track",
+                Choice::PlayedBy => "Choose the keyboard that plays the track",
             },
             ActionId::Height(height) => match height {
                 Height::Folded => "Fold the track",
@@ -757,6 +917,15 @@ impl<O: Output> Studio<O> {
             ActionId::Keep if self.live.is_recording() => (false, "Your notes are being recorded."),
             ActionId::Keep => (self.live.can_keep(), "Play something first."),
             ActionId::ShareLast => (self.can_share(), "Export the song first."),
+            ActionId::ExportFade => {
+                let part = self.export_options.choice.which != Which::Whole;
+                (part, "The whole song always fades.")
+            }
+            ActionId::ExportAgain if self.is_exporting() => (false, "An export is running."),
+            ActionId::ExportAgain if self.song().notes().next().is_none() => {
+                (false, "Add a note first.")
+            }
+            ActionId::ExportAgain => (self.last_export().is_some(), "Export the song first."),
             ActionId::Export => {
                 let can = self.is_exporting() || self.has_something_to_export();
                 (can, "Add a note first.")
@@ -835,6 +1004,11 @@ impl<O: Output> Studio<O> {
             }
             ActionId::ConnectKnob => return self.knob_refusal(false),
             ActionId::DisconnectKnob => return self.knob_refusal(true),
+            ActionId::UsualValue => return self.usual_refusal(),
+            // The clipboard is only read when Paste is asked for, so nothing is refused here.
+            ActionId::Note(NoteAction::Copy | NoteAction::Paste) if self.acts_on_dial(action) => {
+                return None;
+            }
             ActionId::AddWave if !self.sound_panel.is_synth() => {
                 (false, "Only the synth has waves.")
             }
@@ -882,7 +1056,9 @@ impl<O: Output> Studio<O> {
             ),
             _ if self.zooms_song(action) => return None,
             ActionId::ZoomIn | ActionId::ZoomOut => (self.roll().has_clip(), CHOOSE_CLIP),
-            ActionId::Steps => (self.roll().is_drums(), "Only drum tracks have steps."),
+            ActionId::Rows(_) => (!self.roll().is_drums(), DRUM_ROWS),
+            ActionId::AddRow(_) if self.roll().is_drums() => (false, DRUM_ROWS),
+            ActionId::AddRow(_) => (self.roll().shows_used(), "Show only the used rows first."),
             ActionId::Draw | ActionId::Snap => {
                 (!self.roll().shows_steps(), "Turn steps off first.")
             }
@@ -891,10 +1067,13 @@ impl<O: Output> Studio<O> {
                 (roll.has_target() || roll.lane_place().is_some(), CHOOSE)
             }
             ActionId::ShowLane(lane) => {
-                if lane != Lane::Loudness && self.roll().is_drums() {
-                    (false, "Drum tracks only have loudness.")
+                if !lane.is_for_drums() && self.roll().is_drums() {
+                    (false, "Drums have only loudness and swells.")
                 } else {
-                    (self.shell().can_expand(), "The window is too small.")
+                    // A window that is too low to expand the notes gives them all its room
+                    // already. That is enough, unless the piano keys take some of it.
+                    let has_room = self.shell().can_expand() || !self.has_keys_below();
+                    (has_room, "Hide the piano keys first.")
                 }
             }
             ActionId::Note(note) if self.effect_with_keys(action).is_some() => {
@@ -916,14 +1095,26 @@ impl<O: Output> Studio<O> {
                 }
             }
             ActionId::Note(action) => {
+                let recording = self.live.is_recording();
+                let records = recording && action == NoteAction::PitchFromKeys;
                 let roll = self.roll();
                 let reason = match action {
                     _ if !roll.has_clip() => CHOOSE_CLIP,
-                    NoteAction::ChooseAll | NoteAction::Quantise | NoteAction::Reshape => NO_NOTES,
+                    NoteAction::ChooseAll
+                    | NoteAction::Choose
+                    | NoteAction::Quantise
+                    | NoteAction::Reshape
+                    | NoteAction::Tidy => NO_NOTES,
                     NoteAction::Paste => "Copy a note first.",
                     NoteAction::SwitchOff => CHOOSE,
+                    NoteAction::ChooseRow | NoteAction::AddRow => "No notes are on this row.",
+                    NoteAction::PlayChosen => CHOOSE,
+                    NoteAction::ShowOthers => "Drum tracks cannot show other tracks.",
+                    NoteAction::SwitchPart => "Show other tracks first.",
                     NoteAction::Join if roll.is_drums() => "Hits have no length to join.",
                     NoteAction::Join => "Choose two notes of one pitch.",
+                    NoteAction::PitchFromKeys if roll.is_drums() => "Drums have no pitch.",
+                    NoteAction::PitchFromKeys => "Stop recording first.",
                     NoteAction::ToKey if roll.is_drums() => "Drums have no key.",
                     NoteAction::ToKey => "No note is outside the key.",
                     NoteAction::ClearMoves if roll.has_target() => "These notes do not move.",
@@ -942,9 +1133,13 @@ impl<O: Output> Studio<O> {
                     }
                     NoteAction::OctaveUp => "They cannot go any higher.",
                     NoteAction::OctaveDown => "They cannot go any lower.",
+                    NoteAction::Row(_) if !roll.shows_steps() => {
+                        "Show the steps of a drum track first."
+                    }
+                    NoteAction::Row(_) => "That row has no hits.",
                     _ => CHOOSE,
                 };
-                (roll.can(action), reason)
+                (roll.can(action) && !records, reason)
             }
             ActionId::Reshape(kind) => {
                 let notes = self.reshape_notes();
@@ -1015,6 +1210,10 @@ impl<O: Output> Studio<O> {
                     Choice::Up => (place > 0, "This is the first track."),
                     Choice::Down => (place + 1 < count, "This is the last track."),
                     Choice::Delete => (count > 1, "A song needs at least one track."),
+                    Choice::PlayedBy => (
+                        self.tracks.list.is_shown(&self.tree),
+                        "The list of tracks is hidden.",
+                    ),
                 }
             }
             ActionId::AddEffect(kind) if kind == ON_NOTES.1 && !self.sound_panel.is_synth() => {
@@ -1160,6 +1359,7 @@ impl<O: Output> Studio<O> {
             Action::Pressed => {
                 let buttons = [
                     (ids.play, ActionId::Play),
+                    (ids.slow, ActionId::Speed(100)),
                     (ids.record, ActionId::Record),
                     (ids.rub, ActionId::RubOut),
                     (ids.keep, ActionId::Keep),
@@ -1176,6 +1376,8 @@ impl<O: Output> Studio<O> {
                     (ids.turn_loop, ActionId::Loop),
                     (ids.quantise, ActionId::Note(NoteAction::Quantise)),
                     (ids.reshape, ActionId::Note(NoteAction::Reshape)),
+                    (ids.choose_notes, ActionId::Note(NoteAction::Choose)),
+                    (ids.others, ActionId::Note(NoteAction::ShowOthers)),
                     (ids.expand, ActionId::Expand),
                     (
                         ids.own_window,
@@ -1199,7 +1401,10 @@ impl<O: Output> Studio<O> {
                 action.or_else(replace).or_else(preset)
             }
             Action::Chosen(item) if id == ids.song_menu => {
-                song_actions(self.files.has_start()).get(item).copied()
+                // Then what the menu beside Export has, while it does not fit.
+                let actions = song_actions(self.files.has_start());
+                let after = item.checked_sub(actions.len());
+                after.map_or_else(|| actions.get(item).copied(), export_action)
             }
             Action::Chosen(item) if id == ids.length => match part_length::BARS.get(item) {
                 Some(bars) => Some(ActionId::PartLength(*bars)),
@@ -1217,29 +1422,38 @@ impl<O: Output> Studio<O> {
                     .get(item)
                     .copied()
                     .map(ActionId::RecordFor);
-                // The menu has Rub out after the lengths, where the bar has no room for it.
-                Some(bars.unwrap_or(ActionId::RubOut))
+                // Where the bar has no room for them, the menu has Rub out after the lengths,
+                // and then the speeds.
+                let folded = || {
+                    let after = item.checked_sub(record_file::BARS.len())?;
+                    match after.checked_sub(1) {
+                        None => Some(ActionId::RubOut),
+                        Some(speed) => SPEEDS.get(speed).copied().map(ActionId::Speed),
+                    }
+                };
+                bars.or_else(folded)
             }
-            Action::Chosen(item) if id == ids.click_menu => match u8::try_from(item) {
-                Ok(bars @ 0..=Clicks::MOST_BARS) => Some(ActionId::CountIn(bars)),
-                _ => {
-                    let first = usize::from(Clicks::MOST_BARS) + 2;
-                    let swing = item.checked_sub(first);
-                    let swing = swing.map(|place| swing::Choice::all().nth(place));
-                    swing.map_or(Some(ActionId::ClickOnlyRecording), |choice| {
-                        choice.map(ActionId::Swing)
-                    })
-                }
-            },
+            Action::Chosen(item) if id == ids.click_menu => click_choice(item),
+            Action::Chosen(item) if id == ids.speed_menu => {
+                SPEEDS.get(item).copied().map(ActionId::Speed)
+            }
+            Action::Chosen(item) if id == ids.export_menu => export_action(item),
+            Action::Chosen(item) if id == ids.rows => ROW_ACTIONS.get(item).copied(),
             Action::Chosen(item) if id == ids.lane => {
-                Lane::ALL.get(item).copied().map(ActionId::ShowLane)
+                let lanes = self.roll().lanes();
+                lanes.get(item).copied().map(ActionId::ShowLane)
             }
             Action::Chosen(item) if id == ids.note_menu => {
                 let folded = self.folded_tools();
                 let actions = note_actions(folded).into_iter().map(ActionId::Note);
+                let [steps, rows] = self.folded_views();
+                let actions = actions.chain(steps.then_some(ActionId::Steps));
+                let rows = rows.then_some(ROW_ACTIONS);
+                let actions = actions.chain(rows.into_iter().flatten());
                 let mut actions = actions
                     .chain(TIMINGS.map(ActionId::Timing))
-                    .chain(Touch::ALL.map(ActionId::Touch));
+                    .chain(Touch::ALL.map(ActionId::Touch))
+                    .chain(LINKS);
                 actions.nth(item)
             }
             Action::Chosen(item) if id == self.reshape.tools => {
@@ -1248,6 +1462,7 @@ impl<O: Output> Studio<O> {
             Action::Selected(NOTES) if id == ids.tabs => Some(ActionId::ShowNotes),
             Action::Selected(SOUND) if id == ids.tabs => Some(ActionId::ShowSound),
             Action::Selected(MIXER) if id == ids.tabs => Some(ActionId::ShowMixer),
+            Action::Selected(SCORE) if id == ids.tabs => Some(ActionId::ShowScore),
             Action::Selected(WORDS) if id == ids.tabs => Some(ActionId::ShowWords),
             _ => {
                 let preset = self.sound_panel.preset_of(id, action);
@@ -1275,6 +1490,8 @@ impl<O: Output> Studio<O> {
             quantise,
             reshape,
             note_menu,
+            choose_notes,
+            others,
             own_window,
             ..
         } = self.ids;
@@ -1296,6 +1513,8 @@ impl<O: Output> Studio<O> {
             draw,
             quantise,
             reshape,
+            choose_notes,
+            others,
             own_window,
         ];
         if !finds && from_button.contains(&id) {
@@ -1333,7 +1552,7 @@ impl<O: Output> Studio<O> {
         if action == ActionId::StopAll {
             return self.run(action, repeat, text);
         }
-        if self.shell().is_feedback_open() || self.shell().is_check_open() {
+        if self.is_box_open() {
             return false;
         }
         if self.shell().is_finder_open() && action != ActionId::Find {
@@ -1347,7 +1566,7 @@ impl<O: Output> Studio<O> {
         }
         let tab = matches!(
             action,
-            ActionId::ShowNotes | ActionId::ShowSound | ActionId::ShowMixer
+            ActionId::ShowNotes | ActionId::ShowSound | ActionId::ShowMixer | ActionId::ShowScore
         );
         // It would cut the drag into two steps to undo. A click on the button is not a key.
         if action == ActionId::Keep && self.tree.is_dragging() {
@@ -1386,8 +1605,14 @@ impl<O: Output> Studio<O> {
         let fields = [
             self.tracks.list.field(),
             self.ids.length_field,
+            self.info.boxes[0],
+            self.info.boxes[1],
+            self.info.boxes[2],
+            self.info.boxes[3],
             self.ids.position_field,
             self.instruments.field(),
+            self.ids.bars_fields[0],
+            self.ids.bars_fields[1],
             self.words.typing,
         ];
         self.tree.focused().is_some_and(|id| fields.contains(&id))
@@ -1403,6 +1628,7 @@ impl<O: Output> Studio<O> {
                 || self.acts_on_clips(action)
                 || self.effect_with_keys(action).is_some()
                 || self.pad_with_keys(action).is_some())
+            || self.acts_on_dial(action)
     }
 
     /// The only way to do any of them, apart from the buttons in a row of tracks or effects.
@@ -1429,6 +1655,17 @@ impl<O: Output> Studio<O> {
         );
         if !explains && self.refusal(action).is_some() {
             return false;
+        }
+        if let ActionId::Note(note @ (NoteAction::Copy | NoteAction::Paste)) = action
+            && self.acts_on_dial(action)
+            && let Some(dial) = self.dial_at_focus()
+        {
+            if note == NoteAction::Copy {
+                self.copy_value(&dial);
+            } else {
+                self.paste_value(&dial);
+            }
+            return true;
         }
         if let ActionId::Note(note) = action
             && self.acts_on_clips(action)
@@ -1504,10 +1741,20 @@ impl<O: Output> Studio<O> {
                 let done = self.files.start_blank();
                 self.note_message = done.map(str::to_owned);
             }
+            ActionId::SecondCopy => self.files.ask_about_second_copy(),
             ActionId::ImportMidi => self.files.ask_for_midi(),
+            ActionId::SongDetails => return self.open_details(text),
             ActionId::SaveClipMidi => self.save_clip_midi(),
             ActionId::SaveSongMidi => self.save_song_midi(),
+            ActionId::ExportPart(which) => self.choose_export(which, text),
+            ActionId::ExportFade => self.export_options.choice.toggle_fade(),
+            ActionId::ExportAgain => {
+                self.close_bars_box(true);
+                self.export_again();
+                return false;
+            }
             ActionId::Export => {
+                self.close_bars_box(true);
                 self.export_or_cancel(text);
                 return false;
             }
@@ -1519,8 +1766,22 @@ impl<O: Output> Studio<O> {
             ActionId::Metronome => self.toggle_metronome(),
             ActionId::CountIn(bars) => self.change_clicks(Clicks {
                 count_in: bars,
+                start_on_note: false,
                 ..self.sound.clicks()
             }),
+            ActionId::StartOnNote => {
+                let clicks = self.sound.clicks();
+                self.change_clicks(Clicks {
+                    start_on_note: !clicks.start_on_note,
+                    ..clicks
+                });
+            }
+            ActionId::ClickParts(parts) => {
+                let mut clicks = self.sound.clicks();
+                clicks.pattern.parts = parts;
+                self.change_clicks(clicks);
+            }
+            ActionId::Speed(percent) => self.choose_speed(percent),
             ActionId::ClickOnlyRecording => {
                 let clicks = self.sound.clicks();
                 self.change_clicks(Clicks {
@@ -1559,6 +1820,8 @@ impl<O: Output> Studio<O> {
                 }
             }
             ActionId::SendFeedback => return self.open_feedback(text),
+            ActionId::SongSounds => self.open_song_sounds(text),
+            ActionId::HeldShortcuts => self.toggle_held_shortcuts(),
             ActionId::ShowTour => return self.start_tour(text),
             ActionId::RestoreShortcuts => {
                 if !self.shell().is_finder_open() && !self.open_finder(text) {
@@ -1582,6 +1845,7 @@ impl<O: Output> Studio<O> {
             ActionId::NotesWindow => self.toggle_window(Place::Notes, text),
             ActionId::SoundWindow => self.toggle_window(Place::Sound, text),
             ActionId::MixerWindow => self.toggle_window(Place::Mixer, text),
+            ActionId::ShowScore => self.reveal_panel(SCORE, false),
             ActionId::Solo => self.toggle_solo(self.chosen_place()),
             ActionId::ClearPeak => self.mixer.clear_peak(&mut self.tree),
             ActionId::AllEffects => {
@@ -1596,6 +1860,8 @@ impl<O: Output> Studio<O> {
                 self.set_expanded(!expanded);
             }
             ActionId::ShowKeys => self.toggle_keys(),
+            ActionId::ClickLoudness => self.toggle_click_loudness(),
+            ActionId::NameChords => self.played_name.switch(self.folder.as_deref()),
             ActionId::Instruments => self.toggle_instruments(),
             ActionId::ShowFiles => self.show_your_files(),
             ActionId::SearchPanel => self.search_panel(),
@@ -1616,6 +1882,18 @@ impl<O: Output> Studio<O> {
                 self.roll().show_steps(steps);
                 self.show_tools();
             }
+            ActionId::Rows(used) => {
+                if self.roll().set_used(used) {
+                    self.show_song();
+                    if used {
+                        self.roll().reveal_all();
+                    }
+                }
+            }
+            ActionId::AddRow(above) => {
+                self.roll().add_row(above);
+                self.edit_notes();
+            }
             ActionId::Draw => {
                 let draws = !self.roll().draws();
                 self.roll().set_draws(draws);
@@ -1633,9 +1911,17 @@ impl<O: Output> Studio<O> {
                 }
                 self.roll().choose_lane(lane);
             }
+            ActionId::Note(NoteAction::Choose) => {
+                self.reveal_panel(NOTES, false);
+                self.toggle_choose();
+            }
             ActionId::Note(NoteAction::Reshape) => {
                 self.reveal_panel(NOTES, false);
                 self.toggle_reshape();
+            }
+            ActionId::Note(NoteAction::Tidy) => {
+                self.show_panel(NOTES, false);
+                self.start_tidying();
             }
             ActionId::Reshape(kind) => {
                 self.reveal_panel(NOTES, false);
@@ -1646,6 +1932,14 @@ impl<O: Output> Studio<O> {
                 self.follow_crowding();
                 self.roll().act(action);
                 self.edit_notes();
+                match action {
+                    NoteAction::ShowOthers => self.show_song(),
+                    NoteAction::SwitchPart => {
+                        self.follow_asked_part(text);
+                    }
+                    NoteAction::PlayChosen => self.play_chosen(),
+                    _ => {}
+                }
                 if action == NoteAction::MarkCrowded {
                     let marks = self.roll().marks_crowded();
                     crowded::save(self.folder.as_deref(), marks);
@@ -1667,6 +1961,14 @@ impl<O: Output> Studio<O> {
             ActionId::Touch(touch) => self.choose_touch(touch),
             ActionId::ConnectKnob => self.knob_action(false),
             ActionId::DisconnectKnob => self.knob_action(true),
+            ActionId::UsualValue => {
+                if let Some(dial) = self.dial_at_focus() {
+                    self.back_to_usual(&dial);
+                }
+            }
+            ActionId::ScrollTurnsDials => self.toggle_scroll_turns(),
+            ActionId::ConnectButton(does) => self.connect_button(does),
+            ActionId::ConnectedList => self.open_links(text),
             ActionId::Timing(strength) => {
                 self.cancel_drag(text);
                 self.set_timing(strength);

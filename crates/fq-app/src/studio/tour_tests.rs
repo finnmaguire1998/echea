@@ -350,11 +350,11 @@ fn what_the_person_changes_stays_changed() {
     t.go_to_stop("Shape the sound");
     let tabs = t.studio.tree.rect(t.studio.ids.tabs);
     assert_eq!(t.studio.shell().shown_panel(), SOUND);
-    // The first tab is Notes, and the third is Mixer.
+    // The first tab is Notes, and the last is Score.
     t.click_at_point([tabs.x + tabs.w - 10.0, tabs.y + tabs.h / 2.0]);
-    assert_eq!(t.studio.shell().shown_panel(), MIXER);
+    assert_eq!(t.studio.shell().shown_panel(), SCORE);
     t.click_on(t.studio.ids.guide.close);
-    assert_eq!(t.studio.shell().shown_panel(), MIXER);
+    assert_eq!(t.studio.shell().shown_panel(), SCORE);
 }
 
 #[test]

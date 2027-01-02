@@ -25,6 +25,9 @@ pub const SPEED: ParameterId = ParameterId(2);
 pub const OCTAVES: ParameterId = ParameterId(3);
 pub const LENGTH: ParameterId = ParameterId(4);
 pub const KEEP_GOING: ParameterId = ParameterId(5);
+pub const START: ParameterId = ParameterId(6);
+pub const REPEATS: ParameterId = ParameterId(7);
+pub const FADE: ParameterId = ParameterId(8);
 
 /// How long a step of each speed lasts, in quarter notes.
 pub const STEPS: [f64; 7] = [0.125, 1.0 / 6.0, 0.25, 1.0 / 3.0, 0.5, 0.75, 1.0];
@@ -131,8 +134,9 @@ impl Chord {
         self.count = kept;
     }
 
-    /// The pitch and velocity that play at this step, if any do.
-    fn at(&self, step: usize, order: Order, octaves: usize) -> Option<(u8, u8)> {
+    /// The pitch and velocity that play at this step, if any do, and how many steps one round
+    /// of the chord takes.
+    fn at(&self, step: usize, settings: &Settings) -> Option<(u8, u8, usize)> {
         // The pattern and someone who plays along can hold the same pitch. It plays once.
         let mut notes = [(0_u8, 0_u8); KEYS];
         let mut count = 0;
@@ -146,13 +150,13 @@ impl Chord {
             }
         }
         let notes = notes.get_mut(..count)?;
-        if order != Order::AsPlayed {
+        if settings.order != Order::AsPlayed {
             // This never uses the heap.
             notes.sort_unstable();
         }
         let mut all = [(0_u8, 0_u8); MOST_NOTES];
         let mut count = 0;
-        for octave in 0..octaves.min(MOST_OCTAVES) {
+        for octave in 0..settings.octaves.min(MOST_OCTAVES) {
             for (pitch, velocity) in notes.iter() {
                 let pitch = usize::from(*pitch) + 12 * octave;
                 if let Ok(pitch) = u8::try_from(pitch)
@@ -167,7 +171,18 @@ impl Chord {
         if count == 0 {
             return None;
         }
-        all.get(order.place(step, count)).copied()
+        let cycle = match settings.order {
+            Order::UpAndDown => count.saturating_sub(1).saturating_mul(2).max(1),
+            _ => count,
+        };
+        let which = step / settings.repeats.max(1);
+        let which = which.wrapping_add(settings.start);
+        let (pitch, velocity) = all.get(settings.order.place(which, count)).copied()?;
+        Some((
+            pitch,
+            velocity,
+            cycle.saturating_mul(settings.repeats.max(1)),
+        ))
     }
 }
 
@@ -225,7 +240,7 @@ impl FreeRun {
 
 /// An arpeggiator: it plays the notes of a chord one after another.
 pub struct Arpeggiator {
-    controls: Controls<5>,
+    controls: Controls<8>,
     sample_rate: f64,
     chord: Chord,
     /// How many steps the chord has played.
@@ -234,6 +249,10 @@ pub struct Arpeggiator {
     free: Option<FreeRun>,
     /// For the next note.
     next_key: u32,
+    /// How many steps there have been since a key last went down, for the fade.
+    faded: usize,
+    /// The next note with this key joins or leaves the chord.
+    joining: Option<NoteKey>,
 }
 
 /// What a call plays with.
@@ -246,6 +265,12 @@ struct Settings {
     samples: f64,
     /// How much of its step a note lasts, up to 1.
     length: f64,
+    /// Which note of the order comes first, from 0.
+    start: usize,
+    /// How often each note plays before the next one.
+    repeats: usize,
+    /// How much of the first round's strength each round loses, up to 1.
+    fade: f32,
 }
 
 impl Arpeggiator {
@@ -262,11 +287,13 @@ impl Arpeggiator {
             sounding: None,
             free: None,
             next_key: 0,
+            faded: 0,
+            joining: None,
         }
     }
 
     fn settings(&self, bpm: f64) -> Settings {
-        let [order, speed, octaves, length, _] = self.controls.values;
+        let [order, speed, octaves, length, _, start, repeats, fade] = self.controls.values;
         // `limit` keeps the choice in the list.
         let quarters = STEPS.get(speed as usize).copied().unwrap_or(0.25);
         Settings {
@@ -275,6 +302,9 @@ impl Arpeggiator {
             quarters,
             samples: (quarters * 60.0 / bpm * self.sample_rate).max(1.0),
             length: f64::from(length) / 100.0,
+            start: start as usize,
+            repeats: repeats as usize + 1,
+            fade: fade / 100.0,
         }
     }
 
@@ -285,7 +315,14 @@ impl Arpeggiator {
                 pitch,
                 velocity,
             } => {
-                if !self.chord.is_held() {
+                let joins = self.joining.take() == Some(key) && self.keeps_going();
+                self.faded = 0;
+                if joins && self.chord.keys().iter().any(|other| other.pitch == pitch) {
+                    self.chord.retain(|other| other.pitch != pitch);
+                    self.end_without_keys(frame, sent);
+                    return;
+                }
+                if !joins && !self.chord.is_held() {
                     // A new chord begins. One that kept going is over.
                     self.chord.clear();
                     self.step = 0;
@@ -309,7 +346,13 @@ impl Arpeggiator {
                     self.end_without_keys(frame, sent);
                 }
             }
+            DeviceEvent::Join { key } => self.joining = Some(key),
+            DeviceEvent::LetGoKept => {
+                self.chord.retain(|key| key.key.is_some());
+                self.end_without_keys(frame, sent);
+            }
             DeviceEvent::Cut => {
+                self.joining = None;
                 self.chord.clear();
                 self.end_without_keys(frame, sent);
             }
@@ -321,13 +364,15 @@ impl Arpeggiator {
                 }
             }
             // These go straight to the instrument.
-            DeviceEvent::Bend { .. } | DeviceEvent::Wheel { .. } | DeviceEvent::MoveNote { .. } => {
-            }
+            DeviceEvent::Bend { .. }
+            | DeviceEvent::Wheel { .. }
+            | DeviceEvent::Pressure { .. }
+            | DeviceEvent::MoveNote { .. } => {}
         }
     }
 
     fn keeps_going(&self) -> bool {
-        let [.., keep_going] = self.controls.values;
+        let [_, _, _, _, keep_going, ..] = self.controls.values;
         keep_going >= 0.5
     }
 
@@ -351,10 +396,23 @@ impl Arpeggiator {
     /// Plays the next note of the chord.
     fn play(&mut self, settings: &Settings, frame: usize, sent: &mut EventBuffer) {
         self.end(frame, sent);
-        let note = self.chord.at(self.step, settings.order, settings.octaves);
+        let note = self.chord.at(self.step, settings);
         self.step = self.step.wrapping_add(1);
-        let Some((pitch, velocity)) = note.filter(|_| self.sounding.is_none()) else {
+        let since = self.faded;
+        self.faded = since.saturating_add(1);
+        let Some((pitch, velocity, round)) = note.filter(|_| self.sounding.is_none()) else {
             return;
+        };
+        let velocity = if settings.fade > 0.0 {
+            let left = 1.0 - (since / round.max(1)) as f32 * settings.fade;
+            // Never negative, and no more than it was.
+            let faded = (f32::from(velocity) * left.max(0.0)).round() as u8;
+            if faded == 0 {
+                return;
+            }
+            faded
+        } else {
+            velocity
         };
         let key = own_key(self.next_key);
         self.next_key = self.next_key.wrapping_add(1);
@@ -478,6 +536,7 @@ impl Device for Arpeggiator {
     fn reset(&mut self) {
         self.chord.clear();
         (self.step, self.sounding, self.free) = (0, None, None);
+        (self.faded, self.joining) = (0, None);
     }
 
     fn latency_samples(&self) -> u32 {
@@ -557,6 +616,38 @@ fn descriptor() -> DeviceDescriptor {
                 "Carries on after you let go of the keys, until you press others, stop the \
                  song or turn this off.",
                 ParameterKind::Switch { default: false },
+            ),
+            parameter(
+                START,
+                "Start at step",
+                "Which note of the order plays first.",
+                choice(&["1", "2", "3", "4", "5", "6", "7", "8"], 0),
+            ),
+            parameter(
+                REPEATS,
+                "Each note plays",
+                "How often each note repeats before the next one.",
+                choice(
+                    &[
+                        "Once", "2 times", "3 times", "4 times", "5 times", "6 times", "7 times",
+                        "8 times",
+                    ],
+                    0,
+                ),
+            ),
+            parameter(
+                FADE,
+                "Fade",
+                "Makes each round softer than the one before, until it is silent. A new key \
+                 starts it again.",
+                ParameterKind::Number {
+                    unit: "%".into(),
+                    min: 0.0,
+                    max: 100.0,
+                    default: 0.0,
+                    curve: Curve::Linear,
+                    smoothing_ms: 0.0,
+                },
             ),
         ],
     }

@@ -10,6 +10,7 @@ use crate::{
         Action, Event, EventCtx, Handled, Key, LayoutCtx, PaintCtx, PointerShape, Pointing, Size,
         Widget,
     },
+    turn::Turn,
 };
 
 /// Its box, which moves by itself.
@@ -202,7 +203,65 @@ impl NumberField {
     }
 }
 
+impl Turn for NumberField {
+    fn step(&mut self, steps: i32) -> Option<Action> {
+        let before = self.value;
+        self.set_value(self.steps_from(before, steps.into()));
+        (self.value != before).then(|| Action::ValueChanged(self.value.into()))
+    }
+
+    fn place(&self) -> f64 {
+        let (min, max) = self.ends();
+        // A range of a single value has no length to divide by.
+        if max <= min {
+            return 0.0;
+        }
+        (self.number() - min) / (max - min)
+    }
+
+    fn turn_to(&mut self, place: f64) -> Option<Action> {
+        let (min, max) = self.ends();
+        self.put(min + place * (max - min))
+    }
+
+    /// No knob can be linked to one.
+    fn set_linked(&mut self, _: bool) -> bool {
+        false
+    }
+
+    fn number(&self) -> f64 {
+        self.value.into()
+    }
+
+    fn words(&self) -> String {
+        format!("{}{}", self.value, self.unit)
+    }
+
+    fn ends(&self) -> (f64, f64) {
+        ((*self.range.start()).into(), (*self.range.end()).into())
+    }
+
+    fn usual(&self) -> Option<f64> {
+        None
+    }
+
+    fn put(&mut self, value: f64) -> Option<Action> {
+        let before = self.value;
+        // The cast keeps what is outside at the ends.
+        self.set_value(value.round() as u32);
+        (self.value != before).then_some(Action::ValueChanged(self.value.into()))
+    }
+
+    fn notch(&mut self, up: bool, _: bool) -> Option<Action> {
+        self.put(self.number() + if up { 1.0 } else { -1.0 })
+    }
+}
+
 impl Widget for NumberField {
+    fn turn(&mut self) -> Option<&mut dyn Turn> {
+        Some(self)
+    }
+
     fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
         ctx.accept_focus();
         let number = match self.typing() {

@@ -26,16 +26,22 @@ const RECENT: [&[ActionId]; 2] = [
     },
     &[ActionId::ClearRecent],
 ];
-const FILE: [&[ActionId]; 5] = [
+const FILE: [&[ActionId]; 6] = [
     &[ActionId::New, ActionId::Open],
-    &[ActionId::Save, ActionId::SaveAs],
+    &[ActionId::Save, ActionId::SaveAs, ActionId::SecondCopy],
     &[ActionId::UseAsStart, ActionId::StartBlank],
     &[
         ActionId::ImportMidi,
         ActionId::SaveClipMidi,
         ActionId::SaveSongMidi,
     ],
-    &[ActionId::Export, ActionId::ShareLast],
+    &[ActionId::SongSounds],
+    &[
+        ActionId::Export,
+        ActionId::ExportAgain,
+        ActionId::ShareLast,
+        ActionId::SongDetails,
+    ],
 ];
 const EDIT: [&[ActionId]; 3] = [
     &[ActionId::Undo, ActionId::Redo],
@@ -53,12 +59,16 @@ const THEMES: [&[ActionId]; 1] = [&[
     ActionId::Theme(Theme::Light),
     ActionId::MatchMac,
 ]];
+const SCROLLING: [&[ActionId]; 1] = [&[ActionId::ScrollTurnsDials]];
 const ZOOM: [&[ActionId]; 1] = [&[
     ActionId::WindowZoomIn,
     ActionId::WindowZoomOut,
     ActionId::WindowZoomReset,
 ]];
-const HELP: [&[ActionId]; 1] = [&[ActionId::Find, ActionId::ShowTour, ActionId::SendFeedback]];
+const HELP: [&[ActionId]; 2] = [
+    &[ActionId::Find, ActionId::ShowTour, ActionId::SendFeedback],
+    &[ActionId::HeldShortcuts],
+];
 
 /// Every choice in the menus. The id of each is its place here.
 pub fn choices() -> impl Iterator<Item = ActionId> {
@@ -67,6 +77,7 @@ pub fn choices() -> impl Iterator<Item = ActionId> {
         .chain(&EDIT)
         .chain(&THEMES)
         .chain(&ZOOM)
+        .chain(&SCROLLING)
         .chain(&HELP)
         .chain(&RECENT);
     groups.flat_map(|group| group.iter().copied())
@@ -83,6 +94,10 @@ pub struct Now<'a> {
     pub theme: Theme,
     /// The theme follows the Mac.
     pub follows_mac: bool,
+    /// Scrolling turns dials.
+    pub scroll_turns: bool,
+    /// Whether shortcuts show while Command is held.
+    pub held_shortcuts: bool,
     pub exporting: bool,
     pub full_screen: bool,
     /// Something must be answered or closed first, so nearly everything is faint.
@@ -108,7 +123,11 @@ pub fn menus(now: &Now, mut can: impl FnMut(ActionId) -> bool) -> Vec<Menu> {
             _ => name(action, now.exporting),
         },
         keys: now.shortcuts.keys(action).and_then(shown_keys),
-        ticked: if now.follows_mac {
+        ticked: if action == ActionId::ScrollTurnsDials {
+            now.scroll_turns
+        } else if action == ActionId::HeldShortcuts {
+            now.held_shortcuts
+        } else if now.follows_mac {
             action == ActionId::MatchMac
         } else {
             action == ActionId::Theme(now.theme)
@@ -152,6 +171,8 @@ pub fn menus(now: &Now, mut can: impl FnMut(ActionId) -> bool) -> Vec<Menu> {
     let mut view = groups(&THEMES);
     view.push(Item::Line);
     view.extend(groups(&ZOOM));
+    view.push(Item::Line);
+    view.extend(groups(&SCROLLING));
     view.extend([
         Item::Line,
         Item::System(SystemItem::FullScreen {
@@ -196,14 +217,18 @@ fn name(action: ActionId, exporting: bool) -> String {
         ActionId::ClearRecent => "Clear this list",
         ActionId::Save => "Save",
         ActionId::SaveAs => "Save as…",
+        ActionId::SecondCopy => "Second copy…",
         ActionId::UseAsStart => "Use this song for new songs",
         ActionId::StartBlank => "Start new songs blank again",
         ActionId::ImportMidi => "Import MIDI file…",
         ActionId::SaveClipMidi => "Save clip as MIDI file…",
         ActionId::SaveSongMidi => "Save song as MIDI file…",
+        ActionId::SongSounds => "Sounds in this song…",
         ActionId::Export if exporting => "Cancel export",
         ActionId::Export => "Export WAV…",
         ActionId::ShareLast => "Share last export…",
+        ActionId::ExportAgain => "Export again",
+        ActionId::SongDetails => "Song details…",
         ActionId::Undo => "Undo",
         ActionId::Redo => "Redo",
         ActionId::Note(NoteAction::Cut) => "Cut",
@@ -213,12 +238,14 @@ fn name(action: ActionId, exporting: bool) -> String {
         ActionId::Note(NoteAction::SwitchOff) => "Switch off",
         ActionId::Theme(theme) => return format!("Theme: {}", theme.name()),
         ActionId::MatchMac => "Theme: Match the Mac",
+        ActionId::ScrollTurnsDials => "Scrolling turns dials",
         ActionId::WindowZoomIn => "Zoom in",
         ActionId::WindowZoomOut => "Zoom out",
         ActionId::WindowZoomReset => "Actual size",
         ActionId::Find => "Find anything…",
         ActionId::ShowTour => "Show me around",
         ActionId::SendFeedback => "Send feedback…",
+        ActionId::HeldShortcuts => "Show shortcuts while I hold ⌘",
         _ => unreachable!("no menu has this"),
     };
     name.into()
@@ -243,6 +270,7 @@ fn shown_keys(keys: Keys) -> Option<MenuKeys> {
         Key::Enter => '\r',
         Key::Backspace => '\u{8}',
         Key::Delete => '\u{7F}',
+        Key::F10 => '\u{F70D}',
         Key::Tab | Key::Space | Key::Escape => return None,
     };
     Some(MenuKeys { key, shift })
@@ -280,6 +308,8 @@ mod tests {
             shortcuts,
             theme: Theme::Charcoal,
             follows_mac: false,
+            scroll_turns: false,
+            held_shortcuts: false,
             exporting: false,
             full_screen: false,
             busy: false,
@@ -339,6 +369,7 @@ mod tests {
                     "-",
                     "Save ⌘S",
                     "Save as… ⇧⌘S",
+                    "Second copy…",
                     "-",
                     "Use this song for new songs",
                     "Start new songs blank again",
@@ -347,8 +378,12 @@ mod tests {
                     "Save clip as MIDI file…",
                     "Save song as MIDI file…",
                     "-",
+                    "Sounds in this song…",
+                    "-",
                     "Export WAV… ⌘E",
+                    "Export again",
                     "Share last export…",
+                    "Song details…",
                 ],
             ),
             (
@@ -377,11 +412,21 @@ mod tests {
                     "Zoom out ⌘-",
                     "Actual size ⌘0",
                     "-",
+                    "Scrolling turns dials",
+                    "-",
                     "FullScreen { on: false, enabled: true }",
                 ],
             ),
             ("Window", &["Minimise { keys: true }", "Zoom"]),
-            ("Help", &["Find anything… ⌘K", "Show me around"]),
+            (
+                "Help",
+                &[
+                    "Find anything… ⌘K",
+                    "Show me around",
+                    "-",
+                    "Show shortcuts while I hold ⌘",
+                ],
+            ),
         ];
         let expected = expected.map(|(title, items)| {
             let items = items.iter().map(|item| (*item).to_owned());
@@ -454,6 +499,7 @@ mod tests {
         let menus = menus(&now, |_| true);
         let file = &written(&menus)[1].1;
         assert!(file.contains(&"Cancel export ⌘E".to_owned()), "{file:?}");
+        assert_eq!(file.last().map(String::as_str), Some("Song details…"));
     }
 
     #[test]
@@ -506,7 +552,7 @@ mod tests {
             _ => None,
         });
         let ids: Vec<_> = ids.collect();
-        assert_eq!(ids.len(), 27);
+        assert_eq!(ids.len(), 31);
         for id in ids {
             assert!(asked.contains(&chosen(id).unwrap()));
         }

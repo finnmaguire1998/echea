@@ -1,5 +1,6 @@
 //! Gets, adds, uses and removes packs, with a pretend server.
 
+use crate::awake::{KEEPER, Work};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -11,6 +12,7 @@ use std::{
     time::Duration,
 };
 
+use fq_devices::presets::Category;
 use fq_format::pack::{self, Changes};
 use fq_platform::download::DownloadError;
 use fq_ui::tree::Key;
@@ -270,6 +272,27 @@ fn a_download_shows_how_far_it_is_and_can_be_cancelled() {
     t.settle_packs();
     assert_eq!(t.pack_row(), (String::new(), vec!["Get"]));
     assert!(t.pack_note().is_empty() && names(&sounds).is_empty());
+}
+
+#[test]
+fn the_mac_is_kept_awake_while_a_pack_downloads() {
+    let folder = Folder::new();
+    let mut t = folder.start();
+    let server = Server::new(Does::Send);
+    t.sounds_folder(&folder, &server);
+    t.open_window();
+    let log = || KEEPER.with(|keeper| std::mem::take(&mut *keeper.log.lock().unwrap()));
+    let once = [(Work::Download, true), (Work::Download, false)];
+    for does in [Does::Lose, Does::Send] {
+        log();
+        server.set(does);
+        t.press_pack(Act::Get);
+        t.settle_packs();
+        assert_eq!(log(), once);
+    }
+    t.press_pack(Act::Remove);
+    t.settle_packs();
+    assert_eq!(log(), []);
 }
 
 #[test]
@@ -546,6 +569,189 @@ fn a_new_track_takes_a_chosen_instrument_of_a_pack_and_the_usual_sound_once_it_h
         "{}",
         t.status()
     );
+}
+
+/// A moving pad and rain, which have only loud recordings, as the Textures pack has.
+fn textures() -> Vec<u8> {
+    let samples: Vec<_> = (0..24_000)
+        .map(|i| 0.25 * (i as f32 / 200.0 * std::f32::consts::TAU).sin())
+        .collect();
+    let map = |name: &str, group: &str, about: &str| {
+        format!(
+            r#"{{"name":"{name}","group":"{group}","about":"{about}","plays_on":false,
+            "release":0.9,"zones":[{{"file":"060.wav","key":60,"w":"loud","cents":0,"gain":0,
+            "loop":[4000,24000]}}]}}"#
+        )
+        .into_bytes()
+    };
+    pack::zip(&[
+        ("long-tide/060.wav", wav(48_000, &samples)),
+        ("long-tide/map.json", map("Long Tide", "Pad", "Slow, wide")),
+        ("wet-window/060.wav", wav(48_000, &samples)),
+        (
+            "wet-window/map.json",
+            map("Wet Window", "Texture", "Rain, close"),
+        ),
+    ])
+}
+
+impl Test {
+    fn drop_pack(&mut self, folder: &Folder, name: &str, zip: &[u8]) {
+        let file = folder.join(name);
+        fs::write(&file, zip).unwrap();
+        self.studio.drop_files(vec![file], None);
+        self.settle_packs();
+    }
+
+    /// The names of the sounds that "Find" offers for a word.
+    fn found_in_find(&mut self, typed: &str) -> Vec<String> {
+        let entries = self.studio.entries();
+        let found = crate::actions::find(typed, &entries, &[]);
+        found
+            .into_iter()
+            .filter(|place| matches!(entries[*place].action, crate::actions::ActionId::Preset(_)))
+            .map(|place| entries[place].name.clone())
+            .collect()
+    }
+}
+
+#[test]
+fn a_dropped_texture_pack_is_known_and_joins_the_pads_and_the_textures() {
+    let folder = Folder::new();
+    let mut t = folder.start();
+    let sounds = t.sounds_folder(&folder, &Server::new(Does::Send));
+    let groups = |t: &Test| {
+        let shown = t.studio.instruments.shown(&t.studio.tree);
+        let mut groups: Vec<_> = shown.iter().map(|item| item.category).collect();
+        groups.dedup();
+        groups
+    };
+    assert!(
+        !groups(&t).contains(&Category::Texture),
+        "no pack, no group"
+    );
+
+    // The name of the file says nothing, and there is no `pack.json`.
+    t.drop_pack(&folder, "Downloads (2).zip", &textures());
+    assert_eq!(names(&sounds), ["textures"]);
+    let group = |name| t.recorded_item(name).map(|item| item.category);
+    assert_eq!(group("Long Tide"), Some(Category::Pad));
+    assert_eq!(group("Wet Window"), Some(Category::Texture));
+    assert_eq!(groups(&t).last(), Some(&Category::Texture));
+
+    for typed in ["texture", "Textures", "rain", "ambient"] {
+        let found = crate::instruments::search(typed, &t.studio.packs.items());
+        assert!(
+            found.iter().any(|item| item.name == "Wet Window"),
+            "{typed}"
+        );
+        let found = t.found_in_find(typed);
+        assert!(
+            found.contains(&"Sound: Wet Window".into()),
+            "{typed}: {found:?}"
+        );
+    }
+    t.open_window();
+    let rows = t.studio.pack_window.rows(&t.studio.tree);
+    let row = rows.iter().find(|row| row.id == "textures");
+    assert_eq!(row.map(|row| row.name.as_str()), Some("Textures"));
+}
+
+#[test]
+fn a_song_with_a_texture_is_the_same_after_the_pack_is_removed() {
+    let folder = Folder::new();
+    let mut t = folder.start();
+    let sounds = t.sounds_folder(&folder, &Server::new(Does::NoInternet));
+    t.drop_pack(&folder, "textures.zip", &textures());
+    let rain = t.recorded_item("Wet Window").unwrap();
+    t.studio
+        .use_instruments(crate::instruments::Request::Use(rain), &mut t.text);
+    t.settle_packs();
+    t.wait_for_sounds();
+    assert!(t.first_track().recorded().is_some());
+    t.studio.packs.press("textures", Act::Removed);
+    t.settle_packs();
+    assert!(names(&sounds).is_empty());
+    let song = t.studio.song().clone();
+    t.save_as(folder.join("Rain.echea"));
+    t.quit();
+    drop(t);
+    let mut t = folder.start();
+    t.open(folder.join("Rain.echea"));
+    t.wait_for_sounds();
+    assert!(t.studio.song() == &song);
+    assert_eq!(t.studio.missing_text(), None);
+}
+
+#[test]
+fn an_instrument_without_soft_recordings_plays_every_key_at_every_strength() {
+    let folder = Folder::new();
+    let mut t = folder.start();
+    t.sounds_folder(&folder, &Server::new(Does::NoInternet));
+    t.drop_pack(&folder, "textures.zip", &textures());
+    for item in t.studio.packs.items() {
+        let playable = t.studio.packs.find(item.id).unwrap();
+        let recorded =
+            playable.recorded(vec!["0000000000000000.wav".into(); playable.files().len()]);
+        // With no soft one, the loud one plays at every strength. Its keys are all of them.
+        for one in &recorded.recordings {
+            assert_eq!((one.keys, one.soft), ((0, 127), false), "{}", item.name);
+        }
+    }
+}
+
+#[test]
+fn five_packs_and_their_buttons_fit_the_smallest_window() {
+    let folder = Folder::new();
+    let mut t = folder.start();
+    t.resize((640.0, 420.0));
+    t.sounds_folder(&folder, &Server::new(Does::NoInternet));
+    for (name, first) in [
+        ("orchestra.zip", "violins-long"),
+        ("pianos.zip", "grand-bright"),
+        ("guitars.zip", "guitar-nylon"),
+        ("synths.zip", "mini-bass"),
+        ("textures.zip", "long-tide"),
+    ] {
+        let map = format!(
+            r#"{{"name":"{first}","group":"Pad","zones":[{{"file":"060.wav","key":60,
+            "w":"loud","cents":0,"gain":0,"loop":[4000,24000]}}]}}"#
+        );
+        let zip = pack::zip(&[
+            (&*format!("{first}/060.wav"), wav(48_000, &[0.1; 24_000])),
+            (&*format!("{first}/map.json"), map.into_bytes()),
+        ]);
+        t.drop_pack(&folder, name, &zip);
+    }
+    t.open_window();
+    t.resize_to_show();
+    let rows = t.studio.pack_window.rows(&t.studio.tree);
+    let order: Vec<_> = rows.iter().map(|row| row.name.as_str()).collect();
+    assert_eq!(
+        order,
+        [
+            "Orchestra",
+            "Pianos and organs",
+            "Guitars and basses",
+            "Classic synths",
+            "Textures"
+        ]
+    );
+    let window = t.studio.pack_window;
+    let shown: Vec<_> = rows
+        .iter()
+        .map(|row| window.button(&t.studio.tree, &row.id, Act::Remove).unwrap())
+        .collect();
+    let open = t.studio.tree.rect(window.open_button());
+    assert!(open.y + open.h <= 420.0, "{open:?}");
+    for button in shown {
+        let rect = t.studio.tree.rect(button);
+        assert!(
+            rect.y >= 0.0 && rect.y + rect.h <= open.y,
+            "{rect:?} {open:?}"
+        );
+        assert!(rect.x >= 0.0 && rect.x + rect.w <= 640.0, "{rect:?}");
+    }
 }
 
 /// Every file below a folder.

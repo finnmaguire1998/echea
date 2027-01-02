@@ -362,6 +362,8 @@ fn copies_and_both_halves_keep_the_pedal_and_the_wheels() {
             (MoveKind::Pedal, vec![(0, 1), (500, 0)]),
             (MoveKind::Bend, vec![(100, -70), (bar_start(1) + 9, 80)]),
             (MoveKind::Wheel, vec![(7, 127)]),
+            (MoveKind::Pressure, vec![(9, 80), (700, 0)]),
+            (MoveKind::Swell, vec![(3, 4_000)]),
         ] {
             let all = 0..bar_start(2);
             let set = Command::SetMoves(ClipId::new(first), kind, all, moves);

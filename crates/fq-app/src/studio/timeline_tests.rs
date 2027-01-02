@@ -904,6 +904,11 @@ fn notes_that_are_not_shown_stay_as_they_are() {
         TrackId::new(0),
         ClipTimes::new(0, bar_start(1)),
     ));
+    // Another part follows, so that a drag cannot make this one longer.
+    let song = t.studio.song().clone();
+    let next = Clip::new(ClipTimes::new(bar_start(1), bar_start(1)));
+    let add = Command::AddClip(TrackId::new(0), song.new_clip_id(), Box::new(next));
+    t.studio.apply(add);
     t.studio.history.end_step();
     t.studio.layout(t.size, &mut t.text);
     t.key(Key::Delete);

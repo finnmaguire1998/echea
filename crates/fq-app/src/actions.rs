@@ -3,6 +3,7 @@
 //! This knows nothing about widgets. Buttons, menus, shortcuts and the box that searches
 //! all mean one of these.
 
+use crate::export_choice::Which;
 use std::collections::BTreeMap;
 
 use crate::auto_grid::Auto;
@@ -23,10 +24,11 @@ use fq_ui::{
 
 use crate::{
     effect_row,
+    knobs::Does,
     move_lane::Lane,
     pads::{Choice as PadChoice, Way},
     part_length,
-    piano_roll::NoteAction,
+    piano_roll::{NoteAction, RowChoice},
     reshape::ToolKind,
     row_height::Height,
     swing,
@@ -178,22 +180,37 @@ pub enum ActionId {
     UseAsStart,
     /// Give that copy up.
     StartBlank,
+    /// Choose where a second copy of every song goes.
+    SecondCopy,
     ImportMidi,
     SaveClipMidi,
     SaveSongMidi,
+    /// Open the window of the sounds that the song uses.
+    SongSounds,
     Export,
     /// Opens the menu of ways to share the last export.
     ShareLast,
+    /// Repeats the last export, with the next number on its name.
+    ExportAgain,
+    /// Chooses which part of the song Export writes.
+    ExportPart(Which),
+    /// Whether to let the last sounds of a part fade.
+    ExportFade,
+    SongDetails,
     /// List what may be wrong with the song, without exporting it.
     CheckSong,
     StartEmpty,
     Find,
     SendFeedback,
+    /// Whether shortcuts show while Command is held.
+    HeldShortcuts,
     /// The tour of the window.
     ShowTour,
     ShowNotes,
     ShowSound,
     ShowMixer,
+    /// The slow drawing of the song.
+    ShowScore,
     /// Show the words of the song, with the keyboard in them.
     ShowWords,
     /// Show the words over the whole window.
@@ -210,6 +227,9 @@ pub enum ActionId {
     SoundWindow,
     Expand,
     ShowKeys,
+    ClickLoudness,
+    /// Whether the status line names the chords that are played.
+    NameChords,
     /// Show or hide the Instruments panel.
     Instruments,
     /// Show the panel's tab of the user's own files.
@@ -233,6 +253,10 @@ pub enum ActionId {
     Quieter,
     /// Boxes to click a beat together, on a drum track.
     Steps,
+    /// Shows only the note rows in use, or all of them.
+    Rows(bool),
+    /// A row above those in use, or below.
+    AddRow(bool),
     /// Whether one click adds a note.
     Draw,
     Snap,
@@ -243,6 +267,12 @@ pub enum ActionId {
     CountIn(u8),
     /// Whether the metronome is silent unless something records.
     ClickOnlyRecording,
+    /// Whether a recording waits for the first note, with no count-in.
+    StartOnNote,
+    /// Click this many times to a beat.
+    ClickParts(u8),
+    /// Play the song at this share of its tempo, in percent.
+    Speed(u8),
     /// Opens a field in the top bar to type where to go.
     GoToBar,
     /// Plays every second step of the song late, or none.
@@ -292,6 +322,12 @@ pub enum ActionId {
     /// Link a knob of a MIDI keyboard to the dial or slider that has the keyboard.
     ConnectKnob,
     DisconnectKnob,
+    /// Put the dial or slider that has the keyboard back to its usual value.
+    UsualValue,
+    /// Whether scrolling over a dial or a slider turns it.
+    ScrollTurnsDials,
+    ConnectButton(Does),
+    ConnectedList,
     Grid(GridSize),
     /// Makes the grid's size go by the zoom.
     AutoGrid(Auto),
@@ -356,14 +392,25 @@ pub fn all() -> Vec<ActionId> {
         EarlierSaves,
         UseAsStart,
         StartBlank,
+        SecondCopy,
         ImportMidi,
         SaveClipMidi,
         SaveSongMidi,
+        SongSounds,
         Metronome,
         CountIn(0),
         CountIn(1),
         CountIn(2),
         ClickOnlyRecording,
+        StartOnNote,
+        ClickParts(1),
+        ClickParts(2),
+        ClickParts(3),
+        ClickParts(4),
+        Speed(100),
+        Speed(90),
+        Speed(75),
+        Speed(50),
         GoToBar,
         Loop,
         LoopClip,
@@ -373,14 +420,22 @@ pub fn all() -> Vec<ActionId> {
         FindSound,
         Export,
         ShareLast,
+        ExportAgain,
+        ExportPart(Which::Whole),
+        ExportPart(Which::Loop),
+        ExportPart(Which::Bars),
+        ExportFade,
+        SongDetails,
         CheckSong,
         StartEmpty,
         Find,
         SendFeedback,
+        HeldShortcuts,
         ShowTour,
         ShowNotes,
         ShowSound,
         ShowMixer,
+        ShowScore,
         ShowWords,
         WordsFull,
         MarkLine,
@@ -392,6 +447,7 @@ pub fn all() -> Vec<ActionId> {
         AllEffects,
         Expand,
         ShowKeys,
+        NameChords,
         Instruments,
         ShowFiles,
         SearchPanel,
@@ -407,6 +463,9 @@ pub fn all() -> Vec<ActionId> {
         MatchMac,
         RestoreShortcuts,
         Note(NoteAction::ChooseAll),
+        Note(NoteAction::Choose),
+        Note(NoteAction::ChooseRow),
+        Note(NoteAction::AddRow),
         Note(NoteAction::Cut),
         Note(NoteAction::Copy),
         Note(NoteAction::Paste),
@@ -421,8 +480,13 @@ pub fn all() -> Vec<ActionId> {
         Note(NoteAction::StretchShorter),
         Note(NoteAction::EditLane),
         Note(NoteAction::ToKey),
+        Note(NoteAction::PlayChosen),
+        Note(NoteAction::ShowOthers),
+        Note(NoteAction::SwitchPart),
+        Note(NoteAction::PitchFromKeys),
         Note(NoteAction::OpenUp),
         Note(NoteAction::MarkCrowded),
+        Note(NoteAction::Tidy),
         Note(NoteAction::Chords),
         Note(NoteAction::ChordSize),
         Note(NoteAction::ChordTurn),
@@ -431,13 +495,24 @@ pub fn all() -> Vec<ActionId> {
         Note(NoteAction::ChangeChord),
         Louder,
         Quieter,
+        ClickLoudness,
         Note(NoteAction::Quantise),
+        Note(NoteAction::Row(RowChoice::Earlier)),
+        Note(NoteAction::Row(RowChoice::Later)),
+        Note(NoteAction::Row(RowChoice::Fill(2))),
+        Note(NoteAction::Row(RowChoice::Fill(4))),
+        Note(NoteAction::Row(RowChoice::Fill(8))),
+        Note(NoteAction::Row(RowChoice::Clear)),
         Timing(None),
         Timing(Some(50)),
         Timing(Some(75)),
         Timing(Some(100)),
         Note(NoteAction::Reshape),
         Steps,
+        Rows(false),
+        Rows(true),
+        AddRow(true),
+        AddRow(false),
         Draw,
         Snap,
     ];
@@ -474,6 +549,7 @@ pub fn all() -> Vec<ActionId> {
         Track(Choice::Up),
         Track(Choice::Down),
         Track(Choice::Delete),
+        Track(Choice::PlayedBy),
         Height(Row::Folded),
         Height(Row::Normal),
         Height(Row::Tall),
@@ -501,6 +577,9 @@ pub fn all() -> Vec<ActionId> {
     ]);
     all.extend(crate::touch::Touch::ALL.map(Touch));
     all.extend([ConnectKnob, DisconnectKnob]);
+    all.extend([UsualValue, ScrollTurnsDials]);
+    all.extend(Does::ALL.map(ConnectButton));
+    all.push(ConnectedList);
     all.extend(Panel::ALL.map(AddPanel));
     all.push(AddWave);
     all.extend(effect_row::Choice::ALL.map(Effect));
@@ -544,12 +623,17 @@ impl ActionId {
             Self::EarlierSaves => "song.earlier_saves",
             Self::UseAsStart => "song.use_as_start",
             Self::StartBlank => "song.start_blank",
+            Self::SecondCopy => "song.second_copy",
             Self::ImportMidi => "song.import_midi",
             Self::SaveClipMidi => "song.save_clip_midi",
             Self::SaveSongMidi => "song.save_song_midi",
+            Self::SongSounds => "song.sounds",
             Self::Metronome => "song.metronome",
             Self::CountIn(bars) => return Some(format!("song.count_in_{bars}")),
             Self::ClickOnlyRecording => "song.click_only_recording",
+            Self::StartOnNote => "song.start_on_note",
+            Self::ClickParts(parts) => return Some(format!("song.click_parts_{parts}")),
+            Self::Speed(percent) => return Some(format!("song.speed_{percent}")),
             Self::GoToBar => "song.go_to",
             Self::Swing(choice) => return Some(format!("song.swing_{}", choice.id())),
             Self::Loop => "song.loop",
@@ -568,14 +652,22 @@ impl ActionId {
             Self::FindSound => "clip.find_file",
             Self::Export => "song.export",
             Self::ShareLast => "song.share_last",
+            Self::ExportAgain => "song.export_again",
+            Self::ExportPart(Which::Whole) => "song.export_whole",
+            Self::ExportPart(Which::Loop) => "song.export_loop",
+            Self::ExportPart(Which::Bars) => "song.export_bars",
+            Self::ExportFade => "song.export_fade",
+            Self::SongDetails => "song.details",
             Self::CheckSong => "song.check",
             Self::StartEmpty => "song.start_empty",
             Self::Find => "view.find",
             Self::SendFeedback => "help.feedback",
+            Self::HeldShortcuts => "help.held_shortcuts",
             Self::ShowTour => "help.tour",
             Self::ShowNotes => "view.notes",
             Self::ShowSound => "view.sound",
             Self::ShowMixer => "view.mixer",
+            Self::ShowScore => "view.score",
             Self::ShowWords => "view.words",
             Self::WordsFull => "view.words_full",
             Self::MarkLine => "words.mark_line",
@@ -587,6 +679,8 @@ impl ActionId {
             Self::AllEffects => "view.all_effects",
             Self::Expand => "view.expand",
             Self::ShowKeys => "view.keys",
+            Self::ClickLoudness => "notes.click_loudness",
+            Self::NameChords => "view.chord_names",
             Self::Instruments => "view.instruments",
             Self::ShowFiles => "view.files",
             Self::SearchPanel => "view.search_panel",
@@ -603,6 +697,10 @@ impl ActionId {
             Self::Louder => "notes.louder",
             Self::Quieter => "notes.quieter",
             Self::Steps => "notes.steps",
+            Self::Rows(false) => "notes.all_rows",
+            Self::Rows(true) => "notes.used_rows",
+            Self::AddRow(true) => "notes.add_row_above",
+            Self::AddRow(false) => "notes.add_row_below",
             Self::Draw => "notes.draw",
             Self::Snap => "notes.snap",
             Self::ShowLane(lane) => match lane {
@@ -610,6 +708,8 @@ impl ActionId {
                 Lane::Pedal => "notes.show_pedal",
                 Lane::Bend => "notes.show_bend",
                 Lane::Wheel => "notes.show_wheel",
+                Lane::Pressure => "notes.show_pressure",
+                Lane::Swell => "notes.show_swell",
             },
             Self::Note(action) => match action {
                 NoteAction::Fit => "view.fit",
@@ -622,8 +722,10 @@ impl ActionId {
                 NoteAction::SwitchOff => "notes.switch_off",
                 NoteAction::Join => "notes.join",
                 NoteAction::ToKey => "notes.to_key",
+                NoteAction::PitchFromKeys => "notes.pitch_from_keys",
                 NoteAction::OpenUp => "notes.open_up",
                 NoteAction::MarkCrowded => "notes.mark_crowded",
+                NoteAction::Tidy => "notes.tidy",
                 NoteAction::Chords => "notes.chords",
                 NoteAction::ChordSize => "notes.chord_size",
                 NoteAction::ChordTurn => "notes.chord_turn",
@@ -637,7 +739,21 @@ impl ActionId {
                 NoteAction::StretchShorter => "notes.stretch_shorter",
                 NoteAction::EditLane => "notes.edit_lane",
                 NoteAction::Quantise => "notes.quantise",
+                NoteAction::Row(choice) => match choice {
+                    RowChoice::Earlier => "notes.row_earlier",
+                    RowChoice::Later => "notes.row_later",
+                    RowChoice::Fill(2) => "notes.row_fill_2",
+                    RowChoice::Fill(4) => "notes.row_fill_4",
+                    RowChoice::Fill(_) => "notes.row_fill_8",
+                    RowChoice::Clear => "notes.row_clear",
+                },
                 NoteAction::Reshape => "notes.reshape",
+                NoteAction::Choose => "notes.choose",
+                NoteAction::ChooseRow => "notes.choose_row",
+                NoteAction::AddRow => "notes.add_row",
+                NoteAction::PlayChosen => "notes.play_chosen",
+                NoteAction::ShowOthers => "notes.show_other_tracks",
+                NoteAction::SwitchPart => "notes.switch_track",
             },
             Self::Timing(None) => "notes.timing_off",
             Self::Timing(Some(strength)) => return Some(format!("notes.timing_{strength}")),
@@ -645,6 +761,12 @@ impl ActionId {
             Self::Touch(touch) => return Some(format!("keyboard.{}", touch.id())),
             Self::ConnectKnob => "keyboard.connect_knob",
             Self::DisconnectKnob => "keyboard.disconnect_knob",
+            Self::UsualValue => "dial.usual_value",
+            Self::ScrollTurnsDials => "view.scroll_turns_dials",
+            Self::ConnectButton(Does::Play) => "keyboard.connect_play",
+            Self::ConnectButton(Does::Record) => "keyboard.connect_record",
+            Self::ConnectButton(Does::Loop) => "keyboard.connect_loop",
+            Self::ConnectedList => "keyboard.connected",
             Self::AddTrack(kind) if kind == SongTrack::SYNTH => "track.add_synth",
             Self::AddTrack(kind) if kind == drum_kit::ID => "track.add_drums",
             // It needs a permanent id of its own here.
@@ -664,6 +786,7 @@ impl ActionId {
                 Choice::Up => "track.up",
                 Choice::Down => "track.down",
                 Choice::Delete => "track.delete",
+                Choice::PlayedBy => "track.played_by",
             },
             Self::Height(Height::Folded) => "track.fold",
             Self::Height(Height::Normal) => "track.normal_height",
@@ -766,12 +889,17 @@ impl ActionId {
             | Self::EarlierSaves
             | Self::UseAsStart
             | Self::StartBlank
+            | Self::SecondCopy
             | Self::ImportMidi
             | Self::SaveClipMidi
             | Self::SaveSongMidi
+            | Self::SongSounds
             | Self::Metronome
             | Self::CountIn(_)
             | Self::ClickOnlyRecording
+            | Self::StartOnNote
+            | Self::ClickParts(_)
+            | Self::Speed(_)
             | Self::GoToBar
             | Self::Swing(_)
             | Self::Loop
@@ -783,6 +911,10 @@ impl ActionId {
             | Self::FindSound
             | Self::Export
             | Self::ShareLast
+            | Self::ExportAgain
+            | Self::ExportPart(_)
+            | Self::ExportFade
+            | Self::SongDetails
             | Self::CheckSong
             | Self::StartEmpty
             | Self::Key(_) => "Song",
@@ -790,6 +922,7 @@ impl ActionId {
             | Self::ShowNotes
             | Self::ShowSound
             | Self::ShowMixer
+            | Self::ShowScore
             | Self::ShowWords
             | Self::WordsFull
             | Self::MarkLine
@@ -801,6 +934,7 @@ impl ActionId {
             | Self::AllEffects
             | Self::Expand
             | Self::ShowKeys
+            | Self::NameChords
             | Self::Instruments
             | Self::ShowFiles
             | Self::SearchPanel
@@ -812,12 +946,17 @@ impl ActionId {
             | Self::WindowZoomReset
             | Self::Theme(_)
             | Self::MatchMac
+            | Self::ScrollTurnsDials
             | Self::RestoreShortcuts => "View",
-            Self::SendFeedback | Self::ShowTour => "Help",
+            Self::UsualValue => "Dials",
+            Self::SendFeedback | Self::HeldShortcuts | Self::ShowTour => "Help",
             Self::Note(_)
             | Self::Louder
+            | Self::ClickLoudness
             | Self::Quieter
             | Self::Steps
+            | Self::Rows(_)
+            | Self::AddRow(_)
             | Self::Draw
             | Self::Snap
             | Self::ShowLane(_)
@@ -849,7 +988,11 @@ impl ActionId {
             | Self::ShowInstrument
             | Self::ShowEffect(_) => "Effects",
             Self::Preset(_) | Self::AddPanel(_) | Self::AddWave | Self::MoreInstruments => "Sounds",
-            Self::Touch(_) | Self::ConnectKnob | Self::DisconnectKnob => "MIDI keyboard",
+            Self::Touch(_)
+            | Self::ConnectKnob
+            | Self::DisconnectKnob
+            | Self::ConnectButton(_)
+            | Self::ConnectedList => "MIDI keyboard",
         }
     }
 
@@ -886,12 +1029,17 @@ impl ActionId {
             Self::EarlierSaves => "versions history backup restore revert previous",
             Self::UseAsStart => "template default set up new",
             Self::StartBlank => "template default empty new",
+            Self::SecondCopy => "backup disk drive usb folder safe",
             Self::ImportMidi => "open bring in mid loop tune",
             Self::SaveClipMidi => "export mid part",
             Self::SaveSongMidi => "export mid",
+            Self::SongSounds => "recordings samples licence source files credits release",
             Self::Metronome => "click beat count",
             Self::CountIn(_) => "metronome precount before recording",
             Self::ClickOnlyRecording => "metronome beat silent",
+            Self::StartOnNote => "record wait first note count-in cue",
+            Self::ClickParts(_) => "metronome subdivision halves thirds quarters shuffle",
+            Self::Speed(_) => "practise slow down half speed",
             Self::GoToBar => "jump position time seek minutes seconds",
             Self::Swing(_) => "shuffle groove feel triplet late",
             Self::Loop => "repeat cycle",
@@ -910,14 +1058,20 @@ impl ActionId {
             Self::FindSound => "missing damaged relink wave",
             Self::Export => "wav bounce render mixdown",
             Self::ShareLast => "send upload soundcloud airdrop mail finder",
+            Self::ExportAgain => "repeat same next wav bounce render",
+            Self::ExportPart(_) => "wav bounce render range section",
+            Self::ExportFade => "wav tail echoes ring out",
+            Self::SongDetails => "title artist album year cover art picture tags metadata",
             Self::CheckSong => "export problems mistakes muted solo missing",
             Self::StartEmpty => "clear blank",
             Self::Find => "search help shortcuts",
             Self::ShowTour => "tour guide walk through getting started onboarding help new",
             Self::SendFeedback => "help bug report broken idea question contact email",
+            Self::HeldShortcuts => "help command key panel hint cheat sheet",
             Self::ShowNotes => "piano roll grid",
             Self::ShowSound => "synth instrument",
             Self::ShowMixer => "levels volume pan faders meters balance",
+            Self::ShowScore => "watch listen drawing picture lines visual calm",
             Self::ShowWords => "lyrics sing text type",
             Self::WordsFull => "lyrics sing large big screen karaoke",
             Self::MarkLine => "lyrics tap time bar",
@@ -929,6 +1083,8 @@ impl ActionId {
             Self::AllEffects => "list every plug-in find echo reverb",
             Self::Expand => "bigger full",
             Self::ShowKeys => "piano keyboard",
+            Self::ClickLoudness => "velocity touch mouse soft hard keys pads",
+            Self::NameChords => "notes interval harmony status line",
             Self::Instruments => "panel browser sounds library presets",
             Self::ShowFiles => "folders samples browser",
             Self::SearchPanel => "find sounds samples folders",
@@ -942,7 +1098,9 @@ impl ActionId {
             Self::MatchMac => "colours colors appearance system automatic light dark mode",
             Self::RestoreShortcuts => "reset default",
             Self::Louder | Self::Quieter => "velocity volume",
-            Self::Steps => "step sequencer drums beat pattern boxes",
+            Self::Steps => "step sequencer drums beat pattern boxes melody bass",
+            Self::Rows(_) => "hide unused empty note rows fold",
+            Self::AddRow(_) => "pitch note row",
             Self::Draw => "pencil click add notes mode",
             Self::Snap => "grid magnet",
             Self::ShowLane(lane) => match lane {
@@ -950,6 +1108,8 @@ impl ActionId {
                 Lane::Pedal => "sustain hold lane",
                 Lane::Bend => "pitch wheel lane",
                 Lane::Wheel => "modulation vibrato lane",
+                Lane::Pressure => "aftertouch press lane",
+                Lane::Swell => "expression volume pedal lane",
             },
             Self::Note(action) => match action {
                 NoteAction::Fit => "zoom everything",
@@ -960,6 +1120,7 @@ impl ActionId {
                 NoteAction::SwitchOff => "switch on mute unmute deactivate",
                 NoteAction::Join => "merge glue one",
                 NoteAction::ToKey => "scale fit in tune",
+                NoteAction::PitchFromKeys => "keyboard midi retune transpose play",
                 NoteAction::ClearMoves => "remove slide wobble vibrato",
                 NoteAction::OctaveUp => "higher transpose",
                 NoteAction::OctaveDown => "lower transpose",
@@ -967,7 +1128,15 @@ impl ActionId {
                 NoteAction::StretchShorter => "faster squeeze scale half time",
                 NoteAction::EditLane => "sustain bend modulation move timing keyboard",
                 NoteAction::Quantise => "quantize timing tidy",
+                NoteAction::Tidy => "clean doubled double short stray mistakes",
+                NoteAction::Row(_) => "drum turn rotate shift repeat empty pattern",
                 NoteAction::Reshape => "transform change tools",
+                NoteAction::Choose => "select alike similar every loudness length",
+                NoteAction::ChooseRow => "select pitch note name drum",
+                NoteAction::AddRow => "select also more",
+                NoteAction::PlayChosen => "hear listen selection preview",
+                NoteAction::ShowOthers => "ghost faint tracks behind",
+                NoteAction::SwitchPart => "ghost faint go to track",
                 NoteAction::OpenUp | NoteAction::MarkCrowded => "muddy voicing low interval",
                 NoteAction::Chords | NoteAction::ChordSize => "chord harmony triad seventh",
                 NoteAction::ChordTurn => "chord inversion",
@@ -978,8 +1147,17 @@ impl ActionId {
             Self::Timing(_) => "quantize quantise loose tight groove",
             Self::Touch(_) => "velocity sensitivity curve loudness",
             Self::ConnectKnob => "midi learn map controller link",
+            Self::UsualValue => "default reset dial slider",
+            Self::ScrollTurnsDials => "mouse wheel trackpad slider knob",
             Self::DisconnectKnob => "midi learn unmap unlink",
+            Self::ConnectButton(_) => "midi learn transport map controller link",
+            Self::ConnectedList => "midi knobs buttons links list map",
             Self::Reshape(kind) => kind.other_names(),
+            Self::Grid(GridSize::Five) => "snap step quintuplet fives five or seven",
+            Self::Grid(GridSize::Seven) => "snap step septuplet sevens five or seven",
+            Self::Grid(
+                GridSize::QuarterDotted | GridSize::EighthDotted | GridSize::SixteenthDotted,
+            ) => "snap step dot",
             Self::Grid(_) => "snap step",
             Self::AutoGrid(_) => "snap step zoom adaptive",
             Self::FinerGrid => "snap step smaller",
@@ -1009,6 +1187,7 @@ impl ActionId {
                 Choice::Lock => "unlock protect padlock",
                 Choice::Up | Choice::Down => "order",
                 Choice::Delete => "remove erase",
+                Choice::PlayedBy => "midi keyboard channel two players split",
             },
             Self::Height(Height::Folded) | Self::AllHeights(Height::Folded) => {
                 "collapse smaller row height"
@@ -1079,7 +1258,10 @@ impl ActionId {
             Self::Pad(PadChoice::Color) => "drum color",
             Self::Pad(_) => "drum",
             Self::MovePad(_) => "drum swap rearrange reorder",
-            Self::Preset(id) if crate::packs::seen(id).is_some() => "recorded instrument preset",
+            Self::Preset(id) if let Some(item) = crate::packs::seen(id) => match item.category {
+                Category::Texture => item.also,
+                _ => "recorded instrument preset",
+            },
             Self::Preset(id) => {
                 let preset = PRESETS.iter().chain(KITS).find(|preset| preset.id == id);
                 match preset.map(|preset| preset.category) {
@@ -1096,6 +1278,7 @@ impl ActionId {
                     Some(Category::Effects) => "effects preset",
                     Some(Category::Guitar) => "guitar preset",
                     Some(Category::Woodwind) => "woodwind preset",
+                    Some(Category::Texture) => "textures preset",
                     None => "preset",
                 }
             }
@@ -1138,6 +1321,7 @@ impl ActionId {
             Self::ShowNotes => letter('1'),
             Self::ShowSound => letter('2'),
             Self::ShowMixer => letter('3'),
+            Self::ShowScore => letter('4'),
             Self::MarkLine => command(Key::Enter),
             Self::ShowKeys => shifted('k'),
             Self::ZoomIn => letter(']'),
@@ -1166,10 +1350,19 @@ impl ActionId {
                 | NoteAction::StretchShorter
                 | NoteAction::EditLane
                 | NoteAction::ToKey
+                | NoteAction::PitchFromKeys
                 | NoteAction::ClearMoves
                 | NoteAction::Reshape
+                | NoteAction::Choose
+                | NoteAction::ChooseRow
+                | NoteAction::AddRow
+                | NoteAction::PlayChosen
+                | NoteAction::ShowOthers
+                | NoteAction::SwitchPart
                 | NoteAction::OpenUp
                 | NoteAction::MarkCrowded
+                | NoteAction::Tidy
+                | NoteAction::Row(_)
                 | NoteAction::Chords
                 | NoteAction::ChordSize
                 | NoteAction::ChordTurn
@@ -1194,6 +1387,7 @@ impl ActionId {
                 | Self::WindowZoomIn
                 | Self::WindowZoomOut
                 | Self::Louder
+                | Self::ClickLoudness
                 | Self::Quieter
         )
     }
@@ -1207,6 +1401,7 @@ impl ActionId {
                 | Self::ZoomIn
                 | Self::ZoomOut
                 | Self::Louder
+                | Self::ClickLoudness
                 | Self::Quieter
                 | Self::Draw
         )
@@ -1346,6 +1541,7 @@ impl Keys {
             Key::Escape => " Esc",
             Key::Backspace => "⌫",
             Key::Delete => "⌦",
+            Key::F10 => " F10",
             Key::Character(letter) => &letter.to_uppercase().to_string(),
         };
         format!("{}⌘{name}", if shift { "⇧" } else { "" })
@@ -1621,14 +1817,25 @@ mod tests {
             "song.earlier_saves",
             "song.use_as_start",
             "song.start_blank",
+            "song.second_copy",
             "song.import_midi",
             "song.save_clip_midi",
             "song.save_song_midi",
+            "song.sounds",
             "song.metronome",
             "song.count_in_0",
             "song.count_in_1",
             "song.count_in_2",
             "song.click_only_recording",
+            "song.start_on_note",
+            "song.click_parts_1",
+            "song.click_parts_2",
+            "song.click_parts_3",
+            "song.click_parts_4",
+            "song.speed_100",
+            "song.speed_90",
+            "song.speed_75",
+            "song.speed_50",
             "song.go_to",
             "song.loop",
             "song.loop_clip",
@@ -1644,14 +1851,22 @@ mod tests {
             "clip.find_file",
             "song.export",
             "song.share_last",
+            "song.export_again",
+            "song.export_whole",
+            "song.export_loop",
+            "song.export_bars",
+            "song.export_fade",
+            "song.details",
             "song.check",
             "song.start_empty",
             "view.find",
             "help.feedback",
+            "help.held_shortcuts",
             "help.tour",
             "view.notes",
             "view.sound",
             "view.mixer",
+            "view.score",
             "view.words",
             "view.words_full",
             "words.mark_line",
@@ -1663,6 +1878,7 @@ mod tests {
             "view.all_effects",
             "view.expand",
             "view.keys",
+            "view.chord_names",
             "view.instruments",
             "view.files",
             "view.search_panel",
@@ -1678,6 +1894,9 @@ mod tests {
             "theme.match",
             "view.restore_shortcuts",
             "notes.choose_all",
+            "notes.choose",
+            "notes.choose_row",
+            "notes.add_row",
             "notes.cut",
             "notes.copy",
             "notes.paste",
@@ -1692,8 +1911,13 @@ mod tests {
             "notes.stretch_shorter",
             "notes.edit_lane",
             "notes.to_key",
+            "notes.play_chosen",
+            "notes.show_other_tracks",
+            "notes.switch_track",
+            "notes.pitch_from_keys",
             "notes.open_up",
             "notes.mark_crowded",
+            "notes.tidy",
             "notes.chords",
             "notes.chord_size",
             "notes.chord_turn",
@@ -1702,7 +1926,14 @@ mod tests {
             "notes.change_chord",
             "notes.louder",
             "notes.quieter",
+            "notes.click_loudness",
             "notes.quantise",
+            "notes.row_earlier",
+            "notes.row_later",
+            "notes.row_fill_2",
+            "notes.row_fill_4",
+            "notes.row_fill_8",
+            "notes.row_clear",
             "notes.timing_off",
             "notes.timing_50",
             "notes.timing_75",
@@ -1730,21 +1961,33 @@ mod tests {
             "reshape.add_notes",
             "reshape.drum_fill",
             "notes.steps",
+            "notes.all_rows",
+            "notes.used_rows",
+            "notes.add_row_above",
+            "notes.add_row_below",
             "notes.draw",
             "notes.snap",
             "notes.show_loudness",
             "notes.show_pedal",
             "notes.show_bend",
             "notes.show_wheel",
+            "notes.show_pressure",
+            "notes.show_swell",
             "grid.1 bar",
             "grid.1/2",
             "grid.1/4",
             "grid.1/8",
             "grid.1/16",
             "grid.1/32",
+            "grid.1/64",
             "grid.1/4 triplet",
             "grid.1/8 triplet",
             "grid.1/16 triplet",
+            "grid.1/4 dotted",
+            "grid.1/8 dotted",
+            "grid.1/16 dotted",
+            "grid.5 to a beat",
+            "grid.7 to a beat",
             "grid.auto",
             "grid.auto triplets",
             "grid.finer",
@@ -1818,6 +2061,7 @@ mod tests {
             "track.up",
             "track.down",
             "track.delete",
+            "track.played_by",
             "track.fold",
             "track.normal_height",
             "track.tall",
@@ -1848,6 +2092,12 @@ mod tests {
             "keyboard.same",
             "keyboard.connect_knob",
             "keyboard.disconnect_knob",
+            "dial.usual_value",
+            "view.scroll_turns_dials",
+            "keyboard.connect_play",
+            "keyboard.connect_record",
+            "keyboard.connect_loop",
+            "keyboard.connected",
             "sound.add_movement",
             "sound.add_filter",
             "sound.add_spread",
@@ -2039,6 +2289,17 @@ mod tests {
         assert_eq!(words("Town Band"), "brass preset");
         assert_eq!(words("Winding Key"), "bells preset");
         assert_eq!(words("Slow Lift"), "effects preset");
+    }
+
+    #[test]
+    fn grids_are_found_by_everyday_and_usual_names() {
+        for (size, word) in [
+            (GridSize::Five, "quintuplet"),
+            (GridSize::Seven, "septuplet"),
+            (GridSize::EighthDotted, "dot"),
+        ] {
+            assert!(ActionId::Grid(size).search_words().contains(word));
+        }
     }
 
     #[test]

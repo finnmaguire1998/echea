@@ -20,7 +20,8 @@ use fq_format::pack::{self, Changes, Listed, Pack, PackError};
 use fq_model::{Recorded, Recording, SoundFile, Track};
 use fq_platform::download::{self, DownloadError};
 
-use crate::{drop::short, instruments::Item};
+use crate::awake::{self, Keeper};
+use crate::{drop::short, instruments::Item, song_sounds::Origin};
 
 /// The list of packs, which is kept beside them.
 const LIST_ADDRESS: &str =
@@ -29,6 +30,10 @@ const LIST_ADDRESS: &str =
 const FROM_A_PACK: u32 = 1 << 31;
 /// What a recorded instrument's two words are, unless its map says.
 const RECORDED: &str = "Recorded";
+/// What every recorded instrument is also found by.
+const ALSO: &str = "recorded instrument";
+/// And every texture, in the list of sounds and in "Find".
+const TEXTURE_ALSO: &str = "recorded instrument preset texture textures ambient atmosphere rain";
 
 pub const NEEDS_CONNECTION: &str = "The list of packs needs a connection to the internet.";
 pub const NOT_AVAILABLE: &str = "Not available yet.";
@@ -40,11 +45,12 @@ pub const NO_FOLDER: &str = "There is nowhere to keep sound packs.";
 
 /// The packs that are known without a list, in the order that they show, with their names
 /// and the first of their instruments, which tells a dropped file apart.
-const KNOWN: [(&str, &str, &str); 4] = [
+const KNOWN: [(&str, &str, &str); 5] = [
     ("orchestra", "Orchestra", "violins-long"),
     ("pianos-and-organs", "Pianos and organs", "grand-bright"),
     ("guitars-and-basses", "Guitars and basses", "guitar-nylon"),
     ("classic-synths", "Classic synths", "mini-bass"),
+    ("textures", "Textures", "long-tide"),
 ];
 
 /// The whole sections of the orchestra. Each plays a part of the keyboard with one of the
@@ -154,6 +160,7 @@ fn group_of(id: &str, group: &str) -> Category {
         "Woodwind" => Category::Woodwind,
         "Pluck" => Category::Pluck,
         "Bells" | "Mallets and bells" => Category::Bells,
+        "Texture" => Category::Texture,
         _ => Category::Effects,
     }
 }
@@ -290,7 +297,10 @@ fn playable(
             name: keep(name),
             category,
             about: keep(about),
-            also: "recorded instrument",
+            also: match category {
+                Category::Texture => TEXTURE_ALSO,
+                _ => ALSO,
+            },
         };
         let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
         seen.insert(item.id.0, item);
@@ -665,12 +675,19 @@ impl Library {
         };
         let (fetch, wake) = (self.fetch.clone(), self.wake.clone());
         let (theirs, stop, unpacks) = (progress.clone(), cancel.clone(), adding.clone());
+        let keeper = Keeper::current();
         let job = move || {
-            let result = match work {
-                Work::Get(listed) => get(&*fetch, &listed, &folder, &theirs, &stop, &unpacks),
-                Work::Open(path) => open(&path, &folder),
-                Work::Remove(id) => pack::remove(&folder, &id)
-                    .map_err(|error| format!("It could not be removed: {error}.")),
+            // Only a download takes long enough to sleep in. The Mac is let go before anyone
+            // hears that it is done.
+            let result = {
+                let _awake =
+                    matches!(work, Work::Get(_)).then(|| keeper.hold(awake::Work::Download));
+                match work {
+                    Work::Get(listed) => get(&*fetch, &listed, &folder, &theirs, &stop, &unpacks),
+                    Work::Open(path) => open(&path, &folder),
+                    Work::Remove(id) => pack::remove(&folder, &id)
+                        .map_err(|error| format!("It could not be removed: {error}.")),
+                }
             };
             let _ = sender.send(result);
             wake();
@@ -720,6 +737,30 @@ impl Library {
             self.message = message;
         }
         true
+    }
+
+    /// The pack that a recorded instrument came from: one whose recordings include all of its
+    /// own. A whole section is made of several instruments of one pack.
+    pub fn origin(&self, recorded: &Recorded) -> Option<Origin> {
+        let mark =
+            |key: u8, cents: f32, rate: u32, frames: u64| (key, cents.to_bits(), rate, frames);
+        let pack = self.packs.iter().find(|pack| {
+            let zones = pack.instruments.iter().flat_map(|one| &one.zones);
+            let there: BTreeSet<_> = zones
+                .map(|z| mark(z.key, z.cents, z.sample_rate, z.frames))
+                .collect();
+            recorded.recordings.iter().all(|one| {
+                let sound = &one.sound;
+                there.contains(&mark(one.key, one.cents, sound.sample_rate, sound.frames))
+            })
+        })?;
+        let known = KNOWN.iter().find(|(known, _, _)| *known == pack.id);
+        let name = pack.name.as_deref();
+        let name = name.or(known.map(|(_, name, _)| *name)).unwrap_or(&pack.id);
+        Some(Origin {
+            pack: name.to_owned(),
+            licence: pack.licence.clone(),
+        })
     }
 
     /// The line under the packs.
@@ -853,4 +894,23 @@ fn get(
     };
     let _ = fs::remove_file(to);
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_texture_goes_to_textures_and_the_other_groups_stay() {
+        for (id, group, category) in [
+            ("wet-window", "Texture", Category::Texture),
+            ("long-tide", "Pad", Category::Pad),
+            ("siren", "Effects", Category::Effects),
+            ("riser", "Something new", Category::Effects),
+            ("ebass-finger", "Guitar", Category::Bass),
+            ("harp-folk", "Pluck", Category::Pluck),
+        ] {
+            assert_eq!(group_of(id, group), category, "{id} {group}");
+        }
+    }
 }

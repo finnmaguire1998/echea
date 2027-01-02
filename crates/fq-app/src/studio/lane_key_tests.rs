@@ -232,6 +232,7 @@ fn a_wheel_movement_can_be_added_and_given_a_value() {
     for (lane, kind, first, small) in [
         (Lane::Wheel, MoveKind::Wheel, 16, 1),
         (Lane::Bend, MoveKind::Bend, 1_024, 64),
+        (Lane::Pressure, MoveKind::Pressure, 16, 1),
     ] {
         let mut t = Test::in_keys(lane);
         t.key(Key::Enter);
@@ -248,6 +249,25 @@ fn a_wheel_movement_can_be_added_and_given_a_value() {
         assert!(t.undo());
         assert_eq!(t.lane_moves(kind)[0], (0, second));
     }
+}
+
+#[test]
+fn a_swell_can_be_added_and_given_a_value_with_the_keyboard() {
+    let mut t = Test::in_keys(Lane::Swell);
+    t.key(Key::Enter);
+    let first = t.lane_moves(MoveKind::Swell)[0].1;
+    assert!((1..MoveKind::FULL_SWELL).contains(&first), "{first}");
+    t.key(Key::Down);
+    let lower = t.lane_moves(MoveKind::Swell)[0].1;
+    assert!(lower < first);
+    t.key(Key::Up);
+    assert_eq!(t.lane_moves(MoveKind::Swell)[0].1, first);
+    t.key(Key::PageDown);
+    assert!(t.lane_moves(MoveKind::Swell)[0].1 < lower);
+    for _ in 0..20 {
+        t.key(Key::PageDown);
+    }
+    assert_eq!(t.lane_moves(MoveKind::Swell)[0].1, 0, "silent");
 }
 
 #[test]

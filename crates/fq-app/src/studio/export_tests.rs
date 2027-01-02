@@ -13,8 +13,9 @@ use super::{
 };
 
 const HINT: &str = "Arrows move the chosen notes.";
-/// The place of Export in "More", while its button does not fit.
-const EXPORT: usize = 8;
+/// How many times to press Down for Export in the song's menu, which passes over the faint
+/// "Earlier saves".
+const EXPORT: usize = 9;
 
 /// The app with one note, at the highest tempo so that the tests are quick.
 fn start(folder: &Folder) -> Test {
@@ -74,7 +75,10 @@ impl Test {
     /// What the song's menu has.
     fn export_names(&mut self) -> Vec<MenuItem> {
         self.studio.layout(self.size, &mut self.text);
-        self.studio.song_menu().menu.items().to_vec()
+        let mut items = self.studio.song_menu().menu.items().to_vec();
+        // Without what the menu beside Export has, which is here while that does not fit.
+        items.truncate(super::actions::song_actions(false).len());
+        items
     }
 }
 
@@ -438,4 +442,21 @@ fn a_typed_tempo_counts() {
     assert_eq!(t.studio.song().tempo().bpm(), 250.0);
     // Two bars at 250 beats per minute, and the end. At 120, they alone last 4 seconds.
     assert_exported(t.status(), 2);
+}
+
+#[test]
+fn a_song_played_slowly_is_exported_at_full_speed() {
+    let folder = Folder::new();
+    let mut t = start(&folder);
+    let lasts = |t: &mut Test, name: &str| {
+        t.export();
+        t.export_to(folder.join(name));
+        t.finish();
+        t.studio.status().to_owned()
+    };
+    let full = lasts(&mut t, "Full.wav");
+    t.do_it(ActionId::Speed(50));
+    assert_eq!(lasts(&mut t, "Slow.wav"), full);
+    let read = |name: &str| fs::read(folder.join(name)).unwrap();
+    assert!(read("Full.wav") == read("Slow.wav"));
 }

@@ -108,7 +108,7 @@ impl PianoRoll {
     fn inside(&self, kind: MoveKind) -> Option<Range<i64>> {
         let step = self.lane_step?;
         let part = self.chosen_stretch(kind)?;
-        let end = self.grid.before(step) + self.grid.ticks();
+        let end = self.grid.after(step);
         part.contains(&step).then(|| step..end.min(part.end))
     }
 
@@ -183,7 +183,7 @@ impl PianoRoll {
         match (fine, later) {
             (true, true) => at + SHORTEST,
             (true, false) => at - SHORTEST,
-            (false, true) => self.grid.before(at) + self.grid.ticks(),
+            (false, true) => self.grid.after(at),
             (false, false) => self.grid.before(at - 1),
         }
     }
@@ -278,7 +278,8 @@ impl PianoRoll {
         let value = if kind == MoveKind::Pedal {
             1
         } else {
-            move_lane::moved(kind, 0, true)
+            // The swell can only go down from where it rests.
+            move_lane::moved(kind, 0, kind != MoveKind::Swell)
         };
         let change = move_lane::Change {
             range: start..end,
@@ -324,7 +325,7 @@ impl PianoRoll {
         }
         let place = self.lane_place.unwrap_or(0);
         self.chosen_stretch(kind)
-            .unwrap_or(place..place + self.grid.ticks())
+            .unwrap_or(place..self.grid.after(place))
     }
 
     /// A ring around the chosen stretch, or around the step where one would be added.
@@ -362,6 +363,8 @@ fn kind_name(kind: MoveKind) -> &'static str {
         MoveKind::Pedal => "Pedal",
         MoveKind::Bend => "Bend",
         MoveKind::Wheel => "Wheel",
+        MoveKind::Pressure => "Pressure",
+        MoveKind::Swell => "Swell",
     }
 }
 

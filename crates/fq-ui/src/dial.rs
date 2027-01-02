@@ -1,12 +1,12 @@
 //! A round control with its name above and its value below.
 
-use std::{borrow::Cow, f32::consts::PI};
+use std::{borrow::Cow, cell::Cell, f32::consts::PI};
 
 use fq_gfx::{Color, Primitive, Rect, Scene, TextLayout};
 
 use crate::{
     help::Help,
-    look,
+    look, motion,
     tree::{
         Action, Event, EventCtx, Handled, Key, LayoutCtx, PaintCtx, PointerShape, Pointing, Size,
         Widget,
@@ -51,6 +51,11 @@ const SMALL: Shape = Shape {
     text: look::SMALL_TEXT,
 };
 
+/// How strong the mark for the sound is now, against the hand.
+const NOW: f32 = 0.45;
+
+/// Closer to the hand than this, as a part of the range, the mark is behind it.
+const HIDDEN: f32 = 1e-3;
 /// One line of text below a very small circle, for a row of dials in little room. The line has
 /// the name, and the value while the dial is being used.
 const TINY: Shape = Shape {
@@ -164,11 +169,19 @@ pub struct Dial {
     shadow: Option<f64>,
     shape: &'static Shape,
     faint: bool,
+    /// Where the sound is now and how strongly that shows, while something moves it.
+    now: Option<(f64, f32)>,
     /// A knob is linked to it.
     linked: bool,
     drag: Option<Drag>,
     shaped_label: Option<TextLayout>,
     shaped_value: Option<TextLayout>,
+    /// The hand travels to the value, rather than being there at once.
+    travels: bool,
+    /// How far along the range the hand was drawn last.
+    drawn: Cell<f32>,
+    /// It was drawn on the way, and not yet at the value.
+    on_the_way: Cell<bool>,
 }
 
 impl Dial {
@@ -208,10 +221,14 @@ impl Dial {
             shadow: None,
             shape: &LARGE,
             faint: false,
+            now: None,
             linked: false,
             drag: None,
             shaped_label: None,
             shaped_value: None,
+            travels: false,
+            drawn: Cell::new(0.0),
+            on_the_way: Cell::new(false),
         };
         dial.set_value(value);
         dial
@@ -245,6 +262,11 @@ impl Dial {
         self.value
     }
 
+    /// How far along its range the hand was drawn last, from 0 to 1.
+    pub fn hand(&self) -> f32 {
+        self.drawn.get()
+    }
+
     /// Changes the value without reporting it. Returns whether it changed.
     ///
     /// Moves to the nearest value in range, and ignores one that is not a
@@ -258,14 +280,47 @@ impl Dial {
         if changed {
             self.value = value;
             self.shaped_value = None;
+            self.travels = false;
+            self.on_the_way.set(false);
         }
         changed
+    }
+
+    /// The same, but the hand travels there from where it is drawn, if things may move.
+    /// For a change that nobody made by turning it.
+    pub fn travel_to(&mut self, value: f64) -> bool {
+        let changed = self.set_value(value);
+        self.travels |= changed;
+        changed
+    }
+
+    /// The value where the hand is drawn, which a turn starts from.
+    fn seen(&self) -> f64 {
+        // Only then: a dial that was never drawn on the way is where its value says.
+        if self.on_the_way.get() {
+            self.range.at(f64::from(self.drawn.get()))
+        } else {
+            self.value
+        }
     }
 
     /// Looks faint because it does nothing at the moment. It still turns. Returns whether that
     /// is a change.
     pub fn set_faint(&mut self, faint: bool) -> bool {
         std::mem::replace(&mut self.faint, faint) != faint
+    }
+
+    /// Shows a second, faint hand where the sound is now, for something that moves this control
+    /// while it plays. The strength goes from 0 to 1. The dial itself stays as it is. Returns
+    /// whether that is a change.
+    pub fn show_now(&mut self, now: Option<(f64, f32)>) -> bool {
+        let now = now.filter(|(value, strength)| !value.is_nan() && *strength > 0.0);
+        std::mem::replace(&mut self.now, now) != now
+    }
+
+    /// What [`show_now`](Self::show_now) was last given.
+    pub fn now(&self) -> Option<(f64, f32)> {
+        self.now
     }
 
     /// Draws a faint line where something else has taken the value, or no line with `None`.
@@ -290,7 +345,7 @@ impl Dial {
     }
 
     fn steps_away(&self, part: f64) -> f64 {
-        self.range.stepped(self.value, part)
+        self.range.stepped(self.seen(), part)
     }
 
     fn drag_to(&mut self, [x, y]: [f32; 2], ctx: &mut EventCtx) {
@@ -341,8 +396,22 @@ fn on_circle(circle: Rect, radius: f32, along: f32) -> [f32; 2] {
 }
 
 impl Turn for Dial {
+    fn step(&mut self, steps: i32) -> Option<Action> {
+        let part = if steps < 0 { -STEP } else { STEP };
+        let mut value = self.value;
+        for _ in 0..steps.unsigned_abs().min(128) {
+            value = self.range.stepped(value, part);
+        }
+        self.set_value(value)
+            .then_some(Action::ValueChanged(self.value))
+    }
+
     fn place(&self) -> f64 {
         self.range.along(self.value)
+    }
+
+    fn turns_from(&self) -> f64 {
+        self.range.along(self.seen())
     }
 
     fn turn_to(&mut self, place: f64) -> Option<Action> {
@@ -354,11 +423,46 @@ impl Turn for Dial {
     fn set_linked(&mut self, linked: bool) -> bool {
         std::mem::replace(&mut self.linked, linked) != linked
     }
+
+    fn number(&self) -> f64 {
+        self.value
+    }
+
+    fn words(&self) -> String {
+        (self.show)(self.value)
+    }
+
+    fn ends(&self) -> (f64, f64) {
+        (self.range.min, self.range.max)
+    }
+
+    fn usual(&self) -> Option<f64> {
+        Some(self.range.default)
+    }
+
+    fn put(&mut self, value: f64) -> Option<Action> {
+        self.set_value(value)
+            .then_some(Action::ValueChanged(self.value))
+    }
+
+    fn notch(&mut self, up: bool, fine: bool) -> Option<Action> {
+        let sign = if up { 1.0 } else { -1.0 };
+        let value = if fine && !self.range.whole {
+            self.range.at(self.turns_from() + sign * STEP / FINE)
+        } else {
+            self.steps_away(sign * STEP)
+        };
+        self.put(value)
+    }
 }
 
 impl Widget for Dial {
     fn turn(&mut self) -> Option<&mut dyn Turn> {
         Some(self)
+    }
+
+    fn mentions_scrolling(&self) -> bool {
+        true
     }
 
     fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
@@ -391,7 +495,7 @@ impl Widget for Dial {
                 } else {
                     self.drag = Some(Drag {
                         point,
-                        value: self.value,
+                        value: self.seen(),
                         fine: modifiers.shift,
                     });
                 }
@@ -452,6 +556,15 @@ impl Widget for Dial {
 
         let circle = self.circle(rect);
         let along = self.range.along(self.value) as f32;
+        let time = if self.travels {
+            motion::TRAVEL
+        } else {
+            motion::AT_ONCE
+        };
+        let value_along = along;
+        let along = ctx.slide(0, along, time);
+        self.on_the_way.set(along != value_along);
+        self.drawn.set(along);
         // What is used is counted from 0 if it is possible to go either way.
         let zero = if self.range.min < 0.0 && self.range.max > 0.0 {
             self.range.along(0.0) as f32
@@ -472,12 +585,22 @@ impl Widget for Dial {
                 color: theme.faint_text(),
             });
         }
-        scene.push(Primitive::Line {
-            from: on_circle(circle, circle.w * 0.15, along),
-            to: on_circle(circle, circle.w * 0.33, along),
-            width: LINE,
-            color: ink,
-        });
+        let mut hand = |along, color| {
+            scene.push(Primitive::Line {
+                from: on_circle(circle, circle.w * 0.15, along),
+                to: on_circle(circle, circle.w * 0.33, along),
+                width: LINE,
+                color,
+            });
+        };
+        if let Some((value, strength)) = self.now {
+            let now = self.range.along(value) as f32;
+            // Under the hand it would only make that look thicker.
+            if (now - along).abs() > HIDDEN {
+                hand(now, ink.with_opacity(NOW * strength));
+            }
+        }
+        hand(along, ink);
         if self.linked {
             turn::mark(scene, theme, rect);
         }
@@ -519,7 +642,10 @@ impl Widget for Dial {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
     use super::*;
+    use crate::tree::Motion;
     use crate::{
         look::Theme,
         scroll::ScrollArea,
@@ -551,6 +677,106 @@ mod tests {
 
     fn dial(range: DialRange) -> Dial {
         Dial::new("Dial", range, |value| value.to_string(), range.default)
+    }
+
+    /// Where each hand points, and how solid it is. The dial's own is the last.
+    fn hands(fixture: &mut Fixture) -> Vec<([f32; 2], f32)> {
+        fixture.layout();
+        let painted = fixture.painted();
+        let hands = painted.iter().filter_map(|part| match part {
+            Primitive::Line { to, color, .. } => Some((*to, color.0[3])),
+            _ => None,
+        });
+        hands.collect()
+    }
+
+    #[test]
+    fn a_faint_hand_shows_where_the_sound_is_now() {
+        let (mut f, id) = Fixture::with(dial(CUTOFF));
+        let alone = hands(&mut f);
+        assert_eq!(alone.len(), 1);
+        let show = |f: &mut Fixture, now| {
+            let dial = f.tree.get_mut::<Dial>(id).unwrap();
+            dial.show_now(now)
+        };
+        assert!(show(&mut f, Some((200.0, 1.0))));
+        assert!(!show(&mut f, Some((200.0, 1.0))), "nothing changed");
+        let two = hands(&mut f);
+        assert_eq!((two.len(), two[1]), (2, alone[0]), "the hand stays");
+        assert!((two[0].1 / two[1].1 - 0.45).abs() < 0.01);
+
+        // It points where the dial would if it was turned there.
+        f.tree.get_mut::<Dial>(id).unwrap().set_value(200.0);
+        let turned = hands(&mut f);
+        assert_eq!(turned.len(), 1, "it is behind the hand");
+        assert_eq!(turned[0].0, two[0].0);
+
+        // Past the end it waits there.
+        show(&mut f, Some((90_000.0, 1.0)));
+        let past = hands(&mut f)[0];
+        show(&mut f, Some((20_000.0, 1.0)));
+        assert_eq!(hands(&mut f)[0], past);
+        assert!(show(&mut f, Some((20_000.0, 0.0))));
+        assert_eq!(hands(&mut f).len(), 1);
+    }
+
+    /// A dial at 0 in a window that lets things move, drawn once.
+    fn still(motion: Motion) -> (Fixture, WidgetId, Instant) {
+        let mut f = Fixture::new();
+        let id = f.add(dial(PERCENT));
+        let start = Instant::now();
+        f.tree.set_motion(motion);
+        f.tree.set_time(start);
+        f.painted();
+        (f, id, start)
+    }
+
+    /// Where the hand is drawn at this time, from 0 to 1.
+    fn hand(f: &mut Fixture, id: WidgetId, at: Instant) -> f32 {
+        f.tree.set_time(at);
+        f.painted();
+        f.tree.get::<Dial>(id).unwrap().drawn.get()
+    }
+
+    fn dial_mut(f: &mut Fixture, id: WidgetId) -> &mut Dial {
+        f.tree.get_mut::<Dial>(id).unwrap()
+    }
+
+    #[test]
+    fn the_hand_travels_to_a_value_that_nobody_turned_to() {
+        let (mut f, id, start) = still(Motion::Full);
+        let from = hand(&mut f, id, start);
+        assert!(dial_mut(&mut f, id).travel_to(100.0));
+        assert_eq!(value(&f, id), 100.0, "the value is there at once");
+        assert_eq!(hand(&mut f, id, start), from);
+        let halfway = hand(&mut f, id, start + motion::TRAVEL / 2);
+        assert!(from < halfway && halfway < 1.0);
+        assert_eq!(hand(&mut f, id, start + motion::TRAVEL), 1.0);
+    }
+
+    #[test]
+    fn a_value_that_is_set_and_reduced_motion_are_there_at_once() {
+        let (mut f, id, start) = still(Motion::Full);
+        dial_mut(&mut f, id).set_value(100.0);
+        assert_eq!(hand(&mut f, id, start), 1.0);
+        let (mut f, id, start) = still(Motion::FadesOnly);
+        dial_mut(&mut f, id).travel_to(100.0);
+        assert_eq!(hand(&mut f, id, start), 1.0);
+    }
+
+    #[test]
+    fn a_turn_during_travel_starts_from_where_the_hand_is() {
+        let (mut f, id, start) = still(Motion::Full);
+        dial_mut(&mut f, id).travel_to(100.0);
+        hand(&mut f, id, start);
+        let halfway = hand(&mut f, id, start + motion::TRAVEL / 2);
+        f.key(Key::Tab, NONE);
+        f.key(Key::Down, NONE);
+        // Two hundredths of the way down from the hand, on a scale from -100 to 100.
+        let expected = f64::from(halfway) * 200.0 - 100.0 - 2.0;
+        assert!((value(&f, id) - expected).abs() <= 1.0);
+        let there = (value(&f, id) as f32 + 100.0) / 200.0;
+        assert!((hand(&mut f, id, start + motion::TRAVEL / 2) - there).abs() < 1e-5);
     }
 
     #[test]
