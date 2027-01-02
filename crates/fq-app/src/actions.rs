@@ -1426,6 +1426,8 @@ mod tests {
             "reshape.new_melody",
             "reshape.spread",
             "reshape.vary",
+            "reshape.add_notes",
+            "reshape.drum_fill",
             "notes.steps",
             "notes.all_rows",
             "notes.used_rows",
