@@ -605,12 +605,22 @@ impl BlockClock {
 pub struct Clicks {
     /// How many ticks apart they are. At least 1.
     pub every: i64,
-    /// How many ticks apart the higher ones are.
-    pub high_every: i64,
-    /// The pitch of those.
-    pub high: u8,
-    /// The pitch of the others.
-    pub low: u8,
+    /// The pitches, which come round again after `length` clicks. The first of them is at the
+    /// start of the song.
+    pub pitches: [u8; Clicks::MOST],
+    /// How many of those are used, from 1 to [`Clicks::MOST`].
+    pub length: usize,
+}
+
+impl Clicks {
+    pub const MOST: usize = 16;
+
+    /// The pitch of the click at this place.
+    fn pitch(&self, tick: i64) -> Option<u8> {
+        let nth = tick.div_euclid(self.every.max(1));
+        let nth = nth.rem_euclid(i64::try_from(self.length).ok()?.max(1));
+        self.pitches.get(usize::try_from(nth).ok()?).copied()
+    }
 }
 
 /// The time before the song starts.
@@ -631,6 +641,8 @@ enum Message {
         clicks: Option<Clicks>,
     },
     Join,
+    /// Waits for the conductor to start, which it does on a live note.
+    Wait(Sounding),
     Stop,
     Preview {
         pitch: u8,
@@ -755,7 +767,8 @@ impl PlayerControls {
             from: tick.max(0),
             sounding,
             count: count.max(0),
-            clicks: clicks.filter(|clicks| clicks.every > 0 && clicks.high_every > 0),
+            clicks: clicks
+                .filter(|clicks| clicks.every > 0 && (1..=Clicks::MOST).contains(&clicks.length)),
         })
     }
 
@@ -764,6 +777,14 @@ impl PlayerControls {
     /// conductor, there is nothing to join, so it plays from the start.
     pub fn join(&mut self) -> Result<(), PlayerBusy> {
         self.send(Message::Join)
+    }
+
+    /// Stops, and starts when the conductor does, which was told to
+    /// [wait for a note](crate::conductor::ConductorControls::start_on_note) in the same
+    /// commit. `sounding` is as for [`play_from`](Self::play_from). Without a conductor, this
+    /// only stops.
+    pub fn wait_from(&mut self, sounding: Sounding) -> Result<(), PlayerBusy> {
+        self.send(Message::Wait(sounding))
     }
 
     /// Releases every note of the pattern, and puts back its wheels.
@@ -859,7 +880,12 @@ impl PlayerControls {
     /// once: another one ends the oldest that only the pedal holds, or is ignored if there is
     /// none.
     pub fn play_live(&mut self, note: LiveNote) -> Result<(), PlayerBusy> {
-        self.send_now(Message::Live(note.limited()))
+        let starts = matches!(note.action, LiveAction::Start { .. });
+        self.send_now(Message::Live(note.limited()))?;
+        if starts && let Some(beat) = &self.beat {
+            beat.note_started();
+        }
+        Ok(())
     }
 
     /// While this is on, a live note that starts makes no sound. It rubs out instead: the
@@ -1030,6 +1056,8 @@ pub struct Player {
     /// Set while playing.
     clock: Option<Clock>,
     /// Set until the song starts, if there is a count before it.
+    /// What starts once the conductor stops waiting.
+    waits: Option<Sounding>,
     count: Option<Count>,
     /// The pitches the pattern is holding, one bit each.
     held: u128,
@@ -1259,6 +1287,7 @@ impl Player {
             retired: None,
             pattern: None,
             clock: None,
+            waits: None,
             count: None,
             held: 0,
             held_keys: [NoteKey(0); 128],
@@ -1323,6 +1352,10 @@ impl Player {
                     clicks,
                 } => self.play(from, sounding, count, clicks, rest),
                 Message::Join => self.join(rest),
+                Message::Wait(sounding) => {
+                    self.stop(rest);
+                    self.waits = Some(sounding);
+                }
                 Message::Stop => self.stop(rest),
                 Message::Preview { pitch, velocity } => {
                     self.start_preview(pitch, velocity, rest);
@@ -1416,6 +1449,7 @@ impl Player {
         self.report_stopped();
         self.clock = None;
         self.count = None;
+        self.waits = None;
         self.move_wheels(Wheels::default(), rest);
     }
 
@@ -1433,6 +1467,7 @@ impl Player {
             self.cut_notes(rest);
         }
         self.report_stopped();
+        self.waits = None;
         self.clock = self.new_clock(from, count, self.pattern.as_deref());
         self.find_count(sounding, clicks);
         // If the rest of the song has already moved on, those notes are left out, as in `join`.
@@ -1441,6 +1476,20 @@ impl Player {
             self.start(&sounding, rest);
         } else {
             self.find_wheels(rest);
+        }
+    }
+
+    /// Starts with the conductor, once it has stopped waiting. Call this at the start of a
+    /// block.
+    fn end_wait(&mut self, rest: &mut Rest<'_>) {
+        let Some(sounding) = self.waits else { return };
+        let Some(course) = self.beat.as_ref().and_then(|beat| beat.course()) else {
+            return;
+        };
+        self.waits = None;
+        self.clock = Some(Clock::at(course, self.pattern.as_deref()));
+        if self.pattern.is_some() {
+            self.start(&sounding, rest);
         }
     }
 
@@ -1458,6 +1507,7 @@ impl Player {
     }
 
     fn join(&mut self, rest: &mut Rest<'_>) {
+        self.waits = None;
         self.release(self.held, rest);
         let mut clock = self.new_clock(0, 0, self.pattern.as_deref());
         // If it was playing already, it may have missed a new tempo or loop. That is no news.
@@ -2129,11 +2179,12 @@ impl Player {
                 if wait > 0 {
                     return Some(wait.min(left));
                 }
-                let is_high = tick.checked_rem_euclid(clicks.high_every) == Some(0);
-                let pitch = if is_high { clicks.high } else { clicks.low };
+                let pitch = clicks.pitch(*tick);
                 *tick = tick.saturating_add(clicks.every);
-                let key = self.start_note(pitch, CLICK_VELOCITY, rest);
-                self.add(DeviceEvent::NoteOff { key }, rest);
+                if let Some(pitch) = pitch {
+                    let key = self.start_note(pitch, CLICK_VELOCITY, rest);
+                    self.add(DeviceEvent::NoteOff { key }, rest);
+                }
                 continue;
             }
             let edge = clock.course.edge(&pattern.span);
@@ -2278,6 +2329,8 @@ impl Node for Player {
         let mut rest = Rest { output, done: 0 };
         let block = rest.output.len();
         self.queue_left = LIVE_QUEUE;
+        // This comes first, so that the note which ends a wait finds the song playing.
+        self.end_wait(&mut rest);
         // Messages go first. A note played just after Play then finds the song playing.
         self.read_messages(&mut rest);
         self.read_queue(&mut rest);
