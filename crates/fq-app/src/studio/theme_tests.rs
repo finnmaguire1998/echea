@@ -293,6 +293,8 @@ fn a_muted_block_is_fainter_and_still_shows() {
         t.studio.choose_theme(theme);
         // As it looks once it has arrived.
         t.studio.set_motion(fq_ui::tree::Motion::Off);
+        // Or the shade outside the loop is what is on top.
+        t.click_on(t.studio.ids.turn_loop);
         t.resize(LARGE);
         // The chosen clip has another edge.
         t.studio.tracks.clip = None;
