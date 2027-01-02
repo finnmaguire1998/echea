@@ -22,12 +22,13 @@ use std::{
 use fq_compiler::Sounds;
 use fq_devices::{recorded, sampler, sound_track};
 use fq_engine::sample::{LongSound, Side, SmallSound, SoundData, free_unused};
-use fq_format::Media;
+use fq_format::{Lost, Media};
 use fq_media::{Audio, LongAudio, Overview, Refused, Samples};
 use fq_model::{Song, SoundFile};
 
 use crate::{
     drop::{FOLDER, Plan, file_name, short, track_name},
+    files::FoundFile,
     sound_panel::Heard,
 };
 
@@ -152,6 +153,28 @@ enum Job {
     Keep(Arc<Vec<u8>>, String, Media),
     /// Read a sound of the song, which says that it has this many frames.
     Load(Key, u64, Media),
+    /// Look in a folder for lost sounds, and take back those that are there.
+    Search(PathBuf, Vec<Wanted>, Media),
+}
+
+/// A lost sound, and what a file must be like to stand in for it.
+#[derive(Clone, Debug)]
+pub struct Wanted {
+    pub lost: Lost,
+    /// Its sample rate and length, for a file that only has its name. `None` if only the very
+    /// same contents will do.
+    pub shape: Option<(u32, u64)>,
+}
+
+/// What a search did.
+#[derive(Debug, Default)]
+pub struct Searched {
+    /// Those that are back in the song's folder.
+    pub back: Vec<String>,
+    /// Files that only have the right name, and could stand in.
+    pub likely: Vec<FoundFile>,
+    /// How many were looked for.
+    pub wanted: usize,
 }
 
 enum Done {
@@ -160,6 +183,7 @@ enum Done {
     Measured(PathBuf, Result<Length, String>),
     Kept(Result<(), String>),
     Loaded(Key, Result<Ready, Trouble>),
+    Searched(Searched),
 }
 
 /// Which jobs still matter. Each song that is opened has the next number.
@@ -182,6 +206,8 @@ pub struct Loader {
     /// The files of instruments that are being copied into the song, and those that were.
     bringing: usize,
     brought: VecDeque<(u64, Result<Vec<String>, String>)>,
+    searching: usize,
+    searched: Option<Searched>,
     /// The sounds of the song that are being read, and what to call them.
     loading: BTreeMap<Key, String>,
     sounds: Sounds,
@@ -215,6 +241,8 @@ impl Loader {
             batches: VecDeque::new(),
             bringing: 0,
             brought: VecDeque::new(),
+            searching: 0,
+            searched: None,
             loading: BTreeMap::new(),
             sounds: Sounds::default(),
             overviews: BTreeMap::new(),
@@ -297,7 +325,7 @@ impl Loader {
     /// Whether [`poll`](Self::poll) will have news.
     pub fn is_busy(&self) -> bool {
         let busy = !self.batches.is_empty() || !self.loading.is_empty() || self.bringing > 0;
-        busy || self.measuring > 0
+        busy || self.measuring > 0 || self.searching > 0
     }
 
     /// The name of the file that is being read, if any.
@@ -340,6 +368,22 @@ impl Loader {
     pub fn bring(&mut self, token: u64, files: Vec<PathBuf>, media: &Media) {
         self.bringing += 1;
         self.send(Job::Bring(token, files, media.clone()));
+    }
+
+    /// Looks through a folder for sounds that the song has lost.
+    pub fn search(&mut self, folder: PathBuf, wanted: Vec<Wanted>, media: &Media) {
+        self.searching += 1;
+        self.send(Job::Search(folder, wanted, media.clone()));
+    }
+
+    /// What the latest search did, once.
+    pub fn take_searched(&mut self) -> Option<Searched> {
+        self.searched.take()
+    }
+
+    /// Reads a sound that was lost again, the next time that the song is followed.
+    pub fn look_again(&mut self, file: &str) {
+        self.troubles.retain(|(other, _), _| other != file);
     }
 
     /// The names that the song has for the files of an instrument, once they are copied.
@@ -489,6 +533,8 @@ impl Loader {
         self.batches.clear();
         self.bringing = 0;
         self.brought.clear();
+        self.searching = 0;
+        self.searched = None;
         self.loading.clear();
         self.lengths.clear();
         self.refused.clear();
@@ -551,6 +597,10 @@ impl Loader {
 
     fn take_in(&mut self, done: Done) {
         match done {
+            Done::Searched(searched) => {
+                self.searching = self.searching.saturating_sub(1);
+                self.searched = Some(searched);
+            }
             Done::Brought(token, result) => {
                 self.bringing = self.bringing.saturating_sub(1);
                 self.brought.push_back((token, result));
@@ -709,6 +759,7 @@ fn fault(job: Job) -> Done {
         Job::Bring(token, ..) => Done::Brought(token, Err(Refused::Damaged.to_string())),
         Job::Keep(..) => Done::Kept(Err(not_kept(&io::ErrorKind::Other.into()))),
         Job::Load(key, ..) => Done::Loaded(key, Err(Trouble::Damaged)),
+        Job::Search(..) => Done::Searched(Searched::default()),
     }
 }
 
@@ -719,6 +770,7 @@ fn work(generation: u64, job: Job, matters: &Matters) -> Option<Done> {
         Job::Add(..) | Job::AddLong(..) | Job::Keep(..) | Job::Bring(..) => is_open(),
         Job::Measure(_) => true,
         Job::Load(..) => generation >= matters.oldest.load(Ordering::Relaxed),
+        Job::Search(..) => is_open(),
     };
     if !matters {
         return None;
@@ -745,8 +797,59 @@ fn work(generation: u64, job: Job, matters: &Matters) -> Option<Done> {
         Job::Load(key, frames, media) => catch_unwind(AssertUnwindSafe(|| {
             Some(Done::Loaded(key.clone(), load(key, *frames, media)))
         })),
+        Job::Search(folder, wanted, media) => catch_unwind(AssertUnwindSafe(|| {
+            search(folder, wanted, media, is_open).map(Done::Searched)
+        })),
     };
     result.unwrap_or_else(|_| Some(fault(job)))
+}
+
+/// `None` if another song was opened meanwhile.
+fn search(
+    folder: &Path,
+    wanted: &[Wanted],
+    media: &Media,
+    is_open: impl Fn() -> bool,
+) -> Option<Searched> {
+    let lost: Vec<Lost> = wanted.iter().map(|wanted| wanted.lost.clone()).collect();
+    let found = fq_format::search_for_sounds(folder, &lost);
+    let mut searched = Searched {
+        wanted: wanted.len(),
+        ..Searched::default()
+    };
+    for (file, path) in found.exact {
+        if !is_open() {
+            return None;
+        }
+        // Read again, in case it has changed since.
+        let ending = file.rsplit('.').next().unwrap_or_default();
+        let kept = read_file(&path).ok();
+        if kept.and_then(|bytes| media.add(&bytes, ending).ok()) == Some(file.clone()) {
+            searched.back.push(file);
+        }
+    }
+    for (file, path) in found.named {
+        let Some(wanted) = wanted.iter().find(|wanted| wanted.lost.file == file) else {
+            continue;
+        };
+        // A sampler takes less than the timeline, so both ways of reading are tried.
+        let fits = wanted.shape.is_some()
+            && read_file(&path).is_ok_and(|bytes| {
+                let reads: [Decode; 2] = [decode, decode_long];
+                reads.iter().any(|read| {
+                    let read = read(&bytes).ok();
+                    read.map(|(rate, data)| (rate, data.frames())) == wanted.shape
+                })
+            });
+        if fits {
+            searched.likely.push(FoundFile {
+                file,
+                name: wanted.lost.name.clone(),
+                path,
+            });
+        }
+    }
+    Some(searched)
 }
 
 /// `None` if another song was opened meanwhile.

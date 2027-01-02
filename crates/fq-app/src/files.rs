@@ -17,7 +17,7 @@ use std::{
 };
 
 use fq_format::{EXTENSION, Identity, Media, OpenError, Opened, Project, SongId, Version};
-use fq_model::{Chain, Command, DeviceId, Effect, Pad, Song, Track, words::Splice};
+use fq_model::{Chain, Command, DeviceId, Effect, Pad, Retype, Song, Track, words::Splice};
 
 use crate::{drop::Over, export, recent_file, starter};
 
@@ -29,6 +29,10 @@ const LISTED: usize = 8;
 pub const NEVER_SAVED: &str = "Save the song first.";
 /// What to say if the song was saved, but what was there before was not.
 const NOT_KEPT: &str = "Saved, but the earlier save of this song could not be kept.";
+
+mod more;
+
+pub use more::FoundFile;
 
 /// Holds the path of the last song that was saved or opened. It is empty if there
 /// is none, and missing if nobody has made or opened anything here yet.
@@ -69,6 +73,8 @@ pub enum Request {
     ChoosePack,
     /// Let the user choose a MIDI file. Reply with its path.
     ChooseMidi,
+    /// Let the user choose a folder to look for lost sounds in. Reply with its path.
+    ChooseSearchFolder,
     /// Ask a question. Reply with the number of a button.
     Ask {
         title: String,
@@ -122,6 +128,8 @@ enum Waiting {
     Restore(Box<Found>),
     /// The user only needs to read something.
     Read,
+    /// Something to do with the song's sounds or with another song.
+    More(more::Asking),
 }
 
 /// A project with edits that were never saved.
@@ -156,6 +164,8 @@ pub struct Files {
     earlier_of: Option<PathBuf>,
     /// The earlier saves, newest first. Kept here because reading them takes the disk.
     earlier: Vec<Version>,
+    /// Whether any version has a name.
+    has_named: bool,
     /// The earlier save to open, and the folder that it is from.
     chosen: Option<Box<(PathBuf, Opened)>>,
     /// The song as it was last saved.
@@ -193,6 +203,8 @@ pub struct Files {
     midi: Option<PathBuf>,
     /// The name of the MIDI file that was just saved, until that has been said.
     midi_saved: Option<String>,
+    /// What the user chose that the window has not taken yet.
+    more: more::Chosen,
     waiting: Option<Waiting>,
     requests: VecDeque<Request>,
     disk: Disk,
@@ -217,6 +229,7 @@ impl Files {
             original: None,
             earlier_of: None,
             earlier: Vec::new(),
+            has_named: false,
             chosen: None,
             saved: Song::default(),
             identity: Identity::new(SystemTime::now()),
@@ -235,6 +248,7 @@ impl Files {
             pack: None,
             midi: None,
             midi_saved: None,
+            more: more::Chosen::default(),
             waiting: None,
             requests: VecDeque::new(),
             disk: Disk::new(),
@@ -472,7 +486,9 @@ impl Files {
     pub fn why_no_earlier(&self) -> Option<&'static str> {
         match self.project_folder() {
             None => Some(NEVER_SAVED),
-            Some(_) if self.earlier.is_empty() => Some("There are no earlier saves yet."),
+            Some(_) if self.earlier.is_empty() && !self.has_named => {
+                Some("There are no earlier saves yet.")
+            }
             Some(_) => None,
         }
     }
@@ -481,6 +497,7 @@ impl Files {
     pub fn look_for_earlier(&mut self) {
         let found = self.project_folder().map(fq_format::versions);
         self.earlier = found.unwrap_or_default();
+        self.has_named = !self.named_versions().is_empty();
     }
 
     /// The folder that the song is saved in, or came from.
@@ -497,12 +514,21 @@ impl Files {
         let folder = self.project_folder()?.to_owned();
         // Read before anything is asked, because saving first could remove this copy.
         match Project::open_version(&folder, version) {
-            Ok(opened) => self.chosen = Some(Box::new((folder, opened))),
+            Ok(opened) => self.chosen = Some(Box::new((folder.clone(), opened))),
             Err(error) => {
                 self.look_for_earlier();
                 self.tell("The earlier save could not be opened", &error.to_string());
                 return None;
             }
+        }
+        // Going back never loses the present song, whatever the user would have answered, so
+        // there is nothing to ask. A damaged original is never written to.
+        if !self.is_saved(song) && self.original.is_none() {
+            if !self.keep_present(&folder, song) {
+                self.chosen = None;
+                return None;
+            }
+            return self.go_on(Next::Earlier);
         }
         self.leave(Next::Earlier, song)
     }
@@ -781,6 +807,7 @@ impl Files {
             self.reopen = None;
         }
         match (self.waiting.take()?, reply) {
+            (Waiting::More(asking), reply) => self.more_reply(asking, reply, song),
             (Waiting::Project, Reply::Path(Some(path))) => return self.open_project(&path),
             (Waiting::Place(next), Reply::Path(Some(path))) => {
                 if self.save_in(path, song) {
@@ -1500,6 +1527,16 @@ pub fn edits_between(from: &Song, to: &Song) -> Vec<Command> {
             insert: to.words().to_vec(),
         };
         edit(&mut song, Command::SpliceWords(words));
+    }
+    let written: Vec<_> = from
+        .jottings()
+        .chain(to.jottings())
+        .map(|(of, _)| of)
+        .collect();
+    for of in written {
+        if let Some(change) = Retype::between(of, song.jot(of), to.jot(of)) {
+            edit(&mut song, Command::Jot(change));
+        }
     }
     debug_assert!(song == *to, "the edits led to another song");
     edits

@@ -189,6 +189,7 @@ fn both_ways_to_duplicate_are_offered_and_the_menu_says_lock_or_unlock() {
         names(&t),
         [
             "Rename",
+            "Note…",
             "Duplicate track",
             "Duplicate without clips",
             "-",

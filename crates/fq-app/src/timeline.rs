@@ -15,10 +15,11 @@ use std::{
 
 use fq_gfx::{Color, Rect, Scene, TextLayout, TextSystem};
 use fq_media::Overview;
-use fq_model::{Clip, ClipId, ClipTimes, LoopRange, Song, Track, TrackId};
+use fq_model::{Clip, ClipId, ClipTimes, Jot, LoopRange, Song, Track, TrackId};
 use fq_time::{TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH, Tempo, bar_start, grid::GridSize};
 use fq_ui::{
     accesskit,
+    help::Help,
     icon::Icon,
     lanes::{self, Lane, Look, Mark, Shade},
     look::{self, Theme},
@@ -179,6 +180,8 @@ pub struct Timeline {
     head: Head,
     /// How loud each track is, and was.
     loudness: Loudness,
+    /// What was written about a clip.
+    notes: BTreeMap<ClipId, String>,
     drag: Option<Drag>,
     clip_drag: Option<ClipDrag>,
     /// The last press was on an empty place, or a key left the cursor there, so keys act there
@@ -337,6 +340,7 @@ impl Timeline {
             clips: clip_movement::Clips::default(),
             head: Head::default(),
             loudness: Loudness::default(),
+            notes: BTreeMap::new(),
             drag: None,
             clip_drag: None,
             pointed_empty: false,
@@ -429,6 +433,13 @@ impl Timeline {
             (self.above, self.below) = (0.0, 0.0);
         }
         self.loudness.show(song);
+        self.notes = song
+            .jottings()
+            .filter_map(|(of, note)| match of {
+                Jot::Clip(id) => Some((id, note.to_owned())),
+                _ => None,
+            })
+            .collect();
         if self.loop_range != song.loop_range() {
             // What a drag would do may no longer be right.
             self.drag = None;
@@ -2067,6 +2078,8 @@ pub struct RowView {
     place: Option<usize>,
     /// Space above and below the clips.
     inset: f32,
+    /// How far across the row the pointer last was.
+    pointed: Option<f32>,
 }
 
 impl RowView {
@@ -2075,11 +2088,25 @@ impl RowView {
             timeline,
             place,
             inset,
+            pointed: None,
         }
     }
 }
 
 impl Widget for RowView {
+    fn help(&self) -> Option<Help> {
+        let timeline = self.timeline.borrow();
+        let row = self.place.unwrap_or(timeline.row);
+        let (place, _) = timeline.clip_at(row, self.pointed?)?;
+        let id = timeline.rows.get(row)?.ids.get(place)?;
+        let note = timeline.notes.get(id)?;
+        Some(Help {
+            name: "Note".into(),
+            about: note.clone().into(),
+            ..Help::default()
+        })
+    }
+
     fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
         ctx.accept_focus();
         let mut timeline = self.timeline.borrow_mut();
@@ -2092,6 +2119,9 @@ impl Widget for RowView {
     fn event(&mut self, ctx: &mut EventCtx, event: &Event) -> Handled {
         let timeline = &mut *self.timeline.borrow_mut();
         let row = self.place.unwrap_or(timeline.row);
+        if let Event::PointerMove { point } = *event {
+            self.pointed = Some(point[0]);
+        }
         match *event {
             Event::PointerDown {
                 point,

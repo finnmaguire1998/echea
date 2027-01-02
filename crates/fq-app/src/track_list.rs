@@ -8,10 +8,11 @@ use std::{cell::RefMut, collections::BTreeSet, ops::Range};
 
 use fq_devices::drum_kit;
 use fq_gfx::{Color, Rect, Scene, TextLayout, TextStyle, TextSystem};
-use fq_model::{PresetId, Song, Track, TrackId, TrackInfo};
+use fq_model::{Jot, PresetId, Song, Track, TrackId, TrackInfo};
 use fq_ui::{
     accesskit,
     button::Button,
+    help::Help,
     icon::Icon,
     look,
     menu::{MenuButton, MenuItem},
@@ -381,6 +382,7 @@ impl TrackList {
             let name = tree.get_mut::<Name>(row.name);
             let name = name.expect("this widget is a name");
             name.show(track, !is_heard(&self.solo, id, info));
+            song.jot(Jot::Track(id)).clone_into(&mut name.note);
             name.key = (id.number() % 256) as u8;
             if old.get(place).is_none_or(|old| old.muted != info.muted) {
                 let button = tree.get_mut(row.mute);
@@ -985,6 +987,8 @@ struct Name {
     /// Which track it names, so that another in its place does not fade from this one.
     key: u8,
     plays: String,
+    /// What was written about the track.
+    note: String,
     locked: bool,
     /// The instrument and preset that `plays` was made for.
     sound: Option<(String, Option<PresetId>)>,
@@ -1022,6 +1026,14 @@ impl Name {
 }
 
 impl Widget for Name {
+    fn help(&self) -> Option<Help> {
+        (!self.note.is_empty()).then(|| Help {
+            name: self.name.clone(),
+            about: self.note.clone().into(),
+            ..Help::default()
+        })
+    }
+
     fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
         ctx.accept_focus();
         let width = max.w - NAME_START - NAME_GAP;

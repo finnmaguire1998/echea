@@ -111,6 +111,11 @@ impl<O: Output> Studio<O> {
         }
     }
 
+    /// Has the window ask the Mac to do this.
+    pub(super) fn ask_the_mac(&mut self, asked: Share) {
+        self.sharing.asked = Some(asked);
+    }
+
     /// What the window should ask the Mac to do, once.
     pub fn take_share(&mut self) -> Option<Share> {
         self.sharing.asked.take()

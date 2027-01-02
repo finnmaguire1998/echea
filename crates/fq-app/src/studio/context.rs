@@ -7,7 +7,8 @@ use std::borrow::Cow;
 use fq_devices::drum_kit;
 use fq_model::Key as SongKey;
 use fq_model::{
-    ChordKind, ClipId, ClipTimes, DeviceId, Effect, NoteId, Scale, Song, Spread, Track, TrackId,
+    ChordKind, ClipId, ClipTimes, DeviceId, Effect, Jot, NoteId, Scale, Song, Spread, Track,
+    TrackId,
 };
 use fq_time::bar_start;
 use fq_ui::{
@@ -99,6 +100,8 @@ enum Does {
     Chord(ChordChange),
     ConnectKnob,
     DisconnectKnob,
+    /// Opens the note about what was clicked.
+    Note,
 }
 
 #[derive(Default)]
@@ -391,6 +394,7 @@ impl<O: Output> Studio<O> {
                 let locked = self.all_locked(&self.clips_of_menu(subject));
                 let lock = if locked { "Unlock" } else { "Lock" };
                 menu.add(lock, Does::Lock, Some(ActionId::LockClips), true);
+                menu.add("Note…", Does::Note, Some(ActionId::ClipNote), true);
             }
             Subject::Space { track, .. } => {
                 // A track of sound gets clips from files.
@@ -434,6 +438,7 @@ impl<O: Output> Studio<O> {
                 // There is nowhere to type without the list.
                 let listed = self.tracks.list.is_shown(&self.tree);
                 menu.add("Rename", Does::Rename, rename, listed);
+                menu.add("Note…", Does::Note, Some(ActionId::TrackNote), true);
                 item(&mut menu, Choice::Duplicate, "Duplicate track");
                 let empty = "Duplicate without clips";
                 item(&mut menu, Choice::DuplicateEmpty, empty);
@@ -633,7 +638,7 @@ impl<O: Output> Studio<O> {
             self.focus(self.ids.roll, text);
         } else if matches!(subject, Subject::Sound(_)) && self.context.by_key {
             self.focus(self.instruments.sound_list(), text);
-        } else if !matches!(chosen, Some(Does::Rename)) {
+        } else if !matches!(chosen, Some(Does::Rename | Does::Note)) {
             // Rename gives the keyboard to the name instead.
             self.tracks.focus_timeline = true;
         }
@@ -657,6 +662,9 @@ impl<O: Output> Studio<O> {
                 self.select_clips(shown.or(Some(primary)), ids.clone(), text);
                 match does {
                     Does::OpenNotes if primary == under => self.open_clip(under, ids, text),
+                    Does::Note => {
+                        self.open_jots(Some(Jot::Clip(under)), text);
+                    }
                     Does::Clips(action) => self.clip_action(action, text),
                     Does::Lock => self.toggle_clip_locks(&ids, text),
                     Does::Split => {
@@ -697,6 +705,9 @@ impl<O: Output> Studio<O> {
                 };
                 match does {
                     Does::Rename => self.rename_in_place(place, text),
+                    Does::Note => {
+                        self.open_jots(Some(Jot::Track(id)), text);
+                    }
                     Does::Mute => {
                         self.change_tracks(track_list::Request::Mute(place), None, text);
                     }

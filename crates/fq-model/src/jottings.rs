@@ -65,7 +65,12 @@ impl Retype {
         }
         let same = |(a, b): &(char, char)| a == b;
         let bytes = |(a, _): (char, char)| a.len_utf8();
-        let start: usize = old.chars().zip(new.chars()).take_while(same).map(bytes).sum();
+        let start: usize = old
+            .chars()
+            .zip(new.chars())
+            .take_while(same)
+            .map(bytes)
+            .sum();
         let (old_rest, new_rest) = (&old[start..], &new[start..]);
         let end: usize = (old_rest.chars().rev())
             .zip(new_rest.chars().rev())

@@ -1590,6 +1590,12 @@ fn the_songs_menu_does_what_the_buttons_did() {
             MenuItem::new("Save clip as MIDI file…").disabled(),
             MenuItem::new("Save song as MIDI file…").disabled(),
             MenuItem::new("Use this song for new songs").line_above(),
+            item("Name this version…", "Save first")
+                .disabled()
+                .line_above(),
+            MenuItem::new("Song notes…"),
+            MenuItem::new("Sound files…"),
+            MenuItem::new("Bring in a track…"),
             item("Export", "⌘E").line_above(),
         ];
         assert_eq!(t.studio.song_menu().menu.items(), items);

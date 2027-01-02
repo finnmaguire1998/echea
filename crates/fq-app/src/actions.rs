@@ -172,6 +172,18 @@ pub enum ActionId {
     SaveAs,
     /// Open a copy of the song from before an earlier save.
     EarlierSaves,
+    /// Keep the song as it is now under a name.
+    NameVersion,
+    /// Write notes about the song.
+    SongNotes,
+    /// Write a note about the chosen track.
+    TrackNote,
+    /// Write a note about the chosen clip.
+    ClipNote,
+    /// See where the sounds are, find lost ones and send a whole copy.
+    SoundFiles,
+    /// Add a track of another song.
+    BorrowTrack,
     /// Keep a copy of this song for New to copy.
     UseAsStart,
     /// Give that copy up.
@@ -349,6 +361,12 @@ pub fn all() -> Vec<ActionId> {
         Save,
         SaveAs,
         EarlierSaves,
+        NameVersion,
+        SongNotes,
+        TrackNote,
+        ClipNote,
+        SoundFiles,
+        BorrowTrack,
         UseAsStart,
         StartBlank,
         ImportMidi,
@@ -535,6 +553,12 @@ impl ActionId {
             Self::Save => "song.save",
             Self::SaveAs => "song.save_as",
             Self::EarlierSaves => "song.earlier_saves",
+            Self::NameVersion => "song.name_version",
+            Self::SongNotes => "song.notes",
+            Self::TrackNote => "track.note",
+            Self::ClipNote => "clip.note",
+            Self::SoundFiles => "song.sound_files",
+            Self::BorrowTrack => "song.borrow_track",
             Self::UseAsStart => "song.use_as_start",
             Self::StartBlank => "song.start_blank",
             Self::ImportMidi => "song.import_midi",
@@ -754,6 +778,10 @@ impl ActionId {
             | Self::Save
             | Self::SaveAs
             | Self::EarlierSaves
+            | Self::NameVersion
+            | Self::SongNotes
+            | Self::SoundFiles
+            | Self::BorrowTrack
             | Self::UseAsStart
             | Self::StartBlank
             | Self::ImportMidi
@@ -770,6 +798,7 @@ impl ActionId {
             | Self::DeleteClip
             | Self::SplitClips
             | Self::LockClips
+            | Self::ClipNote
             | Self::FindSound
             | Self::Export
             | Self::ShareLast
@@ -826,6 +855,7 @@ impl ActionId {
             | Self::AddPlayed
             | Self::ReplaceSound
             | Self::MuteTrack
+            | Self::TrackNote
             | Self::Solo
             | Self::ClearSolo
             | Self::ClearMutes
@@ -873,6 +903,12 @@ impl ActionId {
             Self::Save => "keep",
             Self::SaveAs => "copy rename",
             Self::EarlierSaves => "versions history backup restore revert previous",
+            Self::NameVersion => "keep snapshot save as it is history",
+            Self::SongNotes => "title artist to do task list write about information",
+            Self::TrackNote => "write comment remind",
+            Self::ClipNote => "write comment remind",
+            Self::SoundFiles => "missing collect send share project find samples",
+            Self::BorrowTrack => "import copy from another project",
             Self::UseAsStart => "template default set up new",
             Self::StartBlank => "template default empty new",
             Self::ImportMidi => "open bring in mid loop tune",
@@ -1603,6 +1639,12 @@ mod tests {
             "song.save",
             "song.save_as",
             "song.earlier_saves",
+            "song.name_version",
+            "song.notes",
+            "track.note",
+            "clip.note",
+            "song.sound_files",
+            "song.borrow_track",
             "song.use_as_start",
             "song.start_blank",
             "song.import_midi",

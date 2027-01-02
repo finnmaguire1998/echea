@@ -14,7 +14,9 @@ impl<O: Output> Studio<O> {
         let now = menu_bar::Now {
             recent: &recent,
             start: self.files.has_start(),
-            busy: self.shell().is_finder_open() || self.files.is_asking(),
+            busy: self.shell().is_finder_open()
+                || self.shell().is_jots_open()
+                || self.files.is_asking(),
             asks_for_keys: self.is_asking(),
             shortcuts: &self.shortcuts,
             theme: self.theme(),
@@ -31,6 +33,9 @@ impl<O: Output> Studio<O> {
         // Only what changes the message.
         if self.shell().is_feedback_open() || self.shell().is_check_open() {
             return edits_text(action);
+        }
+        if self.shell().is_jots_open() {
+            return edits_text(action) || super::actions::writes_allow(action);
         }
         if !self.words_allow(action) {
             return false;
@@ -65,6 +70,9 @@ impl<O: Output> Studio<O> {
             let usual = menu_bar::key_press(action, true, &Shortcuts::default());
             let press = usual.filter(|_| edits_text(action));
             return press.is_some_and(|press| self.event(&press, text));
+        }
+        if self.shell().is_jots_open() && !self.can_choose(action) {
+            return false;
         }
         if !self.words_allow(action) {
             return false;

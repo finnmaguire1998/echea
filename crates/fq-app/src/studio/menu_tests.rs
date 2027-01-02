@@ -193,6 +193,12 @@ fn faint_items_follow_what_can_be_done() {
         ActionId::UseAsStart,
         ActionId::ImportMidi,
     ];
+    // After what saves MIDI files, which needs notes.
+    let about = [
+        ActionId::SongNotes,
+        ActionId::SoundFiles,
+        ActionId::BorrowTrack,
+    ];
     let last = Theme::ALL.map(ActionId::Theme);
     // At the usual size, only there is nothing to reset.
     let zoom = [
@@ -205,7 +211,11 @@ fn faint_items_follow_what_can_be_done() {
         .chain([ActionId::MatchMac])
         .chain(zoom)
         .collect();
-    let with = |middle: &[ActionId]| [&always, middle, &last].concat();
+    let with = |middle: &[ActionId]| {
+        let saves = |a: &&ActionId| matches!(a, ActionId::SaveClipMidi | ActionId::SaveSongMidi);
+        let (midi, rest) = middle.split_at(middle.iter().take_while(saves).count());
+        [&always, midi, &about, rest, &last].concat()
+    };
     assert_eq!(t.choosable(), with(&[]), "there is nothing in the song");
 
     t.click(60, 0);

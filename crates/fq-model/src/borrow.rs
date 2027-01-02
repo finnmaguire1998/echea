@@ -1,8 +1,6 @@
 //! Bringing a track in from another song, and giving a sound another file.
 
-use crate::{
-    Command, EditError, Jot, Retype, SoundFile, Song, Track, TrackId, Zone,
-};
+use crate::{Command, EditError, Jot, Retype, Song, SoundFile, Track, TrackId, Zone};
 
 impl Song {
     /// The commands that add a copy of a track of another song at the bottom of this one, with
@@ -60,7 +58,9 @@ impl Song {
             ..sound.clone()
         };
         for (id, track) in self.tracks() {
-            let pads = track.pads().map(|(_, pad)| (pad.instrument().0, pad.zone()));
+            let pads = track
+                .pads()
+                .map(|(_, pad)| (pad.instrument().0, pad.zone()));
             let zones = std::iter::once((track.instrument().0, track.zone())).chain(pads);
             for (device, zone) in zones {
                 if let Some(zone) = zone.filter(|zone| zone.sound.file == old) {

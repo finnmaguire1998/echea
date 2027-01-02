@@ -267,6 +267,8 @@ fn check_every_button(t: &mut Test) {
     left_out.push(t.studio.instruments.add_folder());
     // The sound output is a list of values too, of whatever is plugged in.
     left_out.push(t.studio.ids.output);
+    // In the window of notes, which the list opens.
+    left_out.extend(t.studio.jot_window.buttons());
     // How that tab plays files.
     let instruments = &t.studio.instruments;
     // How the files are heard is chosen in their own menu.
@@ -429,6 +431,8 @@ fn check_every_way(state: impl Fn() -> Test) {
     let few = |action: &ActionId| match *action {
         // From the box, it is only there for its keys.
         ActionId::Find => false,
+        // The box lists something else next, so it stays open.
+        ActionId::SoundFiles => false,
         // The others only differ in their number.
         ActionId::Preset(id) => {
             let few = PRESETS[..2].iter().chain(&KITS[..2]);

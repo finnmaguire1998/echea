@@ -111,34 +111,35 @@ fn the_box_lists_the_saves_and_opens_one_as_an_unsaved_song() {
 }
 
 #[test]
-fn unsaved_changes_are_asked_about_first() {
+fn going_back_keeps_the_present_song_among_the_saves() {
     let folder = Folder::new();
     let mut t = saved_thrice(&folder);
     t.click(71, 16);
     t.choose_earlier(1);
-    t.press("Do you want to save", "Cancel");
-    assert_eq!(t.notes().len(), 4);
-    t.choose_earlier(1);
-    t.press("Do you want to save", "Don’t Save");
+    // Nothing is lost, so nothing is asked.
+    t.nothing_asked();
     assert_eq!(t.notes().len(), 1);
-    // The change is gone from the song's folder too.
     assert!(!folder.join("Tune.echea/journal.log").exists());
+    // The song with four notes is now the newest of the earlier saves.
+    t.choose_earlier(0);
+    t.nothing_asked();
+    assert_eq!(t.notes().len(), 4);
 }
 
 #[test]
-fn saving_first_still_opens_the_chosen_save() {
+fn the_oldest_save_opens_although_keeping_the_present_song_pushes_it_out() {
     let folder = Folder::new();
     let mut t = folder.start();
     t.click(60, 4);
     t.save_as(folder.join("Tune.echea"));
-    // Ten copies, so that the save below pushes the oldest out.
+    // Ten copies, which is all that are kept.
     for step in 1..=10 {
         t.click(62 + step, 2 * step as i64 + 4);
         t.command('s', false);
     }
     t.click(80, 30);
     t.choose_earlier(9);
-    t.press("Do you want to save", "Save");
+    t.nothing_asked();
     assert_eq!(t.notes().len(), 1);
 }
 

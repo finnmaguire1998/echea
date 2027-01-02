@@ -8,12 +8,14 @@
 
 mod arrange;
 mod arrange_sound;
+mod borrow;
 mod change_key;
 mod chord;
 mod clip;
 mod effect;
 mod find_key;
 mod history;
+mod jottings;
 mod key;
 mod kit;
 mod lock;
@@ -29,8 +31,6 @@ mod swing;
 mod timing;
 mod track;
 pub mod words;
-mod borrow;
-mod jottings;
 mod zone;
 
 use std::collections::{BTreeSet, HashMap};
@@ -48,6 +48,7 @@ pub use clip::{Clip, ClipId, ClipTimes, LoopRange, Pass};
 pub use effect::Effect;
 pub use find_key::{LikelyKey, likely_keys};
 pub use history::{History, StepId};
+pub use jottings::{Jot, Jottings, Retype};
 pub use key::{Key, Scale, sharp_name};
 pub use kit::KitDials;
 pub use lock::Refused;
@@ -61,7 +62,6 @@ pub use sound_clip::{SoundClip, SoundTimes};
 pub use swing::Swing;
 pub use timing::{Timing, quantised, quantised_among};
 pub use track::{Instrument, Track, TrackId, TrackInfo};
-pub use jottings::{Jot, Jottings, Retype};
 pub use words::WordLine;
 pub use zone::{SoundFile, Zone};
 

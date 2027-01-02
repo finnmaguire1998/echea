@@ -139,6 +139,8 @@ pub struct Parts {
     pub feedback: WidgetId,
     /// The window of sound packs, which also covers everything.
     pub packs: WidgetId,
+    /// The window of notes, which covers everything too.
+    pub jots: WidgetId,
     /// The list of what may be wrong before an export, which covers everything too.
     pub check: WidgetId,
     /// The words in the full window, which cover everything too.
@@ -169,6 +171,7 @@ pub struct Shell {
     bar_folded: bool,
     finder_open: bool,
     packs_open: bool,
+    jots_open: bool,
     check_open: bool,
     feedback_open: bool,
     words_full: bool,
@@ -204,6 +207,7 @@ impl Shell {
             bar_folded: false,
             finder_open: false,
             packs_open: false,
+            jots_open: false,
             check_open: false,
             feedback_open: false,
             words_full: false,
@@ -243,6 +247,15 @@ impl Shell {
 
     pub fn set_packs_open(&mut self, open: bool) {
         self.packs_open = open;
+    }
+
+    /// Whether `Parts::jots` covers everything.
+    pub fn is_jots_open(&self) -> bool {
+        self.jots_open
+    }
+
+    pub fn set_jots_open(&mut self, open: bool) {
+        self.jots_open = open;
     }
 
     /// Whether `Parts::check` covers everything.
@@ -708,6 +721,10 @@ impl Widget for Shell {
             if self.packs_open {
                 ctx.layout_child(parts.packs, max);
                 ctx.place_child(parts.packs, 0.0, 0.0);
+            }
+            if self.jots_open {
+                ctx.layout_child(parts.jots, max);
+                ctx.place_child(parts.jots, 0.0, 0.0);
             }
             if self.check_open {
                 ctx.layout_child(parts.check, max);

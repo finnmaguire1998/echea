@@ -7,6 +7,7 @@ mod auto_grid;
 mod card;
 mod carry_over;
 mod chain;
+mod changes;
 mod check_window;
 mod clears;
 mod click_file;
@@ -35,6 +36,7 @@ mod folders_file;
 mod glides;
 mod go_to;
 mod instruments;
+mod jot_window;
 mod kept_file;
 mod kept_list;
 mod keys;
@@ -853,6 +855,11 @@ impl App {
                     }),
                     Request::ChoosePlace { name, extension } => {
                         dialogs::choose_new_file(view, &name, extension, move |path| {
+                            reply(Reply::Path(path));
+                        });
+                    }
+                    Request::ChooseSearchFolder => {
+                        dialogs::choose_folder(view, "Search", move |path| {
                             reply(Reply::Path(path));
                         });
                     }

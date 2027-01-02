@@ -7,15 +7,15 @@ use fq_devices::{
     presets::{KITS, PRESETS},
     sampler,
 };
-use fq_format::Version;
+use fq_model::{Jot, Timing, Track};
 use fq_model::{Key, OutOfRange, Scale, Spread, change_key, semitones};
-use fq_model::{Timing, Track};
 use fq_time::bar_start;
 use fq_ui::finder::{Finder, Row};
 
 use super::in_key::{KeyPlaying, PlayMode};
 use crate::effect_row::ON_NOTES;
 
+use super::boxes::Listing;
 use super::*;
 use crate::touch::Touch;
 use crate::{
@@ -37,8 +37,8 @@ use crate::{
 /// The box that finds actions, and what it found.
 #[derive(Default)]
 pub struct Finding {
-    /// The box lists these earlier saves, with their dates, and not actions.
-    earlier: Option<Vec<(Version, String)>>,
+    /// The box lists this, and not actions.
+    pub(super) listing: Option<Listing>,
     /// What each row stands for.
     pub rows: Vec<ActionId>,
     /// Used from the box since the app opened, latest first.
@@ -55,14 +55,13 @@ pub fn finder() -> Finder {
     )
 }
 
-fn earlier_finder() -> Finder {
-    Finder::new(
-        "Earlier saves",
-        "Which save do you want?",
-        "No save matches that.",
-    )
-    .with_hint("↑ ↓ choose     Enter opens it     Esc closes")
-}
+/// What the song's menu has before Export.
+const ABOUT_SONG: [ActionId; 4] = [
+    ActionId::NameVersion,
+    ActionId::SongNotes,
+    ActionId::SoundFiles,
+    ActionId::BorrowTrack,
+];
 
 /// What the menu behind the song's name has. `start` is whether there is a starting song to
 /// give up.
@@ -80,6 +79,7 @@ pub fn song_actions(start: bool) -> Vec<ActionId> {
     if start {
         actions.push(ActionId::StartBlank);
     }
+    actions.extend(ABOUT_SONG);
     actions.push(ActionId::Export);
     actions
 }
@@ -104,6 +104,10 @@ pub fn song_items(
             ActionId::SaveSongMidi => "Save song as MIDI file…",
             ActionId::UseAsStart => "Use this song for new songs",
             ActionId::StartBlank => "Start new songs blank again",
+            ActionId::NameVersion => "Name this version…",
+            ActionId::SongNotes => "Song notes…",
+            ActionId::SoundFiles => "Sound files…",
+            ActionId::BorrowTrack => "Bring in a track…",
             _ if exporting => "Cancel export",
             _ => "Export",
         });
@@ -112,6 +116,10 @@ pub fn song_items(
             (ActionId::ImportMidi | ActionId::UseAsStart | ActionId::Export, _) => {
                 item.line_above()
             }
+            (ActionId::NameVersion, Some(crate::files::NEVER_SAVED)) => {
+                item.disabled().shortcut("Save first").line_above()
+            }
+            (ActionId::NameVersion, _) => item.line_above(),
             // The reason is where keys would show, so there is room for only a few words.
             (ActionId::EarlierSaves, Some(why)) => {
                 let never_saved = why == crate::files::NEVER_SAVED;
@@ -450,6 +458,12 @@ impl<O: Output> Studio<O> {
             ActionId::Save => "Save",
             ActionId::SaveAs => "Save as",
             ActionId::EarlierSaves => "Earlier saves",
+            ActionId::NameVersion => "Name this version",
+            ActionId::SongNotes => "Song notes",
+            ActionId::TrackNote => "Note for the track",
+            ActionId::ClipNote => "Note for the clip",
+            ActionId::SoundFiles => "Sound files",
+            ActionId::BorrowTrack => "Bring in a track from another song",
             ActionId::UseAsStart => "Use this song for new songs",
             ActionId::StartBlank => "Start new songs blank again",
             ActionId::ImportMidi => "Import MIDI file",
@@ -727,6 +741,8 @@ impl<O: Output> Studio<O> {
         const NO_NOTES: &str = "There are no notes.";
         let (can, reason) = match action {
             ActionId::EarlierSaves => return self.files.why_no_earlier(),
+            ActionId::NameVersion => return self.files.why_no_name(),
+            ActionId::ClipNote => (self.tracks.clip.is_some(), "Choose a clip first."),
             ActionId::OpenRecent(place) => (
                 usize::from(place) < self.files.recent().len(),
                 "That song is no longer in the list.",
@@ -1260,7 +1276,16 @@ impl<O: Output> Studio<O> {
             ..
         } = self.ids;
         // Whether it opens a box that takes the keyboard.
-        let finds = matches!(meaning, ActionId::Find | ActionId::EarlierSaves);
+        let finds = matches!(
+            meaning,
+            ActionId::Find
+                | ActionId::EarlierSaves
+                | ActionId::NameVersion
+                | ActionId::SongNotes
+                | ActionId::TrackNote
+                | ActionId::ClipNote
+                | ActionId::SoundFiles
+        );
         if finds {
             // First, so that the keyboard does not come back to the button.
             self.free_space(event, text);
@@ -1311,6 +1336,9 @@ impl<O: Output> Studio<O> {
             return false;
         };
         if self.shell().is_feedback_open() || self.shell().is_check_open() {
+            return false;
+        }
+        if self.shell().is_jots_open() && !writes_allow(action) {
             return false;
         }
         if self.shell().is_finder_open() && action != ActionId::Find {
@@ -1465,6 +1493,15 @@ impl<O: Output> Studio<O> {
                 return renamed;
             }
             ActionId::EarlierSaves => return self.open_earlier_list(text),
+            ActionId::NameVersion => return self.open_name_box(text),
+            ActionId::SoundFiles => return self.open_sounds_box(text),
+            ActionId::SongNotes => return self.open_jots(None, text),
+            ActionId::TrackNote => {
+                let about = Jot::Track(self.tracks.chosen);
+                return self.open_jots(Some(about), text);
+            }
+            ActionId::ClipNote => return self.open_clip_note(text),
+            ActionId::BorrowTrack => self.files.ask_for_song_to_borrow(),
             ActionId::UseAsStart => {
                 let renamed = self.finish_renaming(true) | self.finish_typing_length(true);
                 // A recorded note may have just arrived.
@@ -1765,19 +1802,7 @@ impl<O: Output> Studio<O> {
         self.open_box(None, text)
     }
 
-    /// Opens the box on the earlier saves of the song.
-    fn open_earlier_list(&mut self, text: &mut TextSystem) -> bool {
-        // Others may have come or gone since the last look.
-        self.files.look_for_earlier();
-        if self.files.why_no_earlier().is_some() {
-            return false;
-        }
-        let dated = |version: &Version| (*version, fq_platform::date::text(version.saved()));
-        let earlier = self.files.earlier().iter().map(dated).collect();
-        self.open_box(Some(earlier), text)
-    }
-
-    fn open_box(&mut self, earlier: Option<Vec<(Version, String)>>, text: &mut TextSystem) -> bool {
+    pub(super) fn open_box(&mut self, listing: Option<Listing>, text: &mut TextSystem) -> bool {
         if self.tree.is_dragging() {
             return false;
         }
@@ -1788,11 +1813,11 @@ impl<O: Output> Studio<O> {
             self.tree.focused()
         };
         self.stop_asking();
-        self.finding.earlier = earlier;
-        if self.finding.earlier.is_some() {
-            *self.finder() = earlier_finder();
+        self.finding.listing = listing;
+        if let Some(listing) = &self.finding.listing {
+            *self.finder() = listing.finder();
             self.finding.rows.clear();
-            self.show_earlier();
+            self.show_listing();
         } else {
             *self.finder() = finder();
             self.show_found();
@@ -1807,6 +1832,7 @@ impl<O: Output> Studio<O> {
     pub(super) fn close_finder(&mut self, text: &mut TextSystem) {
         self.stop_asking();
         self.shell().set_finder_open(false);
+        self.finding.listing = None;
         // If it no longer shows, the panel gets the keyboard.
         let back = self.finding.back.take();
         // It may have been opened from the Mixer's own window, which is behind now.
@@ -1825,44 +1851,9 @@ impl<O: Output> Studio<O> {
         finder.expect("this widget is the finder")
     }
 
-    /// The earlier saves whose dates have every word in the box.
-    fn matching_earlier(&mut self) -> Vec<(Version, String)> {
-        let typed = self.finder().text().to_lowercase();
-        let all = self.finding.earlier.iter().flatten();
-        let matches = |name: &str| {
-            let name = name.to_lowercase();
-            typed.split_whitespace().all(|word| name.contains(word))
-        };
-        all.filter(|(_, name)| matches(name)).cloned().collect()
-    }
-
-    fn show_earlier(&mut self) {
-        let rows = self.matching_earlier().into_iter().map(|(_, name)| Row {
-            name,
-            group: String::new(),
-            note: String::new(),
-            keys: None,
-            can_change: false,
-            enabled: true,
-        });
-        let rows = rows.collect();
-        self.finder().set_rows(rows);
-    }
-
-    fn choose_earlier(&mut self, row: usize, text: &mut TextSystem) {
-        let Some(&(version, _)) = self.matching_earlier().get(row) else {
-            return;
-        };
-        self.close_finder(text);
-        self.finish_typing_length(false);
-        self.settle_playing(text);
-        let song = self.files.open_earlier(version, self.history.song());
-        self.replace_song(song, text);
-    }
-
     /// The box must not offer a place in the list that now means another song.
     pub(super) fn show_recent_in_finder(&mut self) {
-        let lists_actions = self.finding.earlier.is_none() && !self.is_asking();
+        let lists_actions = self.finding.listing.is_none() && !self.is_asking();
         if self.shell().is_finder_open() && lists_actions {
             self.show_found();
         }
@@ -1908,7 +1899,7 @@ impl<O: Output> Studio<O> {
     /// Does what the box asked for.
     pub(super) fn follow_finder(&mut self, action: &Action, text: &mut TextSystem) {
         match *action {
-            Action::TextChanged if self.finding.earlier.is_some() => self.show_earlier(),
+            Action::TextChanged if self.finding.listing.is_some() => self.show_listing(),
             Action::TextChanged => self.show_found(),
             // Someone clicked elsewhere, which is no answer.
             Action::Closed if self.is_asking() => self.stop_asking(),
@@ -1919,8 +1910,8 @@ impl<O: Output> Studio<O> {
                     self.change_keys(action);
                 }
             }
-            Action::Chosen(row) if self.finding.earlier.is_some() => {
-                self.choose_earlier(row, text);
+            Action::Chosen(row) if self.finding.listing.is_some() => {
+                self.choose_listed(row, text);
             }
             Action::Chosen(row) => self.choose_found(row, text),
             _ => {}
@@ -2108,4 +2099,9 @@ impl<O: Output> Studio<O> {
             self.note_message = Some(moved_to_key(clips, from, to));
         }
     }
+}
+
+/// What can still be done while notes are being written.
+pub(super) fn writes_allow(action: ActionId) -> bool {
+    matches!(action, ActionId::Undo | ActionId::Redo | ActionId::Save)
 }

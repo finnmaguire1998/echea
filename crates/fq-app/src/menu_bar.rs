@@ -26,7 +26,7 @@ const RECENT: [&[ActionId]; 2] = [
     },
     &[ActionId::ClearRecent],
 ];
-const FILE: [&[ActionId]; 5] = [
+const FILE: [&[ActionId]; 6] = [
     &[ActionId::New, ActionId::Open],
     &[ActionId::Save, ActionId::SaveAs],
     &[ActionId::UseAsStart, ActionId::StartBlank],
@@ -34,6 +34,12 @@ const FILE: [&[ActionId]; 5] = [
         ActionId::ImportMidi,
         ActionId::SaveClipMidi,
         ActionId::SaveSongMidi,
+    ],
+    &[
+        ActionId::NameVersion,
+        ActionId::SongNotes,
+        ActionId::SoundFiles,
+        ActionId::BorrowTrack,
     ],
     &[ActionId::Export, ActionId::ShareLast],
 ];
@@ -201,6 +207,10 @@ fn name(action: ActionId, exporting: bool) -> String {
         ActionId::ImportMidi => "Import MIDI file…",
         ActionId::SaveClipMidi => "Save clip as MIDI file…",
         ActionId::SaveSongMidi => "Save song as MIDI file…",
+        ActionId::NameVersion => "Name this version…",
+        ActionId::SongNotes => "Song notes…",
+        ActionId::SoundFiles => "Sound files…",
+        ActionId::BorrowTrack => "Bring in a track…",
         ActionId::Export if exporting => "Cancel export",
         ActionId::Export => "Export WAV…",
         ActionId::ShareLast => "Share last export…",
@@ -345,6 +355,11 @@ mod tests {
                     "Import MIDI file…",
                     "Save clip as MIDI file…",
                     "Save song as MIDI file…",
+                    "-",
+                    "Name this version…",
+                    "Song notes…",
+                    "Sound files…",
+                    "Bring in a track…",
                     "-",
                     "Export WAV… ⌘E",
                     "Share last export…",
@@ -505,7 +520,7 @@ mod tests {
             _ => None,
         });
         let ids: Vec<_> = ids.collect();
-        assert_eq!(ids.len(), 26);
+        assert_eq!(ids.len(), 30);
         for id in ids {
             assert!(asked.contains(&chosen(id).unwrap()));
         }

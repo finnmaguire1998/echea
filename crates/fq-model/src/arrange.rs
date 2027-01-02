@@ -222,10 +222,7 @@ impl Song {
     }
 
     /// The same track with an id that nothing here has had for everything in it.
-    pub(crate) fn with_new_ids(
-        &self,
-        track: &crate::Track,
-    ) -> Result<crate::Track, EditError> {
+    pub(crate) fn with_new_ids(&self, track: &crate::Track) -> Result<crate::Track, EditError> {
         let mut new = track.clone();
         let mut device = self.new_device_id().0;
         let mut next_device = || {

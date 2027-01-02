@@ -45,6 +45,7 @@ use crate::{
     export::{Ended, Export, Level},
     files::{Files, NAME_TAKEN, Reply, Request, edits_between},
     instruments::Instruments,
+    jot_window::JotWindow,
     keys::Keys,
     label::Label,
     loader::{Loader, Wait},
@@ -87,6 +88,7 @@ mod chord_tests;
 mod context;
 mod share;
 pub use share::Share;
+mod boxes;
 mod dropping;
 mod effect_drag;
 mod effects;
@@ -104,6 +106,7 @@ mod in_key_tests;
 mod instrument;
 #[cfg(test)]
 mod interval_tests;
+mod jotting;
 mod kept;
 mod knobs;
 mod live;
@@ -283,6 +286,7 @@ struct Ids {
     feedback: WidgetId,
     /// The window of sound packs.
     packs: WidgetId,
+    jots: WidgetId,
     check: WidgetId,
 }
 
@@ -361,6 +365,7 @@ impl Ids {
             finder: self.finder,
             feedback: self.feedback,
             packs: self.packs,
+            jots: self.jots,
             check: self.check,
             words_full: self.words_full,
         }
@@ -461,6 +466,8 @@ pub struct Studio<O> {
     /// The packs of recorded instruments.
     packs: Library,
     pack_window: PackWindow,
+    jot_window: JotWindow,
+    jotting: jotting::Jotting,
     /// The instrument that is being copied into the song.
     coming: Option<packs::Coming>,
     packs_token: u64,
@@ -574,6 +581,7 @@ impl<O: Output> Studio<O> {
         let mut instruments = None;
         let mut rail = None;
         let mut pack_window = None;
+        let mut jot_window = None;
         let mut check_window = None;
         let panel_file::Left {
             open,
@@ -684,6 +692,7 @@ impl<O: Output> Studio<O> {
             // Last, so that it is on top of everything.
             finder: tree.add(root, actions::finder()),
             packs: pack_window.insert(PackWindow::new(&mut tree, root)).id(),
+            jots: jot_window.insert(JotWindow::new(&mut tree, root)).id(),
             check: check_window.insert(CheckWindow::new(&mut tree, root)).id(),
             feedback: tree.add(root, feedback::feedback_box()),
             words_full: {
@@ -755,6 +764,8 @@ impl<O: Output> Studio<O> {
             instruments: instruments.expect("the panel was just added"),
             packs: Library::new(),
             pack_window: pack_window.expect("the window was just added"),
+            jot_window: jot_window.expect("the window was just added"),
+            jotting: jotting::Jotting::default(),
             coming: None,
             packs_token: 0,
             try_once_read: None,
@@ -1178,6 +1189,11 @@ impl<O: Output> Studio<O> {
                 redraw = true;
                 continue;
             }
+            if let Some(asked) = self.jot_window.asked(&self.tree, id, &action) {
+                self.follow_jot_window(asked, text);
+                redraw = true;
+                continue;
+            }
             if let Some(asked) = self.check_window.asked(id, &action) {
                 self.follow_check_window(asked, text);
                 redraw = true;
@@ -1507,6 +1523,7 @@ impl<O: Output> Studio<O> {
         if let Some((paths, over)) = self.files.take_chosen_sounds() {
             self.use_files(&crate::drop::Files::new(paths), over);
         }
+        self.follow_chosen(text);
         self.follow_export();
         self.refresh() || changed
     }
@@ -1618,7 +1635,8 @@ impl<O: Output> Studio<O> {
         self.follow_export();
         let mut packs_changed = false;
         self.follow_packs(&mut packs_changed);
-        let loaded = loaded || packs_changed;
+        // Asked first, so that what a search found is not left waiting.
+        let loaded = self.follow_search() || loaded || packs_changed;
         let changed = self.follow_playing() || changed || loaded;
         if changed {
             self.record();
@@ -2153,6 +2171,8 @@ impl<O: Output> Studio<O> {
         self.mixer.clear_peaks(&mut self.tree);
         self.over_at = None;
         self.close_check();
+        self.shell().set_jots_open(false);
+        self.jotting = jotting::Jotting::default();
         self.choose_first();
         self.load_heights();
         let (song, track) = (self.song().clone(), self.tracks.chosen);
@@ -2255,6 +2275,7 @@ impl<O: Output> Studio<O> {
         self.show_clears();
         self.show_instruments();
         self.show_instrument();
+        self.show_jots();
     }
 
     /// Makes the keys and the status line fit the instruments.
@@ -3304,6 +3325,8 @@ mod midi_tests;
 mod mixer_effect_tests;
 #[cfg(test)]
 mod mixer_tests;
+#[cfg(test)]
+mod more_tests;
 #[cfg(test)]
 mod movement_tests;
 #[cfg(test)]
