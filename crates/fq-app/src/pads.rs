@@ -2,6 +2,7 @@
 //!
 //! These widgets only say what someone asked for. The studio does it.
 
+use fq_devices::{drum_kit::PLACES, one_drum::DRUMS};
 use fq_gfx::{Rect, Scene, TextLayout};
 use fq_ui::{
     accesskit,
@@ -38,6 +39,36 @@ const ALL: &str = "All drums";
 /// What the menu of an empty pad has after the drums.
 const SOUND_FILE: &str = "Sound file…";
 
+/// What can go on an empty pad.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fill {
+    /// The one at this place in [`DRUMS`].
+    Drum(usize),
+    SoundFile,
+}
+
+/// The rows of the menu of an empty pad. The names of the two groups choose nothing.
+fn fills() -> impl Iterator<Item = (MenuItem, Option<Fill>)> {
+    let drums = |from: usize, to: usize| {
+        (from..to).map(|i| (MenuItem::new(DRUMS[i].name), Some(Fill::Drum(i))))
+    };
+    let group = |name: &str| MenuItem::new(name).disabled();
+    let (kit, all) = (PLACES.len(), DRUMS.len());
+    std::iter::once((group("Main drums"), None))
+        .chain(drums(0, kit))
+        .chain([(group("Cymbals and percussion").line_above(), None)])
+        .chain(drums(kit, all))
+        .chain([(
+            MenuItem::new(SOUND_FILE).line_above(),
+            Some(Fill::SoundFile),
+        )])
+}
+
+/// What this row of the menu of an empty pad puts there.
+pub fn fill_at(row: usize) -> Option<Fill> {
+    fills().nth(row)?.1
+}
+
 /// The keys that play the pads, from the bottom left, to the right and up.
 pub const LETTERS: [&str; BANK as usize] = [
     "Z", "X", "C", "V", "A", "S", "D", "F", "Q", "W", "E", "R", "1", "2", "3", "4",
@@ -72,6 +103,36 @@ impl Choice {
     ];
 }
 
+/// A way a pad moves from the keyboard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+impl Way {
+    pub const ALL: [Self; 4] = [Self::Left, Self::Right, Self::Up, Self::Down];
+
+    /// How many pads to the right and up that is.
+    pub fn steps(self) -> (isize, isize) {
+        match self {
+            Self::Left => (-1, 0),
+            Self::Right => (1, 0),
+            Self::Up => (0, 1),
+            Self::Down => (0, -1),
+        }
+    }
+}
+
+/// The place this far to the right and up from another, if there is a pad there.
+pub fn place_beside(place: usize, (right, up): (isize, isize)) -> Option<usize> {
+    let column = (place % ACROSS).checked_add_signed(right)?;
+    let line = (place / ACROSS).checked_add_signed(up)?;
+    (column < ACROSS && line < ACROSS).then_some(line * ACROSS + column)
+}
+
 /// What someone asked of a pad.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Asked {
@@ -83,8 +144,10 @@ pub enum Asked {
     Drag([f32; 2]),
     /// It was let go there, or put back if it is `None`.
     Drop(Option<[f32; 2]>),
-    /// The keyboard goes to the pad this far to the right and up.
-    Step(isize, isize),
+    /// The keyboard goes to the pad this way.
+    Step(Way),
+    /// The pad goes that way, and swaps with one that is there.
+    Move(Way),
 }
 
 /// What a pad shows. An empty one has no name.
@@ -114,10 +177,9 @@ pub struct DrumPad {
     letter: Option<TextLayout>,
 }
 
-fn menu_items(face: &PadFace, drums: &[&str]) -> Vec<MenuItem> {
+fn menu_items(face: &PadFace) -> Vec<MenuItem> {
     if face.name.is_none() {
-        let items = drums.iter().chain([&SOUND_FILE]);
-        return items.map(|name| MenuItem::new(*name)).collect();
+        return fills().map(|(item, _)| item).collect();
     }
     Choice::ALL
         .iter()
@@ -145,14 +207,10 @@ fn menu_items(face: &PadFace, drums: &[&str]) -> Vec<MenuItem> {
         .collect()
 }
 
-fn drum_names() -> [&'static str; fq_devices::drum_kit::PLACES.len()] {
-    fq_devices::drum_kit::PLACES.map(|place| place.name)
-}
-
 impl DrumPad {
     fn new(place: usize) -> Self {
         let face = PadFace::default();
-        let menu = MenuButton::new("Choose a sound", menu_items(&face, &drum_names()));
+        let menu = MenuButton::new("Choose a sound", menu_items(&face));
         Self {
             place,
             face,
@@ -192,7 +250,7 @@ impl DrumPad {
         if face == self.face {
             return false;
         }
-        let items = menu_items(&face, &drum_names());
+        let items = menu_items(&face);
         if items != self.menu.items() {
             self.menu.set_items(items);
         }
@@ -298,20 +356,26 @@ impl Widget for DrumPad {
                 }
                 Handled::Yes
             }
+            // Where Option is Control, it counts as Command too.
             Event::KeyDown {
                 key,
                 modifiers,
                 repeat,
-            } if !modifiers.command => {
-                let step = match key {
-                    Key::Left => Some((-1, 0)),
-                    Key::Right => Some((1, 0)),
-                    Key::Up => Some((0, 1)),
-                    Key::Down => Some((0, -1)),
+            } if !modifiers.command || modifiers.word => {
+                let way = match key {
+                    Key::Left => Some(Way::Left),
+                    Key::Right => Some(Way::Right),
+                    Key::Up => Some(Way::Up),
+                    Key::Down => Some(Way::Down),
                     _ => None,
                 };
-                if let Some((right, up)) = step {
-                    self.ask(Asked::Step(right, up), ctx);
+                if let Some(way) = way {
+                    let asked = if modifiers.word {
+                        Asked::Move(way)
+                    } else {
+                        Asked::Step(way)
+                    };
+                    self.ask(asked, ctx);
                     return Handled::Yes;
                 }
                 match key {

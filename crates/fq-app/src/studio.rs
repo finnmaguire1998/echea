@@ -78,15 +78,22 @@ mod effects;
 mod feedback;
 #[cfg(test)]
 mod file_preview_tests;
+#[cfg(test)]
+mod fill_tests;
 mod go_to;
 #[cfg(test)]
 mod go_to_tests;
 mod instrument;
+#[cfg(test)]
+mod interval_tests;
 mod kept;
 mod live;
 mod loop_edit;
 #[cfg(any(target_os = "macos", test))]
 mod menus;
+#[cfg(test)]
+mod midi_file_tests;
+mod midi_files;
 mod mixing;
 mod new_sound;
 #[cfg(test)]
@@ -96,6 +103,8 @@ mod pads;
 mod panel;
 mod reshaping;
 mod shortcuts;
+#[cfg(test)]
+mod start_tests;
 mod tracks;
 #[cfg(test)]
 mod try_tests;
@@ -569,7 +578,7 @@ impl<O: Output> Studio<O> {
             moves_with_key: false,
             crowding_stale: true,
             pointer_at: None,
-            zoom: Zoom::load(folder),
+            zoom: Zoom::load(folder, crate::SMALLEST_WINDOW),
             windows: Windows::default(),
             resets_input_method: false,
             pointer_shape: PointerShape::Usual,
@@ -1203,6 +1212,12 @@ impl<O: Output> Studio<O> {
         }
         if let Some(folder) = self.files.take_sound_folder() {
             self.add_folder(folder);
+        }
+        if let Some(path) = self.files.take_midi() {
+            self.import_midi(&path, Some(self.tracks.chosen));
+        }
+        if let Some(name) = self.files.take_midi_saved() {
+            self.note_message = Some(format!("Saved “{name}”."));
         }
         if let Some((paths, over)) = self.files.take_chosen_sounds() {
             self.use_files(&crate::drop::Files::new(paths), over);
@@ -2103,7 +2118,14 @@ impl<O: Output> Studio<O> {
     /// Updates what the menu behind the song's name has. Returns whether that changed.
     fn show_song_menu(&mut self) -> bool {
         let no_earlier = self.files.why_no_earlier();
-        let items = song_items(self.shows_exporting, no_earlier, &self.shortcuts);
+        let start = self.files.has_start();
+        let items = song_items(
+            self.shows_exporting,
+            no_earlier,
+            start,
+            self.has_notes(),
+            &self.shortcuts,
+        );
         replace_items(&mut self.song_menu().menu, items)
     }
 
@@ -2768,6 +2790,8 @@ mod kept_tests;
 #[cfg(test)]
 mod key_tests;
 #[cfg(test)]
+mod lane_key_tests;
+#[cfg(test)]
 mod lane_tests;
 #[cfg(test)]
 mod layout_tests;
@@ -2796,6 +2820,8 @@ mod note_tests;
 #[cfg(test)]
 mod output_tests;
 #[cfg(test)]
+mod pad_key_tests;
+#[cfg(test)]
 mod pad_tests;
 #[cfg(test)]
 mod pad_track_tests;
@@ -2823,6 +2849,8 @@ mod sound_tests;
 mod starter_tests;
 #[cfg(test)]
 mod step_tests;
+#[cfg(test)]
+mod stretch_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

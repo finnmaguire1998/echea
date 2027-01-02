@@ -4,7 +4,7 @@ use std::{fs, path::PathBuf, thread};
 
 use fq_ui::tree::Key;
 
-use crate::files::NEVER_SAVED;
+use crate::{export::HELD, files::NEVER_SAVED};
 
 use super::{
     file_tests::Folder,
@@ -14,7 +14,7 @@ use super::{
 
 const HINT: &str = "Arrows move the chosen notes.";
 /// The place of Export in "More", while its button does not fit.
-const EXPORT: usize = 4;
+const EXPORT: usize = 8;
 
 /// The app with one note, at the highest tempo so that the tests are quick.
 fn start(folder: &Folder) -> Test {
@@ -30,15 +30,21 @@ impl Test {
         self.command('e', false);
     }
 
-    /// Chooses where to export, and checks that it starts.
+    /// Chooses where to export, and checks that it starts. It does not end until
+    /// [`finish`](Self::finish) or a cancel, however fast the computer is.
     pub fn export_to(&mut self, place: PathBuf) -> String {
+        HELD.set(true);
         let name = self.choose_place(Some(place));
+        HELD.set(false);
         assert!(self.studio.export.is_some());
         name
     }
 
     /// Waits for the thread, as the window would.
     pub fn finish(&mut self) {
+        if let Some(export) = &self.studio.export {
+            export.release();
+        }
         let started = Instant::now();
         while self.studio.export.is_some() {
             assert!(started.elapsed().as_secs() < 60, "it never ends");
@@ -84,14 +90,26 @@ fn a_song_is_exported_by_button_and_by_key() {
     assert!(t.status().starts_with("Exporting: "), "{}", t.status());
     assert_eq!(
         t.export_names(),
-        song_items(true, Some(NEVER_SAVED), &Shortcuts::default())
+        song_items(
+            true,
+            Some(NEVER_SAVED),
+            false,
+            [true; 2],
+            &Shortcuts::default()
+        )
     );
     t.finish();
     t.nothing_asked();
     assert_exported(t.status(), 2);
     assert_eq!(
         t.export_names(),
-        song_items(false, Some(NEVER_SAVED), &Shortcuts::default())
+        song_items(
+            false,
+            Some(NEVER_SAVED),
+            false,
+            [true; 2],
+            &Shortcuts::default()
+        )
     );
 
     // The name follows the project's.

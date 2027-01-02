@@ -7,7 +7,9 @@ use std::collections::BTreeMap;
 
 use crate::auto_grid::Auto;
 use fq_devices::{
-    crush, drive, drum_kit, echo, filter,
+    crush, drive,
+    drum::DrumKind,
+    drum_kit, echo, filter, one_drum,
     presets::{Category, KITS, PRESETS, PresetId},
     reverb, tone, utility,
 };
@@ -20,8 +22,15 @@ use fq_ui::{
 };
 
 use crate::{
-    effect_row, move_lane::Lane, pads::Choice as PadChoice, part_length, piano_roll::NoteAction,
-    reshape::ToolKind, row_height::Height, synth_panels::Panel, track_list::Choice,
+    effect_row,
+    move_lane::Lane,
+    pads::{Choice as PadChoice, Way},
+    part_length,
+    piano_roll::NoteAction,
+    reshape::ToolKind,
+    row_height::Height,
+    synth_panels::Panel,
+    track_list::Choice,
 };
 
 /// How many of the latest actions from the box come first.
@@ -122,6 +131,13 @@ pub enum ActionId {
     SaveAs,
     /// Open a copy of the song from before an earlier save.
     EarlierSaves,
+    /// Keep a copy of this song for New to copy.
+    UseAsStart,
+    /// Give that copy up.
+    StartBlank,
+    ImportMidi,
+    SaveClipMidi,
+    SaveSongMidi,
     Export,
     StartEmpty,
     Find,
@@ -228,6 +244,8 @@ pub enum ActionId {
     AddDrum(u8),
     /// Do this to the pad that shows.
     Pad(PadChoice),
+    /// Move the pad that shows one pad over, or swap the two.
+    MovePad(Way),
 }
 
 /// Every action that is the same in every song, in the order to list them.
@@ -246,6 +264,11 @@ pub fn all() -> Vec<ActionId> {
         Save,
         SaveAs,
         EarlierSaves,
+        UseAsStart,
+        StartBlank,
+        ImportMidi,
+        SaveClipMidi,
+        SaveSongMidi,
         Metronome,
         CountIn(0),
         CountIn(1),
@@ -291,6 +314,9 @@ pub fn all() -> Vec<ActionId> {
         Note(NoteAction::ClearMoves),
         Note(NoteAction::OctaveUp),
         Note(NoteAction::OctaveDown),
+        Note(NoteAction::StretchLonger),
+        Note(NoteAction::StretchShorter),
+        Note(NoteAction::EditLane),
         Note(NoteAction::ToKey),
         Note(NoteAction::OpenUp),
         Note(NoteAction::MarkCrowded),
@@ -351,8 +377,9 @@ pub fn all() -> Vec<ActionId> {
     all.extend(Panel::ALL.map(AddPanel));
     all.extend(effect_row::Choice::ALL.map(Effect));
     all.extend(PRESETS.iter().chain(KITS).map(|preset| Preset(preset.id)));
-    all.extend((0..drum_kit::PLACES.len() as u8).map(AddDrum));
+    all.extend((0..one_drum::DRUMS.len() as u8).map(AddDrum));
     let pad = [
+        PadChoice::Color,
         PadChoice::Mute,
         PadChoice::Solo,
         PadChoice::MoveOut,
@@ -360,6 +387,7 @@ pub fn all() -> Vec<ActionId> {
         PadChoice::Remove,
     ];
     all.extend(pad.map(Pad));
+    all.extend(Way::ALL.map(MovePad));
     all
 }
 
@@ -381,6 +409,11 @@ impl ActionId {
             Self::Save => "song.save",
             Self::SaveAs => "song.save_as",
             Self::EarlierSaves => "song.earlier_saves",
+            Self::UseAsStart => "song.use_as_start",
+            Self::StartBlank => "song.start_blank",
+            Self::ImportMidi => "song.import_midi",
+            Self::SaveClipMidi => "song.save_clip_midi",
+            Self::SaveSongMidi => "song.save_song_midi",
             Self::Metronome => "song.metronome",
             Self::CountIn(bars) => return Some(format!("song.count_in_{bars}")),
             Self::ClickOnlyRecording => "song.click_only_recording",
@@ -447,6 +480,9 @@ impl ActionId {
                 NoteAction::ClearMoves => "notes.clear_movements",
                 NoteAction::OctaveUp => "notes.octave_up",
                 NoteAction::OctaveDown => "notes.octave_down",
+                NoteAction::StretchLonger => "notes.stretch_longer",
+                NoteAction::StretchShorter => "notes.stretch_shorter",
+                NoteAction::EditLane => "notes.edit_lane",
                 NoteAction::Quantise => "notes.quantise",
                 NoteAction::Reshape => "notes.reshape",
             },
@@ -497,18 +533,25 @@ impl ActionId {
             Self::ShowInstrument => "effects.show_instrument",
             Self::MoreInstruments => "sound.more_instruments",
             Self::AddDrum(drum) => {
-                let place = drum_kit::PLACES.get(usize::from(drum))?;
+                let place = one_drum::DRUMS.get(usize::from(drum))?;
                 let name = place.name.to_lowercase().replace(' ', "_");
                 return Some(format!("pads.add.{name}"));
             }
             Self::Pad(choice) => match choice {
+                PadChoice::Color => "pads.colour",
                 PadChoice::Mute => "pads.mute",
                 PadChoice::Solo => "pads.solo",
                 PadChoice::MoveOut => "pads.to_track",
                 PadChoice::CopyOut => "pads.copy_to_track",
                 PadChoice::Remove => "pads.remove",
                 // It is the same as `ReplaceSound`.
-                PadChoice::Rename | PadChoice::Color | PadChoice::Replace => return None,
+                PadChoice::Rename | PadChoice::Replace => return None,
+            },
+            Self::MovePad(way) => match way {
+                Way::Left => "pads.move_left",
+                Way::Right => "pads.move_right",
+                Way::Up => "pads.move_up",
+                Way::Down => "pads.move_down",
             },
             Self::ChooseTrack(_) | Self::ShowEffect(_) => return None,
             Self::Grid(size) => return Some(format!("grid.{}", size.name())),
@@ -541,6 +584,11 @@ impl ActionId {
             | Self::Save
             | Self::SaveAs
             | Self::EarlierSaves
+            | Self::UseAsStart
+            | Self::StartBlank
+            | Self::ImportMidi
+            | Self::SaveClipMidi
+            | Self::SaveSongMidi
             | Self::Metronome
             | Self::CountIn(_)
             | Self::ClickOnlyRecording
@@ -589,7 +637,7 @@ impl ActionId {
             | Self::PartLengthOther
             | Self::DoublePart
             | Self::Reshape(_) => "Notes",
-            Self::AddDrum(_) | Self::Pad(_) => "Drum pads",
+            Self::AddDrum(_) | Self::Pad(_) | Self::MovePad(_) => "Drum pads",
             Self::AddTrack(_)
             | Self::AddSound
             | Self::ReplaceSound
@@ -634,6 +682,11 @@ impl ActionId {
             Self::Save => "keep",
             Self::SaveAs => "copy rename",
             Self::EarlierSaves => "versions history backup restore revert previous",
+            Self::UseAsStart => "template default set up new",
+            Self::StartBlank => "template default empty new",
+            Self::ImportMidi => "open bring in mid loop tune",
+            Self::SaveClipMidi => "export mid part",
+            Self::SaveSongMidi => "export mid",
             Self::Metronome => "click beat count",
             Self::CountIn(_) => "metronome precount before recording",
             Self::ClickOnlyRecording => "metronome beat silent",
@@ -694,6 +747,9 @@ impl ActionId {
                 NoteAction::ClearMoves => "remove slide wobble vibrato",
                 NoteAction::OctaveUp => "higher transpose",
                 NoteAction::OctaveDown => "lower transpose",
+                NoteAction::StretchLonger => "slower spread scale double time",
+                NoteAction::StretchShorter => "faster squeeze scale half time",
+                NoteAction::EditLane => "sustain bend modulation move timing keyboard",
                 NoteAction::Quantise => "quantize timing tidy",
                 NoteAction::Reshape => "transform change tools",
                 NoteAction::OpenUp | NoteAction::MarkCrowded => "muddy voicing low interval",
@@ -754,8 +810,17 @@ impl ActionId {
             Self::ShowInstrument => "synth drums envelope adsr lfo oscillator portamento",
             Self::MoreInstruments => "download packs orchestra piano guitar recorded",
             Self::ShowEffect(_) => "show fx",
-            Self::AddDrum(_) => "new pad sound",
+            Self::AddDrum(drum) => match one_drum::DRUMS.get(usize::from(drum)).map(|d| d.kind) {
+                Some(DrumKind::Rim) => "new pad sound percussion side stick",
+                Some(DrumKind::Shaker) => "new pad sound percussion maraca",
+                Some(DrumKind::Cowbell) => "new pad sound percussion",
+                Some(DrumKind::Crash | DrumKind::Ride) => "new pad sound cymbal",
+                Some(DrumKind::HandDrum) => "new pad sound percussion conga bongo",
+                _ => "new pad sound",
+            },
+            Self::Pad(PadChoice::Color) => "drum color",
             Self::Pad(_) => "drum",
+            Self::MovePad(_) => "drum swap rearrange reorder",
             Self::Preset(id) if crate::packs::seen(id).is_some() => "recorded instrument preset",
             Self::Preset(id) => {
                 let preset = PRESETS.iter().chain(KITS).find(|preset| preset.id == id);
@@ -788,6 +853,13 @@ impl ActionId {
         };
         Some(match self {
             Self::Play => Keys::Fixed("Space"),
+            // A pad that has the keyboard handles these.
+            Self::MovePad(way) => Keys::Fixed(match way {
+                Way::Left => "⌥ ←",
+                Way::Right => "⌥ →",
+                Way::Up => "⌥ ↑",
+                Way::Down => "⌥ ↓",
+            }),
             Self::PlayOn => Keys::Fixed("⇧ Space"),
             Self::Record => letter('r'),
             Self::Keep => shifted('r'),
@@ -829,6 +901,9 @@ impl ActionId {
                 NoteAction::OctaveDown => Keys::Fixed("⇧ ↓"),
                 NoteAction::Quantise => letter('u'),
                 NoteAction::Join
+                | NoteAction::StretchLonger
+                | NoteAction::StretchShorter
+                | NoteAction::EditLane
                 | NoteAction::ToKey
                 | NoteAction::ClearMoves
                 | NoteAction::Reshape
@@ -1270,6 +1345,11 @@ mod tests {
             "song.save",
             "song.save_as",
             "song.earlier_saves",
+            "song.use_as_start",
+            "song.start_blank",
+            "song.import_midi",
+            "song.save_clip_midi",
+            "song.save_song_midi",
             "song.metronome",
             "song.count_in_0",
             "song.count_in_1",
@@ -1321,6 +1401,9 @@ mod tests {
             "notes.clear_movements",
             "notes.octave_up",
             "notes.octave_down",
+            "notes.stretch_longer",
+            "notes.stretch_shorter",
+            "notes.edit_lane",
             "notes.to_key",
             "notes.open_up",
             "notes.mark_crowded",
@@ -1351,6 +1434,8 @@ mod tests {
             "reshape.new_melody",
             "reshape.spread",
             "reshape.vary",
+            "reshape.add_notes",
+            "reshape.drum_fill",
             "notes.steps",
             "notes.draw",
             "notes.snap",
@@ -1467,11 +1552,22 @@ mod tests {
                 "add.closed_hat",
                 "add.open_hat",
                 "add.tom",
+                "add.rim",
+                "add.shaker",
+                "add.cowbell",
+                "add.crash",
+                "add.ride",
+                "add.hand_drum",
+                "colour",
                 "mute",
                 "solo",
                 "to_track",
                 "copy_to_track",
                 "remove",
+                "move_left",
+                "move_right",
+                "move_up",
+                "move_down",
             ]
             .map(|pad| format!("pads.{pad}")),
         );

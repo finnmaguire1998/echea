@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use fq_devices::drum_kit::PLACES;
+use fq_devices::one_drum::DRUMS;
 use fq_model::{EditError, PadId, PadInfo};
 use fq_ui::text_field::TextField;
 
@@ -12,7 +12,7 @@ use crate::{
     effect_row::{self, EFFECTS, Request as Asked},
     keys::RackKeys,
     pad_card::pad_name,
-    pads::{ACROSS, Asked as PadAsked, Choice, DrumPad},
+    pads::{Asked as PadAsked, Choice, DrumPad, Fill, Way, fill_at, place_beside},
     piano_roll,
     rack::{self, BANK, move_pad, step_bank},
     studio::tracks::free_name,
@@ -198,11 +198,14 @@ impl<O: Output> Studio<O> {
         };
         let note = self.sound_panel.pad_note(place);
         match self.pad_on(note) {
-            None if item < PLACES.len() => self.add_pad(item, note),
-            None => {
-                let over = Over::Pad(self.tracks.chosen, note);
-                self.files.ask_for_sounds(Some(over), true);
-            }
+            None => match fill_at(item) {
+                Some(Fill::Drum(drum)) => self.add_pad(drum, note),
+                Some(Fill::SoundFile) => {
+                    let over = Over::Pad(self.tracks.chosen, note);
+                    self.files.ask_for_sounds(Some(over), true);
+                }
+                None => {}
+            },
             Some(pad) => {
                 if let Some(choice) = Choice::ALL.get(item) {
                     self.do_to_pad(pad, *choice, text);
@@ -211,14 +214,14 @@ impl<O: Output> Studio<O> {
         }
     }
 
-    /// Puts the drum at this place of the kit on a pad that is empty, and plays it.
+    /// Puts the drum at this place in [`DRUMS`] on a pad that is empty, and plays it.
     pub(super) fn add_pad(&mut self, drum: usize, note: u8) {
         let song = self.song();
         let track = self.tracks.chosen;
         let Some(found) = song.track(track) else {
             return;
         };
-        if drum >= PLACES.len() || self.pad_on(note).is_some() {
+        if drum >= DRUMS.len() || self.pad_on(note).is_some() {
             return;
         }
         let pad = rack::drum_pad(song, drum, note, found.info().color, 0);
@@ -362,12 +365,14 @@ impl<O: Output> Studio<O> {
                 let velocity = self.keys().velocity();
                 self.sound.preview(note, velocity, self.history.song());
             }
-            PadAsked::Step(right, up) => {
-                let column = (place % ACROSS).saturating_add_signed(right);
-                let line = (place / ACROSS).saturating_add_signed(up);
-                if column < ACROSS && line < ACROSS {
-                    let next = self.sound_panel.board.pads[line * ACROSS + column];
-                    self.tracks.to_focus = Some(next);
+            PadAsked::Step(way) => {
+                if let Some(next) = place_beside(place, way.steps()) {
+                    self.tracks.to_focus = Some(self.sound_panel.board.pads[next]);
+                }
+            }
+            PadAsked::Move(way) => {
+                if let Some(pad) = pad {
+                    self.move_pad_by(pad, way);
                 }
             }
             PadAsked::Drag(point) => {
@@ -388,6 +393,38 @@ impl<O: Output> Studio<O> {
                     self.one_step(commands);
                 }
             }
+        }
+    }
+
+    /// The sixteen that show a pad, and where it is among them after going this way.
+    pub(super) fn pad_beside(&self, pad: PadId, way: Way) -> Option<(u8, usize)> {
+        let note = self.song().pad(pad)?.info().note;
+        let mut bank = self.sound_panel.bank();
+        if !(bank..bank.saturating_add(BANK)).contains(&note) {
+            bank = rack::bank_of(note);
+        }
+        let place = place_beside(usize::from(note - bank), way.steps())?;
+        Some((bank, place))
+    }
+
+    /// Moves a pad of the chosen track one pad over, as dragging it there does. It is the
+    /// chosen pad afterwards, and the keyboard stays with it if it was on a pad.
+    pub(super) fn move_pad_by(&mut self, pad: PadId, way: Way) {
+        let Some((bank, place)) = self.pad_beside(pad, way) else {
+            return;
+        };
+        let note = bank + place as u8;
+        let commands = move_pad(self.song(), self.tracks.chosen, pad, note);
+        let on_a_pad = self
+            .tree
+            .focused()
+            .is_some_and(|id| self.sound_panel.pad_place(id).is_some());
+        self.end_held_now();
+        self.sound_panel.show_bank(bank);
+        self.sound_panel.choose_pad(Some(pad));
+        self.one_step(commands);
+        if on_a_pad {
+            self.tracks.to_focus = Some(self.sound_panel.board.pads[place]);
         }
     }
 
@@ -465,7 +502,7 @@ impl<O: Output> Studio<O> {
 
     /// Adds the drum on its usual note, or the first empty one of the pads that show.
     pub(super) fn add_drum(&mut self, drum: usize) {
-        let usual = PLACES[drum].pitch;
+        let usual = DRUMS[drum].pitch;
         let bank = self.sound_panel.bank();
         let free = std::iter::once(usual)
             .chain((0..BANK).map(|place| bank + place))
