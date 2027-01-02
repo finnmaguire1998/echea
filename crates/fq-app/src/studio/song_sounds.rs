@@ -30,6 +30,7 @@ impl<O: Output> Studio<O> {
         self.sounds_listed = listed;
         self.sound_typing = None;
         self.shell().set_sounds_open(true);
+        self.tree.set_tab_within(Some(self.ids.sounds));
         self.tracks.to_focus = Some(self.sounds_window.first());
         let Rect { w, h, .. } = self.tree.rect(self.tree.root());
         self.layout(Size::new(w, h), text);
@@ -38,6 +39,7 @@ impl<O: Output> Studio<O> {
 
     fn close_song_sounds(&mut self) {
         self.shell().set_sounds_open(false);
+        self.tree.set_tab_within(None);
         self.sound_typing = None;
         self.history.end_step();
     }
@@ -66,11 +68,14 @@ impl<O: Output> Studio<O> {
                 self.sounds_back = None;
                 self.cancel_drag(text);
                 self.set_chosen(track);
+                // Before the pad is chosen, because a track that is new to the panel forgets
+                // which pad was chosen.
+                self.show_song();
                 if pad.is_some() {
                     self.sound_panel.choose_pad(pad);
                     self.run(ActionId::ShowSound, false, text);
+                    self.show_song();
                 }
-                self.show_song();
                 let [name, ..] = self.tracks.list.controls(self.chosen_place());
                 self.tracks.to_focus = Some(name);
                 self.move_keyboard(text);

@@ -233,3 +233,65 @@ fn a_song_with_128_files_opens_the_window_in_time() {
         assert!(took < Duration::from_millis(100), "{took:?}");
     }
 }
+
+#[test]
+fn tab_stays_in_the_window_and_goes_free_again_after_it() {
+    let folder = Folder::new();
+    let mut t = open(&folder);
+    let (words, boxes) = t.studio.sounds_window.entry(0);
+    let [source, licence] = boxes.unwrap();
+    let [copy, close] = t.studio.sounds_window.buttons();
+    let round = [words, source, licence, copy, close];
+    for i in 1..=2 * round.len() {
+        t.key(Key::Tab);
+        assert_eq!(t.studio.tree.focused(), Some(round[i % round.len()]), "{i}");
+    }
+    t.key(Key::Escape);
+    let mut left = std::collections::BTreeSet::new();
+    for _ in 0..12 {
+        t.key(Key::Tab);
+        left.insert(t.studio.tree.focused().map(|id| id.0));
+    }
+    assert!(left.len() > round.len(), "{left:?}");
+}
+
+#[test]
+fn a_click_on_a_sound_of_a_pad_shows_that_pad() {
+    let folder = Folder::new();
+    let mut t = with_a_sound(&folder);
+    // Of its own, so that the pad is the only thing that plays it.
+    let mut sound = t.studio.song().sound_files().next().unwrap().clone();
+    sound.file = format!("{:016x}.wav", 1);
+    let rack = Track::new(
+        t.studio.song().new_track_info(),
+        t.studio.song().new_device_id(),
+    )
+    .with_kind(Track::RACK);
+    let id = t.studio.song().new_track_id();
+    t.studio
+        .apply(Command::AddTrack(id, usize::MAX, Box::new(rack)));
+    // The second, because a rack shows its first pad by itself.
+    let mut pad = t.studio.song().new_pad_id();
+    for (note, name, zone) in [(36, "Empty", None), (38, "Boom", Some(Zone::whole(sound)))] {
+        pad = t.studio.song().new_pad_id();
+        let info = fq_model::PadInfo {
+            note,
+            name: name.into(),
+            color: 0,
+            volume_db: 0.0,
+            pan: 0.0,
+            muted: false,
+            cut_by: Default::default(),
+        };
+        let mut new = fq_model::Pad::new(info, t.studio.song().new_device_id());
+        if zone.is_some() {
+            new = new.with_kind(fq_devices::sampler::ID).with_zone(zone);
+        }
+        t.studio.apply(Command::AddPad(id, pad, Box::new(new)));
+    }
+    t.open_sounds();
+    let (words, _) = t.studio.sounds_window.entry(0);
+    t.click_on(words);
+    assert_eq!(t.studio.tracks.chosen, id);
+    assert_eq!(t.studio.sound_panel.pad(), Some(pad));
+}
