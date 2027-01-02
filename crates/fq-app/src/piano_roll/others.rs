@@ -96,6 +96,11 @@ impl PianoRoll {
         self.behind.iter().filter(move |_| shows)
     }
 
+    #[cfg(test)]
+    pub fn behind_count(&self) -> usize {
+        self.seen_behind().count()
+    }
+
     /// The part of the faint note at this pitch and tick. The one that starts last is on top.
     pub(super) fn behind_at(&self, pitch: u8, tick: i64) -> Option<(TrackId, ClipId)> {
         let at = |behind: &&Behind| {
@@ -167,5 +172,28 @@ mod tests {
             .map(|behind| (behind.track, behind.note.start / STEP))
             .collect();
         assert_eq!(seen, [(bass, 2), (bass, 18)]);
+    }
+
+    #[test]
+    fn no_more_than_the_most_show_behind() {
+        let mut song = Song::default();
+        let times = ClipTimes::new(0, 32 * STEP);
+        add_track(&mut song, Track::SYNTH, times, 0);
+        let clip = song.tracks().nth(1).unwrap().1.clips().next().unwrap().0;
+        for n in 0..i64::try_from(MOST_BEHIND).unwrap() {
+            let note = Note {
+                pitch: (n / 32) as u8,
+                velocity: 80,
+                start: (n % 32) * STEP,
+                length: STEP,
+            };
+            // One of these is where the first note already is.
+            let _ = song.apply(Command::AddNote(clip, song.new_note_id(), note));
+        }
+        // Another track's note is one too many.
+        add_track(&mut song, Track::SYNTH, times, 0);
+        let first = TrackId::new(0);
+        let behind = behind(&song, first, ClipId::new(0), 32 * STEP);
+        assert_eq!(behind.len(), MOST_BEHIND);
     }
 }

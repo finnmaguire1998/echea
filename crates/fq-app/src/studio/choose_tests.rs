@@ -310,17 +310,20 @@ fn measure_choosing_among_four_thousand_notes() {
     let mut song = with_another_track().studio.song().clone();
     let clips: Vec<_> = song.tracks().flat_map(|(_, of)| of.clips()).collect();
     let clips: Vec<_> = clips.iter().map(|(id, _)| *id).collect();
+    let old: Vec<_> = song.notes().map(|(id, _)| id).collect();
+    for id in old {
+        song.apply(Command::RemoveNote(id)).unwrap();
+    }
     for clip in clips {
         for n in 0..4096_i64 {
             let note = Note {
-                pitch: (36 + n / 32) as u8,
+                pitch: (n / 32) as u8,
                 velocity: 80,
                 start: (n % 32) * STEP,
                 length: STEP,
             };
             let add = Command::AddNote(clip, song.new_note_id(), note);
-            // The few notes there already are in the way of a few of these.
-            let _ = song.apply(add);
+            song.apply(add).unwrap();
         }
     }
     let mut t = Test::new();
@@ -332,13 +335,70 @@ fn measure_choosing_among_four_thousand_notes() {
     let c = t.studio.choose.names[0];
     let mut worst = std::time::Duration::ZERO;
     for _ in 0..20 {
+        let rect = t.studio.tree.rect(c);
+        let point = [rect.x + rect.w / 2.0, rect.y + rect.h / 2.0];
+        t.down(point);
+        // Letting the button go is what makes the change, so time from there to the list of
+        // what to draw.
         let start = std::time::Instant::now();
-        t.click_on(c);
+        t.send(Event::PointerUp { point });
         t.studio.refresh();
-        t.studio.layout(t.size, &mut t.text);
         t.studio.paint(&mut fq_gfx::Scene::default());
         worst = worst.max(start.elapsed());
     }
     assert!(!t.chosen_pitches().is_empty() && t.roll_mut().can(NoteAction::SwitchPart));
-    println!("worst update with 4096 notes and 4096 faint ones: {worst:?}");
+    let [own, faint] = [t.roll_mut().notes().len(), t.roll_mut().behind_count()];
+    assert_eq!([own, faint], [4096, 4096]);
+    println!("worst update with {own} notes and {faint} faint ones: {worst:?}");
+}
+
+#[test]
+fn the_panel_works_from_the_keyboard_and_each_control_comes_into_sight() {
+    let mut t = three_notes();
+    t.resize((640.0, 420.0));
+    t.choose_action(NoteAction::Choose);
+    let ids = &t.studio.choose;
+    let [every, first, turn, done] = [ids.every, ids.first, ids.turn, ids.done];
+    let mut order: Vec<_> = ids.names.to_vec();
+    order.extend([ids.octaves]);
+    order.extend(ids.loudness);
+    order.extend(ids.length);
+    order.extend([every, first]);
+    order.extend(ids.beats);
+    order.extend([turn, ids.reset, done]);
+    // The octave menu does nothing while every octave is asked for.
+    t.focus(order[0]);
+    assert!(t.is_visible(order[0]));
+    for id in &order[1..] {
+        t.key(Key::Tab);
+        if t.focused() == Some(t.studio.choose.octave) {
+            assert!(t.is_visible(t.studio.choose.octave));
+            t.key(Key::Tab);
+        }
+        assert_eq!(t.focused(), Some(*id));
+        assert!(t.is_visible(*id));
+    }
+    t.focus(order[0]);
+    t.key(Key::Enter);
+    assert_eq!(t.chosen_pitches(), [60, 60]);
+    t.focus(turn);
+    t.key(Key::Enter);
+    assert_eq!(t.chosen_pitches(), [64]);
+    t.focus(done);
+    t.key(Key::Enter);
+    assert!(!t.studio.choosing.open);
+}
+
+#[test]
+fn the_panel_chooses_by_drum_and_every_other_hit() {
+    let hits = [(36, 0, STEP), (38, 4 * STEP, STEP), (36, 8 * STEP, STEP)];
+    let mut t = Test::opened_drums_with(&hits);
+    t.resize((1280.0, 800.0));
+    t.choose_action(NoteAction::Choose);
+    let rows = t.roll_mut().drum_rows().unwrap();
+    let kick = rows.iter().position(|(pitch, _)| *pitch == 36).unwrap();
+    t.pick_item(t.studio.choose.drums, kick + 1);
+    assert_eq!(t.chosen_pitches(), [36, 36]);
+    t.pick_item(t.studio.choose.every, 1);
+    assert_eq!(t.chosen_pitches(), [36]);
 }

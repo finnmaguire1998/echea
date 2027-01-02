@@ -2770,7 +2770,7 @@ impl Test {
     }
 
     /// The same on a drum track.
-    fn opened_drums_with(notes: &[(u8, i64, i64)]) -> Self {
+    pub(super) fn opened_drums_with(notes: &[(u8, i64, i64)]) -> Self {
         let mut t = Self::as_opened(None);
         t.run(ActionId::AddTrack(drum_kit::ID));
         t.run(ActionId::Steps);
