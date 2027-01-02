@@ -31,7 +31,8 @@ header.showing::before{background:var(--bg)}
 .panel .col>p::before{content:"";width:12px;height:8px;border-radius:3px;background:var(--c)}
 header .panel a{display:block;padding:8px 10px;margin-inline:-10px;border-radius:10px;line-height:1.35;font-size:14.5px;color:var(--ink)}
 .panel a b{display:table;position:relative;font-weight:600;color:var(--ac)}
-.panel a b::after{content:"\203A";position:absolute;left:100%;margin-left:6px;opacity:0;transform:translateX(-5px);transition:opacity .2s,transform .2s}
+.panel a b::after{content:"\203A";position:absolute;left:100%;margin-left:6px;opacity:0;transform:translateX(-5px)}
+@media(prefers-reduced-motion:no-preference){.panel a b::after{transition:opacity .2s,transform .2s}}
 .panel a:hover b::after,.panel a:focus-visible b::after{opacity:1;transform:none}
 header .panel a:hover,header .panel a[aria-current]{background:var(--tile)}
 .panel small{display:block;font-size:13px;color:var(--faint)}
@@ -59,7 +60,9 @@ header .panel a{padding-block:9px;font-size:17px;min-height:48px}
 html:not(.js) header .panel{--edge:8px}
 }
 /* Without scripts a menu opens under the mouse, and under the keyboard or a finger. */
-html:not(.js) .group:hover .panel,html:not(.js) .group:focus-within .panel{opacity:1;visibility:visible;pointer-events:auto}
+html:not(.js) .group:hover .panel,html:not(.js) .group:focus-within .panel{opacity:1;visibility:visible;pointer-events:auto;transition:opacity .25s}
+/* Covers the space between a name and its menu, so that the mouse can cross it. */
+html:not(.js) header .top::after{content:"";position:absolute;top:100%;left:0;right:0;height:12px}
 html:not(.js) .panel>*{transform:none}
 .map{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:28px 24px;padding-block:40px 28px}
 .map p{font-weight:600;color:var(--ink);padding-bottom:6px}.map a{display:flex;align-items:center;min-height:36px}

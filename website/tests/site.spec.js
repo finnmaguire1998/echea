@@ -343,6 +343,10 @@ test('a menu moves only where movement is wanted', async ({ page }) => {
   expect(await moving()).toBe(false);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   expect(await moving()).toBe(true);
+  const arrow = () => panel.evaluate((p) => parseFloat(getComputedStyle(p.querySelector('a b'), '::after').transitionDuration));
+  expect(await arrow()).toBeGreaterThan(0);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  expect(await arrow()).toBe(0);
 });
 
 test('there is an icon, and a page for addresses that do not exist', async ({ page }) => {
@@ -501,6 +505,29 @@ test.describe('without scripts', () => {
       await page.locator('header .top', { hasText: group }).click();
       await expect(page.locator('header').getByRole('link', { name })).toBeVisible();
     }
+  });
+
+  test('a menu stays open as the mouse moves down into it', async ({ page }) => {
+    test.skip(phone(page), 'a phone has no mouse to rest on a menu');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto('./');
+    const top = page.locator('header .top').first();
+    const box = await top.boundingBox();
+    const link = page.locator('header .panel a').first();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(link).toBeVisible();
+    const to = await link.boundingBox();
+    // A step at a time, across the space between the name and its menu.
+    await page.mouse.move(box.x + box.width / 2, to.y + to.height / 2, { steps: 40 });
+    await expect(link).toBeVisible();
+  });
+
+  test('the keyboard can go straight on into a menu', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto('./');
+    await page.locator('header .top').first().focus();
+    await page.keyboard.press('Tab');
+    await expect(page.locator('header .panel a').first()).toBeFocused();
   });
 });
 
