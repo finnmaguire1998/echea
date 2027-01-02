@@ -924,7 +924,7 @@ impl TrackData {
         let clips = track.clips();
         Self {
             info: InfoData::new(id, track.info()),
-            kit: (!track.kit().is_middle()).then(|| KitData::new(track.kit())),
+            kit: heard_dials(track).map(KitData::new),
             instrument: Some(InstrumentData::new(
                 track.instrument().0,
                 track.kind(),
@@ -1025,8 +1025,14 @@ pub fn write(song: &Song, identity: &Identity) -> String {
 /// is not empty. So the version number stays as it was.
 const KIT_DIALS: &str = "kit-dials";
 
+/// The dials of a whole kit that change what a track plays: only a rack hears them.
+fn heard_dials(track: &Track) -> Option<KitDials> {
+    let kit = track.kit();
+    (track.kind() == Track::RACK && !kit.is_middle()).then_some(kit)
+}
+
 fn marks(song: &Song) -> Vec<&'static str> {
-    let turned = song.tracks().any(|(_, track)| !track.kit().is_middle());
+    let turned = song.tracks().any(|(_, track)| heard_dials(track).is_some());
     turned.then_some(KIT_DIALS).into_iter().collect()
 }
 

@@ -571,8 +571,10 @@ impl<O: Output> Studio<O> {
             ActionId::Pad(choice) => {
                 let pad = self.chosen_pad();
                 let muted = pad.as_ref().is_some_and(|(_, info)| info.muted);
-                let solo = self.sound_panel.pad();
-                let solo = solo.is_some_and(|id| self.sound_panel.solo.contains(&id));
+                // As choosing it does: it stops only if every chosen pad is soloed.
+                let chosen = self.sound_panel.chosen_pads();
+                let solo = !chosen.is_empty()
+                    && chosen.iter().all(|id| self.sound_panel.solo.contains(id));
                 return match choice {
                     PadChoice::Mute => either(muted, "Unmute the pad", "Mute the pad"),
                     PadChoice::Solo => either(solo, "Stop soloing the pad", "Solo the pad"),

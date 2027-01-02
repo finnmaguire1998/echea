@@ -148,7 +148,7 @@ impl<O: Output> Studio<O> {
     }
 
     /// Solos these pads, or stops soloing them if every one of them is.
-    fn toggle_solo_of(&mut self, pads: &[PadId]) {
+    pub(super) fn toggle_solo_of(&mut self, pads: &[PadId]) {
         let solo = &mut self.sound_panel.solo;
         if pads.iter().all(|pad| solo.contains(pad)) {
             for pad in pads {

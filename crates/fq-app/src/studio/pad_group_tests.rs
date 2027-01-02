@@ -339,3 +339,20 @@ fn everything_for_several_is_whole_in_the_smallest_window() {
         );
     }
 }
+
+#[test]
+fn the_action_that_solos_several_is_named_for_all_of_them() {
+    let mut t = rack();
+    t.tap_pad(KICK);
+    let kick = t.pad_id(KICK);
+    t.studio.toggle_solo_of(&[kick]);
+    t.click_pad_with(SNARE, SHIFT);
+    let entries = t.studio.entries();
+    let solo = ActionId::Pad(Choice::Solo);
+    let name = &entries
+        .iter()
+        .find(|entry| entry.action == solo)
+        .unwrap()
+        .name;
+    assert_eq!(name, "Solo the pad");
+}

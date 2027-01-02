@@ -6,7 +6,7 @@ use std::{fs, path::Path};
 
 use common::{Folder, create, open_text, text_of};
 use fq_format::Project;
-use fq_model::{Command, History, KitDials, Song, Track, TrackId};
+use fq_model::{Command, History, Instrument, KitDials, Song, Track, TrackId};
 
 const TURNED: KitDials = KitDials {
     pitch: -3.5,
@@ -100,4 +100,21 @@ fn damaged_dials_are_left_out_and_said() {
         assert_eq!(track.kit(), KitDials::default());
         assert_eq!(track.kind(), Track::RACK);
     }
+}
+
+#[test]
+fn dials_of_a_track_that_has_no_pads_any_more_are_not_saved() {
+    let (mut song, track) = turned();
+    let synth = Instrument {
+        kind: Track::SYNTH.into(),
+        sound: Default::default(),
+        zone: None,
+        recorded: None,
+    };
+    let device = song.new_device_id();
+    song.apply(Command::SetInstrument(track, device, Box::new(synth)))
+        .unwrap();
+    let text = text_of(&song);
+    assert!(!text.contains("\"kit\""), "{text}");
+    assert!(text.contains("\"scenes\": []"), "{text}");
 }
