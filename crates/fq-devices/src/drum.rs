@@ -62,12 +62,16 @@ const MOST_SPREAD: f32 = 2.5;
 /// How much louder the metal gets, to make up for the noise that goes, in dB.
 const METAL_DB: f32 = 8.0;
 
-/// The kick that a [`Ceiling`] listens to needs few samples, because it is a low sound. Its
-/// loudest moment comes within this many of them, which is 50 ms.
-const CEILING_RATE: f32 = 6_000.0;
-const CEILING_SAMPLES: usize = 300;
-/// The kick can still seem a tiny bit louder than it is. This makes up for that.
-const CEILING_MARGIN_DB: f32 = 0.1;
+/// A kick starts with a click, and its low tone is loudest later. So a [`Ceiling`] works out the
+/// click exactly, for this many seconds. The low tone needs far fewer samples: this many, which
+/// are its first 50 ms, at this rate.
+const CLICK_SECONDS: f32 = 0.006;
+const LOW_SAMPLES: usize = 600;
+const LOW_RATE: f32 = 12_000.0;
+/// At so low a rate, the tone can seem a tiny bit louder than it is. This makes up for that.
+const LOW_MARGIN_DB: f32 = 0.1;
+/// Rounding must not put a drum above the click either.
+const CLICK_MARGIN_DB: f32 = 0.001;
 /// How long a sound that was held down takes to come most of the way back up.
 const LET_GO_SECONDS: f32 = 0.03;
 
@@ -522,7 +526,9 @@ impl Drum {
         Self {
             sounds: array::from_fn(|_| Sound::new(recipe, seed, sample_rate)),
             newest: 0,
-            ceiling: recipe.percussion.map(|_| Box::new(Ceiling::new())),
+            ceiling: recipe
+                .percussion
+                .map(|_| Box::new(Ceiling::new(sample_rate))),
             recipe,
             rate: sample_rate,
         }
@@ -598,21 +604,29 @@ impl Recipe {
 
 /// Finds how loud a kick with the same dials would be, so that no other drum gets louder.
 ///
-/// It works out the start of that kick without playing it. That takes about as long as a few
-/// dozen samples of a cymbal, and only the first hit after a dial has moved needs it.
+/// It works out the start of that kick without playing it, and only for the first hit after a
+/// dial has moved.
 struct Ceiling {
-    kick: Sound,
+    /// As the kick that plays.
+    click: Sound,
+    click_samples: u64,
+    /// The same without its click, which is noise, and so different at each sample rate.
+    low: Sound,
     /// The pitch, length and shape of the last kick, and its peak at full level.
     last: Option<((f32, f32, Shape), f32)>,
 }
 
 impl Ceiling {
-    fn new() -> Self {
-        let mut kick = Sound::new(&KICK, DrumKind::Kick as u32 + 1, CEILING_RATE);
-        // The click is noise, which is louder or quieter by chance at each sample rate. Without
-        // it, the kick is never louder here than where it plays.
-        kick.noise_level = 0.0;
-        Self { kick, last: None }
+    fn new(rate: f32) -> Self {
+        let kick = |rate| Sound::new(&KICK, DrumKind::Kick as u32 + 1, rate);
+        let mut low = kick(LOW_RATE);
+        low.noise_level = 0.0;
+        Self {
+            click: kick(rate),
+            click_samples: samples(CLICK_SECONDS, rate),
+            low,
+            last: None,
+        }
     }
 
     /// The loudest that a drum may be for this hit, at full level and velocity. There is no
@@ -644,11 +658,15 @@ impl Ceiling {
             length,
             shape,
         };
-        self.kick.start(&KICK, kick, f32::INFINITY);
-        let mut sound = [0.0; CEILING_SAMPLES];
-        self.kick.add_to(&KICK, &mut sound);
-        let peak = sound.iter().fold(0.0, |peak: f32, s| peak.max(s.abs()));
-        let peak = peak * from_db(-CEILING_MARGIN_DB);
+        self.click.start(&KICK, kick, f32::INFINITY);
+        self.low.start(&KICK, kick, f32::INFINITY);
+        let click = (0..self.click_samples).fold(0.0, |peak: f32, _| {
+            peak.max(self.click.next_sample(&KICK).abs())
+        });
+        let low = (0..LOW_SAMPLES).fold(0.0, |peak: f32, _| {
+            peak.max(self.low.next_sample(&KICK).abs())
+        });
+        let peak = (click * from_db(-CLICK_MARGIN_DB)).max(low * from_db(-LOW_MARGIN_DB));
         self.last = Some((dials, peak));
         peak
     }

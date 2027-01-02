@@ -91,8 +91,9 @@
 //!   for help and finish on time, also when Play makes a silent song loud at once.
 //! - If it does call, the next block still starts alone, unless this one took more than four
 //!   times as long (80%). So one slow block does not keep the workers awake.
-//! - Workers that help from the start only stop once the blocks take less than twice as long
-//!   (40%) with their help. More work than that could be late if the help came halfway.
+//! - Any block counts as quick while the workers help, because only trying shows whether the
+//!   thread can manage alone. The first block that it tries has less patience, twice as long
+//!   (40%), because it may turn out to be far too much work for one thread.
 //!
 //! The thread looks at the clock between tracks and not between nodes, so it calls a
 //! little late. "No wake-up is lost" does not hold for a block that no worker was called
@@ -175,10 +176,11 @@ pub struct Alone {
 }
 
 /// How many times longer a block may take after a silent one: until the thread calls for help,
-/// until the next block has help from the start, and for such help to end.
+/// the same for the first block after the workers helped, and until the next block has help
+/// from the start.
 const SILENT_ALONE: f64 = 3.0;
+const SILENT_TRIAL: f64 = 2.0;
 const SILENT_SLOW: f64 = 4.0;
-const SILENT_HELPED: f64 = 2.0;
 
 /// One worker's place in an engine. Dropping it stops the worker.
 pub struct WorkerHandle {
@@ -332,6 +334,8 @@ pub(crate) struct Pool {
     alone: Option<Alone>,
     /// The next block has help from the start.
     helped: bool,
+    /// The next block is the first without help.
+    trial: bool,
     /// How many blocks in a row had help and were quick.
     calm: u32,
     /// Nothing could be heard in the last block.
@@ -361,6 +365,7 @@ impl Pool {
             workers,
             alone: None,
             helped: true,
+            trial: false,
             calm: 0,
             silent: false,
         }
@@ -418,7 +423,12 @@ impl Pool {
             clock().saturating_sub(start) > limit
         };
         if !self.helped {
-            let patience = if self.silent { SILENT_ALONE } else { 1.0 };
+            let patience = match (self.silent, self.trial) {
+                (false, _) => 1.0,
+                (true, false) => SILENT_ALONE,
+                (true, true) => SILENT_TRIAL,
+            };
+            self.trial = false;
             // SAFETY: the caller promises the same.
             unsafe { self.team.render(block, count, Some(&|| is_over(patience))) };
             self.helped =
@@ -427,11 +437,15 @@ impl Pool {
         }
         // SAFETY: as above.
         unsafe { self.team.render(block, count, None) };
-        let patience = if self.silent { SILENT_HELPED } else { 1.0 };
-        self.calm = if is_over(patience) { 0 } else { self.calm + 1 };
+        self.calm = if is_over(1.0) && !self.silent {
+            0
+        } else {
+            self.calm + 1
+        };
         if self.calm >= CALM_BLOCKS {
             self.calm = 0;
             self.helped = false;
+            self.trial = true;
         }
     }
 }
@@ -1607,30 +1621,31 @@ mod tests {
         for _ in 0..2 * CALM_BLOCKS {
             assert_eq!(block(100), (true, true));
         }
-        // Once it is silent, blocks with help may take 1,280 before the thread works alone.
+        // The first silent block still follows one that was heard, so it does not count.
         playing.store(false, Ordering::Relaxed);
-        for _ in 0..2 * CALM_BLOCKS {
-            assert_eq!(block(130), (true, true));
+        for _ in 0..CALM_BLOCKS {
+            assert_eq!(block(190), (true, true));
         }
-        for _ in 1..CALM_BLOCKS {
-            assert_eq!(block(120), (true, true));
-        }
-        assert_eq!(block(120), (true, false));
-        // Alone, they may take 1,920. Workers stay asleep for as long as the silence lasts.
+        assert_eq!(block(190), (true, false));
+        // The first block alone may take 1,280 before it calls. It was done by 2,560, so the
+        // ones after it start alone too. They may take 1,920, and then the workers stay asleep
+        // for as long as the silence lasts.
+        assert_eq!(block(190), (true, false));
         for _ in 0..3 * CALM_BLOCKS {
             assert_eq!(block(190), (false, false));
         }
         // One that takes longer gets help, and the next still starts alone.
         assert_eq!(block(220), (true, false));
         assert_eq!(block(190), (false, false));
-        // Over 2,560 is slow enough to have help from then on.
-        assert_eq!(block(270), (true, true));
-        for _ in 0..2 * CALM_BLOCKS {
-            assert_eq!(block(220), (true, true));
+        // Over 2,560 is slow enough to have help from then on, apart from a try now and then.
+        for _ in 0..3 {
+            assert_eq!(block(270), (true, true));
+            for _ in 1..CALM_BLOCKS {
+                assert_eq!(block(270), (true, true));
+            }
+            assert_eq!(block(270), (true, false));
         }
-        for _ in 0..CALM_BLOCKS {
-            block(0);
-        }
+        assert_eq!(block(190), (true, false));
         assert_eq!(block(190), (false, false));
         // Heard again, it has help from the third block at the latest.
         playing.store(true, Ordering::Relaxed);
