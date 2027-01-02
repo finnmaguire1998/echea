@@ -329,6 +329,17 @@ impl Course {
         self.timing.now() - self.back as f64
     }
 
+    /// The same for this many samples ago. Just after a jump, it can be a little before the
+    /// start of the part that repeats, because the song jumps on a whole sample.
+    pub(crate) fn tick_ago(&self, ago: usize) -> f64 {
+        let elapsed = self.timing.elapsed.saturating_sub_unsigned(ago as u64);
+        let timing = Timing {
+            elapsed,
+            ..self.timing
+        };
+        timing.now() - self.back as f64
+    }
+
     pub(crate) fn samples_per_tick(&self) -> f64 {
         self.timing.samples_per_tick
     }

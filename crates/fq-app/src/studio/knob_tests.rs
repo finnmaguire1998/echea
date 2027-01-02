@@ -477,6 +477,26 @@ fn a_knob_turns_an_effects_dial_and_a_tracks_pan() {
 }
 
 #[test]
+fn a_knob_turns_a_dial_of_the_arpeggiator() {
+    let mut midi = Midi::new();
+    midi.run(ActionId::ShowSound);
+    midi.run(ActionId::AddEffect(fq_devices::arpeggiator::ID));
+    let dials = midi.t.studio.knob_controls().into_iter();
+    let dial = dials
+        .map(|(_, target, _)| target)
+        .find(|target| {
+            matches!(target, Target::Effect { kind, .. } if kind == fq_devices::arpeggiator::ID)
+        })
+        .expect("it has one");
+    let before = midi.t.studio.song().clone();
+    midi.link(dial, 0);
+    midi.turn(127);
+    midi.turn(0);
+    midi.turn(127);
+    assert_ne!(*midi.t.studio.song(), before);
+}
+
+#[test]
 fn a_knob_turns_the_preview_volume_without_a_step_to_undo() {
     let mut midi = Midi::new();
     midi.link(Target::PreviewVolume, 127);
