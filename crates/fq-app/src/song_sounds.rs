@@ -52,11 +52,17 @@ pub fn list(
             let by = format!("{name} (pad {})", pad.info().name);
             Some((pad.zone()?, by, Some(id)))
         });
-        for (zone, by, pad) in sampler.into_iter().chain(pads) {
-            let sound = &zone.sound;
+        let zones = sampler.into_iter().chain(pads);
+        let zones = zones.map(|(zone, by, pad)| (&zone.sound, by, pad));
+        let clips = track.sound_clips();
+        let clips = clips.map(|(_, clip)| (&clip.sound, name.clone(), None));
+        for (sound, by, pad) in zones.chain(clips) {
             let key = vec![sound.file.as_str()];
             if let Some(at) = seen.iter().position(|one| *one == key) {
-                all[at].by.push(by);
+                // A track can play one file in many clips.
+                if !all[at].by.contains(&by) {
+                    all[at].by.push(by);
+                }
                 continue;
             }
             seen.push(key);
@@ -163,7 +169,10 @@ pub fn as_text(song: &Song, all: &[Used]) -> String {
 mod tests {
     use std::sync::Arc;
 
-    use fq_model::{Command, DeviceId, Pad, PadInfo, Recording, Track, TrackInfo, Zone};
+    use fq_model::{
+        ClipId, Command, DeviceId, Pad, PadInfo, Recording, SoundClip, SoundTimes, Track,
+        TrackInfo, Zone,
+    };
 
     use super::*;
 
@@ -247,6 +256,28 @@ mod tests {
         assert_eq!(all[0].users(), "Used by Bass, Lead, Drums (pad Boom)");
         assert_eq!(all[1].title(), "Flute, plain, 1 recording");
         assert_eq!(all[1].users(), "Used by Flute");
+    }
+
+    #[test]
+    fn a_sound_on_the_timeline_is_listed_with_its_track_once() {
+        let mut song = song();
+        let kick = sound(KICK, "Kick 04.wav");
+        add(&mut song, "Loops", |track| {
+            let clip = |start| SoundClip {
+                sound: kick.clone(),
+                times: SoundTimes::whole(start, &kick),
+            };
+            track
+                .with_kind(Track::SOUND)
+                .with_sound_clip(ClipId::new(50), clip(0))
+                .with_sound_clip(ClipId::new(51), clip(96_000))
+        });
+        let all = list(&song, |_| None, |_| true);
+        assert_eq!(all.len(), 2);
+        assert_eq!(
+            all[0].users(),
+            "Used by Bass, Lead, Drums (pad Boom), Loops"
+        );
     }
 
     #[test]

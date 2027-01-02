@@ -8,7 +8,8 @@ use std::{
 use fq_model::{
     Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, EditError, Effect, Key, LoopRange,
     MoveKind, Note, NoteId, NoteMoveKind, NoteMoves, Pad, PadId, PadInfo, PresetId, Recorded,
-    Recording, Scale, Song, Sound, SoundFile, SoundNote, Timing, Track, TrackId, TrackInfo, Zone,
+    Recording, Scale, Song, Sound, SoundClip, SoundFile, SoundNote, SoundTimes, Timing, Track,
+    TrackId, TrackInfo, Zone,
 };
 use fq_time::{Tempo, bar_at, bar_start, grid::GridSize};
 use serde::{Deserialize, Serialize};
@@ -31,8 +32,8 @@ const FORMAT: &str = "freequency";
 /// had no movements of the pedal and the wheels. In version 11 no pad had a sound file. In
 /// version 12 notes could not move by themselves. In version 13 every clip was heard as it was
 /// played. In version 14 songs had no key. Version 15 had no instruments made of many
-/// recordings. In version 16 no note could be switched off.
-const VERSION: u32 = 17;
+/// recordings. In version 16 no note could be switched off. Version 17 had no sound tracks.
+const VERSION: u32 = 18;
 /// Ids stay below this, because every JSON reader keeps such numbers exact.
 pub const LARGEST_ID: u64 = 1 << 53;
 /// A song whose ids have come this far must get new ones before anyone adds to
@@ -221,6 +222,62 @@ struct LaneData {
     id: u64,
     /// In order of their start.
     clips: Vec<ClipData>,
+    /// Those of a sound track, in order of their start. Left out for any other track. They are
+    /// there from version 18 on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sounds: Vec<SoundClipData>,
+}
+
+/// A clip of sound. Where it ends follows from the tempo, so the file does not say.
+///
+/// The names that are not in every clip are not those of something else in the file, so that a
+/// damaged file can still be read.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SoundClipData {
+    id: u64,
+    /// In ticks.
+    start: i64,
+    /// Its file in `media/`.
+    sound_file: String,
+    name: String,
+    sample_rate: u32,
+    frames: u64,
+    /// The first sample that it plays, and how many. Samples of the file itself.
+    first_sample: u64,
+    samples: u64,
+}
+
+impl SoundClipData {
+    pub fn new(id: ClipId, clip: &SoundClip) -> Self {
+        Self {
+            id: id.number(),
+            start: clip.times.start,
+            sound_file: clip.sound.file.clone(),
+            name: clip.sound.name.clone(),
+            sample_rate: clip.sound.sample_rate,
+            frames: clip.sound.frames,
+            first_sample: clip.times.from,
+            samples: clip.times.length,
+        }
+    }
+
+    /// `None` if the id is too large. The rest is checked when it joins a song.
+    pub fn parts(self) -> Option<(ClipId, SoundClip)> {
+        let clip = SoundClip {
+            sound: SoundFile {
+                file: self.sound_file,
+                name: self.name,
+                sample_rate: self.sample_rate,
+                frames: self.frames,
+            },
+            times: SoundTimes {
+                start: self.start,
+                from: self.first_sample,
+                length: self.samples,
+            },
+        };
+        (self.id < LARGEST_ID).then_some((ClipId::new(self.id), clip))
+    }
 }
 
 /// Where a clip is, and which part of its content it plays.
@@ -856,6 +913,9 @@ impl TrackData {
             lanes: vec![LaneData {
                 id: 0,
                 clips: clips.map(|(id, clip)| ClipData::new(id, clip)).collect(),
+                sounds: (track.sound_clips())
+                    .map(|(id, clip)| SoundClipData::new(id, clip))
+                    .collect(),
             }],
             slots: Vec::new(),
         }
@@ -886,6 +946,10 @@ impl TrackData {
         for clip in lane.clips {
             let (id, clip) = clip.parts()?;
             track = track.with_clip(id, clip);
+        }
+        for clip in lane.sounds {
+            let (id, clip) = clip.parts()?;
+            track = track.with_sound_clip(id, clip);
         }
         known.then_some((id, track))
     }
@@ -1120,6 +1184,12 @@ fn salvage(text: &str) -> Result<Loaded, Unreadable> {
             if waits_for_lane {
                 reader.add_recording(&serde_json::from_str(object).unwrap_or_default());
             }
+            continue;
+        }
+        // So do clips of sound, after the list of clips.
+        let is_sound = object.contains("\"sound_file\":") || object.contains("\"first_sample\":");
+        if is_sound && track.is_none() && !lane {
+            reader.add_sound_clip(&serde_json::from_str(object).unwrap_or_default());
             continue;
         }
         // The names of the notes or of the times can be damaged, but hardly both.
@@ -1363,6 +1433,9 @@ pub fn with_low_ids(song: &Song) -> Song {
             }
             new = new.with_clip(id, low);
         }
+        for ((_, clip), id) in track.sound_clips().zip(clips.by_ref()) {
+            new = new.with_sound_clip(id, clip.clone());
+        }
         (TrackId::new(number), new)
     });
     let (id, first) = tracks.next().expect("a song has at least one track");
@@ -1467,9 +1540,9 @@ fn too_much(error: EditError) -> &'static str {
 
 /// Whether a track may have an instrument of this type, even an unknown one.
 fn is_allowed(kind: &str) -> bool {
-    let song = Song::default();
-    let (_, track) = song.tracks().next().expect("a song has at least one track");
-    Song::with_track(TrackId::new(0), track.clone().with_kind(kind)).is_ok()
+    let info = Song::default().new_track_info();
+    let track = Track::new(info, DeviceId::new(0)).with_kind(kind);
+    Song::with_track(TrackId::new(0), track).is_ok()
 }
 
 /// The type of an instrument or effect, if it can have it.
@@ -1737,6 +1810,8 @@ struct Reader {
     kind_lost: bool,
     /// What was typed about sounds, as it is in the file.
     sound_notes: Vec<Value>,
+    /// That track has clips of sound.
+    has_sound: bool,
     /// The file is new enough to say how each track sounds.
     has_sounds: bool,
     /// The file is new enough to have effects.
@@ -1826,6 +1901,9 @@ impl Reader {
                 }
             }
         }
+        let lanes = value.get("lanes").and_then(Value::as_array);
+        let sounds = lanes.and_then(|lanes| lanes.first()?.get("sounds")?.as_array());
+        self.has_sound = sounds.is_some_and(|sounds| !sounds.is_empty());
         self.finish_track();
         fn list<'a>(value: Option<&'a Value>, name: &str) -> Option<&'a Vec<Value>> {
             value?.get(name)?.as_array()
@@ -1847,10 +1925,15 @@ impl Reader {
                 self.add_note(ReadNote::new(note));
             }
         }
+        for sound in list(lane, "sounds").into_iter().flatten() {
+            self.add_sound_clip(sound);
+        }
+        let sounds = lane.and_then(|lane| lane.get("sounds"));
         // Everything that has a place in the file but no use yet.
         let known = lanes.len() == 1
             && clips.is_some()
             && has_notes
+            && sounds.is_none_or(Value::is_array)
             && value.get("parent") == Some(&Value::Null)
             && value.get("output") == Some(&json!(MAIN_OUTPUT))
             && value.get("slots") == Some(&json!([]))
@@ -1873,6 +1956,7 @@ impl Reader {
         self.pads.clear();
         (self.pad_count, self.skipped_pads) = (0, 0);
         (self.in_pad, self.pad_skipped, self.kind_lost) = (false, false, false);
+        self.has_sound = false;
         (self.zone, self.zones) = (None, 0);
         self.recorded = None;
         self.recordings.clear();
@@ -2360,6 +2444,8 @@ impl Reader {
             instrument.kind = Track::RACK.into();
         } else if lost_kind && instrument.recorded.is_some() {
             instrument.kind = Track::RECORDED.into();
+        } else if lost_kind && self.has_sound {
+            instrument.kind = Track::SOUND.into();
         }
         self.in_pad = false;
         // The sound file may still be there if the rest of the instrument is damaged.
@@ -2367,6 +2453,17 @@ impl Reader {
         if std::mem::take(&mut self.zones) > 1 {
             self.problems
                 .push(several_files(&format!("“{}”", info.name)));
+        }
+        let has_instrument = instrument.zone.is_some()
+            || instrument.recorded.is_some()
+            || instrument.sound != Sound::default();
+        if instrument.kind == Track::SOUND && has_instrument {
+            (instrument.zone, instrument.recorded) = (None, None);
+            instrument.sound = Sound::default();
+            self.problems.push(format!(
+                "“{}” is a sound track, which has no instrument, so its instrument was left out.",
+                info.name
+            ));
         }
         let effects = std::mem::take(&mut self.effects);
         let skipped = std::mem::take(&mut self.effect_count).saturating_sub(Track::MOST_EFFECTS);
@@ -2445,6 +2542,51 @@ impl Reader {
         self.has_clips = true;
     }
 
+    /// Adds the next clip of sound to the latest track, or says why not.
+    fn add_sound_clip(&mut self, value: &Value) {
+        self.has_sound = true;
+        self.finish_track();
+        let (Some(track), Some(song)) = (self.track, &mut self.song) else {
+            return;
+        };
+        self.clips += 1;
+        if self.clips > Song::MOST_CLIPS {
+            self.skipped_clips += 1;
+            return;
+        }
+        let mut value = value.clone();
+        let number = value.get("id").and_then(Value::as_u64);
+        let id = number.filter(|id| *id < LARGEST_ID).map(ClipId::new);
+        let id = id.filter(|id| song.track_of(*id).is_none());
+        // The rest of it can still be good.
+        value["id"] = json!(id.unwrap_or(song.new_clip_id()).number());
+        let data = SoundClipData::deserialize(&value).ok();
+        let Some((new, clip)) = data.and_then(SoundClipData::parts) else {
+            return self.skip_sound_clip("it could not be read");
+        };
+        match song.apply(Command::AddSoundClip(track, new, Box::new(clip))) {
+            Ok(_) if id.is_none() => {
+                if let Some(name) = self.name() {
+                    self.problems.push(format!(
+                        "A sound on “{name}” had a damaged number, so it has a new one."
+                    ));
+                }
+            }
+            Ok(_) => {}
+            Err(EditError::ClipOverlap) => {
+                self.skip_sound_clip("another starts at the same place");
+            }
+            Err(error) => self.skip_sound_clip(&error.to_string()),
+        }
+    }
+
+    fn skip_sound_clip(&mut self, why: &str) {
+        if let Some(name) = self.name() {
+            let problem = format!("A sound on “{name}” was left out: {why}.");
+            self.problems.push(problem);
+        }
+    }
+
     /// Adds a clip without notes to the latest track. If it cannot be where the file says,
     /// its notes are kept until the end of the track.
     fn start_clip(&mut self, value: &Value) {
@@ -2458,10 +2600,18 @@ impl Reader {
             self.skipped_clips += 1;
             return;
         }
+        if song.track(track).is_some_and(Track::is_sound) {
+            if let Some(name) = self.name() {
+                self.problems.push(format!(
+                    "“{name}” is a sound track, so a clip of notes was left out."
+                ));
+            }
+            return;
+        }
         let number = value.get("id").and_then(Value::as_u64);
         let id = number.filter(|id| *id < LARGEST_ID).map(ClipId::new);
         let is_free = |id: &ClipId| {
-            song.clip(*id).is_none() && self.lost.iter().all(|lost| lost.id != Some(*id))
+            song.track_of(*id).is_none() && self.lost.iter().all(|lost| lost.id != Some(*id))
         };
         let id = id.filter(is_free);
         let time = |name| value.get(name).and_then(Value::as_i64);
@@ -2625,7 +2775,7 @@ impl Reader {
                 let last = song.track(track).and_then(|track| track.clips().last());
                 let end = last.map_or(0, |(_, clip)| clip.times().end());
                 let times = ClipTimes::new(bar_start(bar_at(end - 1) + 1), bar_start(bars));
-                let id = id.filter(|id| song.clip(*id).is_none());
+                let id = id.filter(|id| song.track_of(*id).is_none());
                 let id = id.unwrap_or(song.new_clip_id());
                 let add = Command::AddClip(track, id, Box::new(Clip::new(times)));
                 (what, placed) = match song.apply(add) {

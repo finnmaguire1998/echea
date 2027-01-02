@@ -91,6 +91,8 @@ pub struct Now<'a> {
     pub recent: &'a [String],
     /// Whether there is a starting song to give up.
     pub start: bool,
+    /// Whether there is an address to send feedback to.
+    pub feedback: bool,
 }
 
 /// The whole menu bar. `can` says whether an action would do anything now.
@@ -113,7 +115,11 @@ pub fn menus(now: &Now, mut can: impl FnMut(ActionId) -> bool) -> Vec<Menu> {
             if !items.is_empty() {
                 items.push(Item::Line);
             }
-            let shown = |action: &&ActionId| now.start || **action != ActionId::StartBlank;
+            let shown = |action: &&ActionId| match **action {
+                ActionId::StartBlank => now.start,
+                ActionId::SendFeedback => now.feedback,
+                _ => true,
+            };
             items.extend(group.iter().filter(shown).map(|action| choice(*action)));
         }
         items
@@ -271,6 +277,7 @@ mod tests {
             asks_for_keys: false,
             recent: &[],
             start: true,
+            feedback: false,
         }
     }
 
@@ -365,7 +372,7 @@ mod tests {
                 ],
             ),
             ("Window", &["Minimise { keys: true }", "Zoom"]),
-            ("Help", &["Find anything… ⌘K", "Send feedback…"]),
+            ("Help", &["Find anything… ⌘K"]),
         ];
         let expected = expected.map(|(title, items)| {
             let items = items.iter().map(|item| (*item).to_owned());
@@ -489,7 +496,7 @@ mod tests {
             _ => None,
         });
         let ids: Vec<_> = ids.collect();
-        assert_eq!(ids.len(), 26);
+        assert_eq!(ids.len(), 25);
         for id in ids {
             assert!(asked.contains(&chosen(id).unwrap()));
         }
