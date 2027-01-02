@@ -29,6 +29,7 @@ use crate::{
     piano_roll::NoteAction,
     reshape::ToolKind,
     row_height::Height,
+    swing,
     synth_panels::Panel,
     touch::Touch,
     track_list::Choice,
@@ -230,6 +231,8 @@ pub enum ActionId {
     ClickOnlyRecording,
     /// Opens a field in the top bar to type where to go.
     GoToBar,
+    /// Plays every second step of the song late, or none.
+    Swing(swing::Choice),
     /// Turn the loop on or off.
     Loop,
     /// Put the loop around the chosen clip.
@@ -415,6 +418,8 @@ pub fn all() -> Vec<ActionId> {
     all.extend(GridSize::ALL.map(Grid));
     all.extend(Auto::ALL.map(AutoGrid));
     all.extend([FinerGrid, CoarserGrid]);
+    // After the grid, so that "1/16" still finds the grid first.
+    all.extend(swing::Choice::all().map(ActionId::Swing));
     all.extend(KeyChoice::all().map(Key));
     all.extend(part_length::BARS.map(PartLength));
     all.push(PartLengthOther);
@@ -499,6 +504,7 @@ impl ActionId {
             Self::CountIn(bars) => return Some(format!("song.count_in_{bars}")),
             Self::ClickOnlyRecording => "song.click_only_recording",
             Self::GoToBar => "song.go_to",
+            Self::Swing(choice) => return Some(format!("song.swing_{}", choice.id())),
             Self::Loop => "song.loop",
             Self::LoopClip => "song.loop_clip",
             Self::LoopEdit(edit) => match edit {
@@ -695,6 +701,7 @@ impl ActionId {
             | Self::CountIn(_)
             | Self::ClickOnlyRecording
             | Self::GoToBar
+            | Self::Swing(_)
             | Self::Loop
             | Self::LoopClip
             | Self::LoopEdit(_)
@@ -802,6 +809,7 @@ impl ActionId {
             Self::CountIn(_) => "metronome precount before recording",
             Self::ClickOnlyRecording => "metronome beat silent",
             Self::GoToBar => "jump position time seek minutes seconds",
+            Self::Swing(_) => "shuffle groove feel triplet late",
             Self::Loop => "repeat cycle",
             Self::LoopClip => "repeat cycle around",
             Self::LoopEdit(edit) => match edit {
@@ -1611,6 +1619,15 @@ mod tests {
             "grid.auto triplets",
             "grid.finer",
             "grid.coarser",
+            "song.swing_straight",
+            "song.swing_16_light",
+            "song.swing_16_medium",
+            "song.swing_16_strong",
+            "song.swing_16_triplet",
+            "song.swing_8_light",
+            "song.swing_8_medium",
+            "song.swing_8_strong",
+            "song.swing_8_triplet",
             "key.none",
             "key.root.0",
             "key.root.1",

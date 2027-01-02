@@ -459,6 +459,8 @@ impl<O: Output> Studio<O> {
                 return either(on, "Turn the metronome off", "Turn the metronome on");
             }
             ActionId::CountIn(bars) => return count_in_name(bars),
+            ActionId::Swing(swing::Choice::Straight) => "Swing: straight",
+            ActionId::Swing(choice) => return format!("Swing: {}", choice.name()),
             ActionId::ClickOnlyRecording => {
                 let only = self.sound.clicks().only_recording;
                 return either(
@@ -1093,7 +1095,14 @@ impl<O: Output> Studio<O> {
             }
             Action::Chosen(item) if id == ids.click_menu => match u8::try_from(item) {
                 Ok(bars @ 0..=Clicks::MOST_BARS) => Some(ActionId::CountIn(bars)),
-                _ => Some(ActionId::ClickOnlyRecording),
+                _ => {
+                    let first = usize::from(Clicks::MOST_BARS) + 2;
+                    let swing = item.checked_sub(first);
+                    let swing = swing.map(|place| swing::Choice::all().nth(place));
+                    swing.map_or(Some(ActionId::ClickOnlyRecording), |choice| {
+                        choice.map(ActionId::Swing)
+                    })
+                }
             },
             Action::Chosen(item) if id == ids.lane => {
                 Lane::ALL.get(item).copied().map(ActionId::ShowLane)
@@ -1363,6 +1372,10 @@ impl<O: Output> Studio<O> {
                 });
             }
             ActionId::GoToBar => self.start_going(text),
+            ActionId::Swing(choice) => {
+                self.cancel_drag(text);
+                self.choose_swing(choice);
+            }
             ActionId::Loop => self.toggle_loop(),
             ActionId::LoopClip => self.loop_clip(),
             ActionId::LoopEdit(edit) => {
