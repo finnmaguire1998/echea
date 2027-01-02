@@ -553,7 +553,11 @@ fn a_tempo_change_after_a_repeat_moves_the_ones_after_it() {
     p.play_to(6.0);
     p.t.studio
         .apply(Command::SetTempo(Tempo::new(60.0).unwrap()));
-    // The second comes 1 s after the first, which is 3 sixteenths from here.
+    // From now the echo reads 1 s back, which is the note itself again.
+    p.play_to(7.2);
+    p.settle();
+    assert_eq!(p.bars_heard(), [1]);
+    // The second comes 1 s after the first.
     p.play_to(9.2);
     p.settle();
     assert_eq!(p.bars_heard(), [2]);

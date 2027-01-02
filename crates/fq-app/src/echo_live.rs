@@ -25,6 +25,12 @@ pub struct Sent {
     clock: i64,
     /// When each note starts and ends on that clock.
     notes: Vec<[i64; 2]>,
+    /// How long a tick lasted at the last frame.
+    per_tick: i64,
+    /// Goes up when what was on its way is forgotten.
+    run: u64,
+    /// The `longest` of the last frame.
+    longest: i64,
 }
 
 impl Sent {
@@ -41,7 +47,18 @@ impl Sent {
         mut starting_in: impl FnMut(Range<i64>) -> Vec<[i64; 2]>,
     ) -> Option<Reach> {
         let last = std::mem::replace(&mut self.last, at);
+        // A note that still sounds ends later or sooner at a new tempo.
+        let old = std::mem::replace(&mut self.per_tick, per_tick);
+        if old != per_tick && old > 0 {
+            for [_, end] in &mut self.notes {
+                if *end > self.clock {
+                    *end = self.clock + (*end - self.clock) / old * per_tick;
+                }
+            }
+        }
+        self.longest = longest;
         let Some(at) = at else {
+            self.run += 1;
             self.notes.clear();
             return None;
         };
@@ -71,6 +88,7 @@ impl Sent {
                     take(range.start..at + 1, at, self.clock, &mut self.notes);
                 } else {
                     // Nothing in between was heard.
+                    self.run += 1;
                     self.notes.clear();
                     take(at - AFTER_JUMP..at + 1, at, self.clock, &mut self.notes);
                     since = self.clock - (AFTER_JUMP + 1) * per_tick;
@@ -86,28 +104,30 @@ impl Sent {
 /// the bar of the picture that it brings, if any.
 pub type Hops = Vec<(i64, Option<usize>)>;
 
-/// What an echo has done with one note.
-#[derive(Debug, Default)]
-struct Round {
-    /// When each repeat so far went back into the echo, for each chain.
-    gone: Vec<Vec<i64>>,
-    /// The echo never took it in.
-    missed: bool,
+/// A stretch of sound in an echo's memory, on the clock, which has been round this many
+/// times.
+#[derive(Clone, Copy, Debug)]
+struct Stretch {
+    from: i64,
+    to: i64,
+    round: usize,
 }
 
-/// What one echo has done with the notes, and how its bars fade.
+/// What one echo holds, and how its bars fade. It keeps a memory as the echo does, and reads
+/// it as far back as the waits are now. So a new tempo or Time moves, and can repeat, what
+/// is already in it, just as it does in the sound.
 #[derive(Debug, Default)]
 struct Card {
     playing: Playing<usize>,
-    /// For each note, by where it starts and ends on the clock.
-    rounds: BTreeMap<[i64; 2], Round>,
+    /// For each chain, what has gone into the memory.
+    memory: Vec<Vec<Stretch>>,
+    /// Which run of the song the memory holds.
+    run: u64,
 }
 
 impl Card {
-    /// Which bars are heard now. A repeat goes back into the echo when it sounds, so from
-    /// then on its time is settled, and only the next one follows a new tempo or Time.
-    /// `takes` says that new notes go into this echo, and `late` is how much later Nudge
-    /// makes what is heard.
+    /// Which bars are heard now. `takes` says that new notes go into this echo, and `late`
+    /// is how much later Nudge makes what is heard.
     fn heard(
         &mut self,
         sent: &Sent,
@@ -116,39 +136,56 @@ impl Card {
         late: i64,
         takes: bool,
     ) -> BTreeSet<usize> {
+        if std::mem::replace(&mut self.run, sent.run) != sent.run {
+            self.memory.clear();
+        }
+        self.memory.resize(chains.len(), Vec::new());
+        let (since, now) = (reach.since(), reach.at());
         let mut heard = BTreeSet::new();
-        self.rounds.retain(|note, _| sent.notes.contains(note));
-        for note in &sent.notes {
-            let [start, end] = *note;
-            let round = self.rounds.entry(*note).or_insert_with(|| Round {
-                gone: Vec::new(),
-                missed: !takes,
-            });
-            if reach.hears(start, end) {
-                heard.insert(0);
+        if sent.notes.iter().any(|[from, to]| reach.hears(*from, *to)) {
+            heard.insert(0);
+        }
+        for (chain, memory) in chains.iter().zip(&mut self.memory) {
+            let mut new = Vec::new();
+            for stretch in memory.iter() {
+                let Some((wait, bar)) = chain.get(stretch.round) else {
+                    continue;
+                };
+                let (from, to) = (stretch.from + wait, stretch.to + wait);
+                if reach.hears(from + late, to + late) {
+                    heard.extend(*bar);
+                }
+                new.push(Stretch {
+                    from: from.max(since),
+                    to: to.min(now),
+                    round: stretch.round + 1,
+                });
             }
-            if round.missed {
-                continue;
+            if takes {
+                new.extend(sent.notes.iter().map(|[from, to]| Stretch {
+                    from: (*from).max(since),
+                    to: (*to).min(now),
+                    round: 0,
+                }));
             }
-            round.gone.resize(chains.len(), Vec::new());
-            for (chain, gone) in chains.iter().zip(&mut round.gone) {
-                let mut from = start;
-                for (hop, (wait, bar)) in chain.iter().enumerate() {
-                    let due = gone.get(hop).copied().unwrap_or(from + wait);
-                    let at = due + late;
-                    if reach.hears(at, at + end - start) {
-                        heard.extend(*bar);
-                    }
-                    if hop == gone.len() {
-                        // A shorter Time can put it in the past, where it is never heard.
-                        if due > reach.at() || due < reach.since() {
-                            break;
-                        }
-                        gone.push(due);
-                    }
-                    from = due;
+            for stretch in new {
+                let last =
+                    (stretch.round < chain.len() && stretch.from < stretch.to).then_some(stretch);
+                let Some(stretch) = last else { continue };
+                // One that carries on from the last frame is made longer.
+                let same = memory.iter_mut().rev().find(|held| {
+                    held.round == stretch.round
+                        && held.from <= stretch.from
+                        && held.to >= stretch.from
+                });
+                match same {
+                    Some(held) => held.to = held.to.max(stretch.to),
+                    None => memory.push(stretch),
                 }
             }
+            // Nothing reads further back than this.
+            let longest = chain.iter().map(|(wait, _)| *wait).max().unwrap_or(0);
+            memory.retain(|stretch| stretch.to + longest.max(sent.longest) >= now);
         }
         heard
     }
