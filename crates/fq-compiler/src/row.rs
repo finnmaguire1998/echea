@@ -128,19 +128,20 @@ impl Place {
     }
 
     /// Takes the effect out of the sound. Returns whether the sound now goes past it, with no
-    /// delay.
+    /// delay. If only what it changes was heard, that fades out too.
     fn step_aside(&mut self) -> bool {
         if self.node.is_some() {
             // Nobody has heard it.
             return true;
         }
+        self.effect.hear_change(false);
         if self.state == EffectState::On {
             self.set_state(EffectState::Aside);
         }
         if self.is_late() && self.state != EffectState::Straight && self.effect.is_settled() {
             self.set_state(EffectState::Straight);
         }
-        self.effect.is_settled()
+        self.effect.is_settled() && self.effect.is_change_settled()
     }
 }
 
@@ -304,14 +305,15 @@ impl Row {
             let Some((id, effect)) = effect else {
                 continue;
             };
-            let hears = tools.change_of == Some(*id) && effect.is_on();
-            place.effect.hear_change(hears);
             let send = |id, value| place.effect.set_parameter(id, value).is_ok();
             let controlled = send_controls(&mut place.controls, effect.sound(), send);
             updated.controlled &= controlled;
             // It has stepped aside to move, and must not come back before that.
             let moves = !changed && !stay[at] && place.node.is_none();
             let plays = place.from_plan <= tools.playing_plan;
+            // In its old place, it would make the sound jump once the next plan comes.
+            let hears = tools.change_of == Some(*id) && effect.is_on() && plays && !moves;
+            place.effect.hear_change(hears);
             if place.is_late() && (moves || !place.is_ready(plays)) {
                 // The other tracks only wait for it once it is ready.
                 updated.done = false;
@@ -953,6 +955,42 @@ mod tests {
         };
         // Some are refused, such as a ninth effect.
         song.apply(command).ok()
+    }
+
+    #[test]
+    fn no_edit_clicks_while_a_change_is_heard() {
+        let mut random = Random(0x2545_F491_4F6C_DD1D);
+        let (mut playback, _) = testing(512, true);
+        let mut song = Song::default();
+        let (mut sound, mut heard) = (vec![0.0], 0);
+        for round in 0..10_000 {
+            if random.below(3) == 0 {
+                let effects = row(&song);
+                let place = random.below(effects.len() as u64 + 1) as usize;
+                let of = effects.get(place).map(|(id, _)| *id);
+                playback.band.hear_change(of);
+                heard += usize::from(of.is_some());
+            }
+            // An undo can take out the effect that is heard, as any other removal does.
+            if random.below(4) == 0 {
+                random_edit(&mut song, &mut random);
+            }
+            playback.band.update(&song, &Sounds::default()).unwrap();
+            if round % 50 > 5 {
+                let frames = 1 + random.below(512) as usize;
+                sound.extend(block(&mut playback, frames));
+            }
+        }
+        assert!(heard > 1_000, "{heard}");
+        // As below. A change is up to twice as loud as the tone, and so are its steps. One can
+        // fade in while another fades out.
+        let tone = LEVEL * TAU / TURN as f64;
+        let fades = 3.0 * LEVEL / FADE as f64;
+        let most = 4.0 * (tone + Track::MOST_EFFECTS as f64 * fades);
+        for (at, pair) in sound.windows(2).enumerate() {
+            let step = f64::from((pair[1] - pair[0]).abs());
+            assert!(step <= most, "a step of {step} at {at} is over {most}");
+        }
     }
 
     #[test]

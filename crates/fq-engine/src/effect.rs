@@ -20,7 +20,7 @@ use std::hint::black_box;
 use std::iter;
 use std::mem;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::device::{
     Device, DeviceDescriptor, DeviceEvent, EventBuffer, ParameterId, ProcessConfig, ProcessContext,
@@ -87,8 +87,11 @@ struct Shared {
     wanted: AtomicU64,
     /// The latest request that has been carried out.
     reached: AtomicU64,
-    /// Whether only what the effect changes goes on from here.
-    change: AtomicBool,
+    /// The latest request about hearing only what the effect changes. Its last bit says whether
+    /// to, and the rest is its number, as in `wanted`.
+    change: AtomicU64,
+    /// The latest of those whose fade has been played.
+    change_reached: AtomicU64,
     /// The sound that goes on from here, whether or not the effect is heard.
     level: Tap,
 }
@@ -148,8 +151,19 @@ impl EffectControls {
     /// long as the effect delays it, minus the sound that goes on. It is turned down where it
     /// would pass full level. It is silence while the effect is not heard. Never busy.
     pub fn hear_change(&mut self, on: bool) {
-        // Relaxed: this value stands alone.
-        self.shared.change.store(on, Ordering::Relaxed);
+        // Relaxed: only this changes it, and it stands alone.
+        let last = self.shared.change.load(Ordering::Relaxed);
+        if (last & 1 == 1) != on {
+            let request = (last >> 1).wrapping_add(1) << 1 | u64::from(on);
+            self.shared.change.store(request, Ordering::Relaxed);
+        }
+    }
+
+    /// Whether the fade that [`hear_change`](Self::hear_change) asked for last has been played.
+    pub fn is_change_settled(&self) -> bool {
+        // Relaxed: these values stand alone, and each request has its own number.
+        let wanted = self.shared.change.load(Ordering::Relaxed);
+        self.shared.change_reached.load(Ordering::Relaxed) == wanted
     }
 
     /// Takes effect at the start of the next block, limited to what the parameter
@@ -311,6 +325,11 @@ impl Change {
         !on && self.share == 0
     }
 
+    /// Whether nothing fades any more.
+    fn is_done(&self, on: bool) -> bool {
+        self.share == if on { self.length } else { 0 }
+    }
+
     /// Takes one sample that goes on and the one that it was made from, and gives what is
     /// heard. Real-time safe.
     fn next(&mut self, on: bool, heard: [f32; 2], past: [f32; 2]) -> [f32; 2] {
@@ -427,7 +446,8 @@ impl EffectNode {
         let shared = Arc::new(Shared {
             wanted: AtomicU64::new(request),
             reached: AtomicU64::new(request),
-            change: AtomicBool::new(false),
+            change: AtomicU64::new(0),
+            change_reached: AtomicU64::new(0),
             level: Tap::default(),
         });
         let (messages_in, messages_out) = channel(MESSAGE_QUEUE);
@@ -511,7 +531,8 @@ impl Node for EffectNode {
         let state = EffectState::of(request);
         let on = state == EffectState::On;
         // Relaxed: this value stands alone.
-        let change = self.shared.change.load(Ordering::Relaxed);
+        let change_request = self.shared.change.load(Ordering::Relaxed);
+        let change = change_request & 1 == 1;
         if request != self.request {
             self.request = request;
             self.since = 0;
@@ -598,6 +619,11 @@ impl Node for EffectNode {
                     self.change.next(change, heard, from)
                 };
             }
+        }
+        if self.change.is_done(change) {
+            // Relaxed: this value stands alone.
+            let reached = &self.shared.change_reached;
+            reached.store(change_request, Ordering::Relaxed);
         }
         self.shared.level.note(left, right);
         self.since = self.since.saturating_add(frames).min(self.fade.latency);
@@ -1095,8 +1121,10 @@ mod tests {
             controls.hear_change(on);
             let (mut last, mut out) = (from, Vec::new());
             for _ in 0..3 {
+                assert!(!controls.is_change_settled());
                 out.extend(play(&mut node, &[0.5; 400]));
             }
+            assert!(controls.is_change_settled());
             for (i, now) in out.iter().enumerate() {
                 assert!((now - last).abs() <= 1.5 / 960.0 * 1.01, "{on} at {i}");
                 last = *now;
