@@ -575,3 +575,17 @@ fn what_is_played_while_an_echo_is_off_never_comes_back() {
     p.settle();
     assert_eq!(p.bars_heard(), [0_usize; 0]);
 }
+
+#[test]
+fn switching_an_echo_off_empties_it() {
+    let (mut p, echo) = echoing();
+    p.press_space();
+    p.play_to(2.0);
+    p.t.studio.apply(Command::SwitchEffect(echo, false));
+    p.frame(0);
+    p.t.studio.apply(Command::SwitchEffect(echo, true));
+    p.frame(0);
+    p.play_to(4.5);
+    p.settle();
+    assert_eq!(p.bars_heard(), [0_usize; 0]);
+}

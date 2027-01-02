@@ -263,6 +263,13 @@ impl EchoLive {
         self.cards.clear();
     }
 
+    /// An echo that is switched off loses what is in it.
+    pub fn empty(&mut self, device: DeviceId) {
+        if let Some(card) = self.cards.get_mut(&device) {
+            card.memory.clear();
+        }
+    }
+
     /// Forgets the echoes that are no longer among these, so that none is left half faded.
     pub fn keep_only(&mut self, devices: &BTreeSet<DeviceId>) {
         self.cards.retain(|device, _| devices.contains(device));

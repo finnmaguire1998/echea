@@ -1130,6 +1130,9 @@ impl SoundPanel {
                         .collect()
                 })
                 .collect();
+            if !effect.is_on() {
+                self.echo.empty(id);
+            }
             // Nothing new goes into an echo that is off or held.
             let takes = effect.is_on() && value(echo::HOLD) < 0.5;
             let sounds = takes && value(echo::AMOUNT) > 0.0;
