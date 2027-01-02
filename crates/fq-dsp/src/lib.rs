@@ -5,6 +5,7 @@
 //! from [`spectrum`], is safe to call there: it never allocates, waits or panics. Settings that are
 //! not finite are ignored, and the rest are limited to the range they allow.
 
+pub mod convert;
 pub mod envelope;
 pub mod eq;
 pub mod filter;

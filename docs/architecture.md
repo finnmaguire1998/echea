@@ -37,13 +37,13 @@ Packages are published and imported with an `fq-` prefix (`fq-engine`, `fq-model
 | `time` | Ticks, tempo, the grid, and how long a tick lasts in samples. Planned: tempo changes | yes, checked |
 | `model` | Document, commands, undo | yes, checked |
 | `format` | Project files, reading older versions, journal, settings, MIDI files, writing WAV files. Planned: DAWproject | yes, checked |
-| `dsp` | Filters, oscillators, envelopes, noise, resampling, oversampling, loudness, and how strong each frequency in a sound is. Planned: SIMD | yes, checked |
+| `dsp` | Filters, oscillators, envelopes, noise, resampling (live, and of whole files), oversampling, loudness, and how strong each frequency in a sound is. Planned: SIMD | yes, checked |
 | `devices` | Built-in instruments and effects | yes, checked |
 | `engine` | Building and running render plans, scheduler, transport, note playback, the interface for devices | yes, checked |
 | `compiler` | Translates the document into data the engine can use, and renders songs without a sound card | yes, checked |
 | `media` | Reads whole sound files into memory, for the sampler, recorded instruments and the timeline, and finds where each is loud and quiet, for drawing it. Planned: streaming and time-stretch | yes, checked |
 | `maker` | For the instrument maker: works out the note, tuning and loudness of a recording, and where its sound starts and ends. Uses only `media` and `dsp` | yes, checked |
-| `master` | For the mastering app, which has no window yet: a release and its file, the effects that each song goes through, and bringing each to the same loudness. Uses only `dsp`, `devices` and `engine` | yes, checked |
+| `master` | For the mastering app: a release and its file, the effects that each song goes through, and bringing each to the same loudness. Uses only `dsp`, `devices` and `engine` | yes, checked |
 | `platform` | Sound output, MIDI input, real-time threads, clipboard, dialogs and menus. Only macOS has a full version. Planned: Windows and Linux (M6) | planned for M8 |
 | `gfx` | GPU renderer | planned for M8 |
 | `ui` | Widgets, layout, input, focus, accessibility | planned for M8 |
@@ -51,6 +51,7 @@ Packages are published and imported with an `fq-` prefix (`fq-engine`, `fq-model
 | `shell` | What the apps share about a window: opening and drawing it, its title bar, themes, zoom, options at start and dropped files. Also what they share about MIDI keyboards | no |
 | `app` | The studio itself: tracks, piano roll, sound controls, and the panel of instruments and your own sound files. Planned: mixer | planned for M8 |
 | `instrument-maker` | A second app, which turns recordings into instruments. It reads dropped files, places them on the keys and plays them with the same engine and instrument as the studio. The owner can fix what was found and add the instrument to the studio, through the shared pack folder. A working name | no |
+| `mastering` | A second app, which finishes songs. It reads sound files on a thread of its own, works out how to bring each to the same loudness, and plays the chosen one as it came or finished, through one node on the audio thread that holds the song, its effects and the switch. Its sound goes to the speakers without the safety net that Echea has, because that would change the finished song. It cannot export yet. A working name | no |
 | `cli` | Planned: rendering and checking projects without a window, and running tests | no |
 | `plugin-host`, `plugin-sandbox` | Planned for M4: plugin formats and the isolated child process | no |
 
