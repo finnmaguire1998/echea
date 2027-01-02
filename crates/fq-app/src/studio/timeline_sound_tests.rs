@@ -2,7 +2,9 @@
 
 use std::fs;
 
-use fq_model::{SoundClip, SoundFile, SoundTimes, Track};
+use fq_format::midi_file::{self, Midi, Part};
+use fq_model::{Note, SoundClip, SoundFile, SoundTimes, Track};
+use fq_time::{TICKS_PER_SIXTEENTH as STEP, Tempo};
 
 use super::{
     drop_tests::kick,
@@ -126,4 +128,36 @@ fn a_file_that_cannot_be_played_is_explained() {
         let says = format!("Exported without “Guitar.wav”, because it is {word}.");
         assert!(t.status().starts_with(&says), "{}", t.status());
     }
+}
+
+#[test]
+fn a_midi_file_dropped_on_a_sound_track_gets_its_own_and_leaves_the_tempo() {
+    let folder = Folder::new();
+    let (project, _) = saved(&folder, &recording());
+    let mut t = open(&folder, project);
+    let before = t.studio.song().clone();
+    let (sound_track, _) = before.tracks().find(|(_, track)| track.is_sound()).unwrap();
+    let midi = Midi {
+        tempo: Tempo::new(97.0),
+        parts: vec![Part {
+            name: "Tune".into(),
+            drums: false,
+            notes: vec![Note {
+                pitch: 60,
+                velocity: 90,
+                start: 0,
+                length: STEP,
+            }],
+        }],
+    };
+    let path = folder.join("Tune.mid");
+    fs::write(&path, midi_file::write(&midi).unwrap()).unwrap();
+
+    t.studio.import_midi(&path, Some(sound_track));
+    let song = t.studio.song();
+    assert_eq!(song.tracks().count(), before.tracks().count() + 1);
+    assert_eq!(song.track(sound_track), before.track(sound_track));
+    assert_eq!(song.notes().count(), 1);
+    // Another tempo would move the sounds that are there.
+    assert_eq!(song.tempo(), before.tempo());
 }

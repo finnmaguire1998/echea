@@ -79,12 +79,22 @@ mod effects;
 mod feedback;
 #[cfg(test)]
 mod file_preview_tests;
+#[cfg(test)]
+mod fill_tests;
+mod go_to;
+#[cfg(test)]
+mod go_to_tests;
 mod instrument;
+#[cfg(test)]
+mod interval_tests;
 mod kept;
 mod live;
 mod loop_edit;
 #[cfg(any(target_os = "macos", test))]
 mod menus;
+#[cfg(test)]
+mod midi_file_tests;
+mod midi_files;
 mod mixing;
 mod new_sound;
 #[cfg(test)]
@@ -95,12 +105,15 @@ mod panel;
 mod reshaping;
 mod shortcuts;
 mod sound_clips;
+#[cfg(test)]
+mod start_tests;
 mod tracks;
 #[cfg(test)]
 mod try_tests;
 mod typed_length;
 
 use actions::{Finding, key_items, note_items, song_items, timing_items};
+use go_to::{Going, Position};
 pub use live::KeyChange;
 use live::{FOLLOW_PLAYING, Live};
 use reshaping::Reshaping;
@@ -110,6 +123,8 @@ use typed_length::LengthSlot;
 
 // Each width is what the widest words need, so that nothing moves when they change.
 const POSITION_WIDTH: f32 = 58.0;
+/// Wide enough for "200:00" in small text.
+const TIME_WIDTH: f32 = 40.0;
 const TEMPO_WIDTH: f32 = 80.0;
 /// Wide enough for "B♭ harmonic minor".
 const KEY_WIDTH: f32 = 136.0;
@@ -168,6 +183,8 @@ struct Ids {
     record: WidgetId,
     keep: WidgetId,
     position: WidgetId,
+    position_field: WidgetId,
+    time: WidgetId,
     undo: WidgetId,
     redo: WidgetId,
     export: WidgetId,
@@ -246,6 +263,8 @@ impl Ids {
                 item(self.position, POSITION_WIDTH, KEEP_GAP),
                 item(self.tempo, TEMPO_WIDTH, GAP),
             ],
+            position: self.position,
+            time: item(self.time, TIME_WIDTH, KEEP_GAP),
             key: item(self.key, KEY_WIDTH, ICON_GAP),
             right: vec![
                 item(self.click, ICON_BUTTON_WIDTH, ICON_GAP),
@@ -333,6 +352,7 @@ pub struct Studio<O> {
     /// showed them.
     shown_length: Option<(Option<ClipTimes>, bool, Option<&'static str>)>,
     typing_length: Option<typed_length::Typing>,
+    going: Option<Going>,
     history: History,
     /// The undo step for the notes that a held key is changing.
     note_step: Option<StepId>,
@@ -478,13 +498,19 @@ impl<O: Output> Studio<O> {
         // This is the order for the Tab key.
         let length_slot;
         let wave;
+        let position_slot;
         let ids = Ids {
             rail: { rail.insert(Rail::add(&mut tree, root)).id() },
             song_menu: tree.add(root, SongMenu::new()),
             play: tree.add(root, play_button(false, &shortcuts)),
             record: tree.add(root, record_button(false, &shortcuts)),
             keep: tree.add(root, keep_button(false, &shortcuts)),
-            position: tree.add(root, Label::position(position_text(None))),
+            position: {
+                position_slot = tree.add(root, Position::new(position_text(None)));
+                position_slot
+            },
+            position_field: tree.add(position_slot, TextField::new("Go to", "17").bare().snug()),
+            time: tree.add(root, Label::new("0:00")),
             tempo: tree.add(root, tempo_field(song)),
             key: tree.add(root, key_button()),
             click: tree.add(root, click_button(false, &shortcuts)),
@@ -575,12 +601,13 @@ impl<O: Output> Studio<O> {
             moves_with_key: false,
             crowding_stale: true,
             pointer_at: None,
-            zoom: Zoom::load(folder),
+            zoom: Zoom::load(folder, crate::SMALLEST_WINDOW),
             windows: Windows::default(),
             resets_input_method: false,
             pointer_shape: PointerShape::Usual,
             shown_length: None,
             typing_length: None,
+            going: None,
             history,
             note_step: None,
             clip_step: None,
@@ -737,7 +764,7 @@ impl<O: Output> Studio<O> {
     /// Whether pressing here should move the window: an empty part of the top
     /// bar, while nothing else is being dragged.
     pub fn moves_window(&self, point: [f32; 2]) -> bool {
-        let empty = [self.tree.root(), self.ids.position];
+        let empty = [self.tree.root(), self.ids.position, self.ids.time];
         let hit = self.tree.hit_test(point);
         point[1] < BAR_HEIGHT
             && !self.tree.is_dragging()
@@ -923,6 +950,7 @@ impl<O: Output> Studio<O> {
         let mut redraw = outcome.redraw;
         self.follow_renaming(event);
         self.follow_typing_length(event);
+        self.follow_going();
         self.follow_naming_search(event);
         let mut tempo_changed = false;
         let mut sound_edits = Vec::new();
@@ -957,6 +985,10 @@ impl<O: Output> Studio<O> {
                 if let Some(asked) = asked {
                     self.change_effects(asked, Some(event), text);
                 }
+                redraw = true;
+                continue;
+            }
+            if self.answer_going(id, &action, text) {
                 redraw = true;
                 continue;
             }
@@ -1210,6 +1242,12 @@ impl<O: Output> Studio<O> {
         }
         if let Some(folder) = self.files.take_sound_folder() {
             self.add_folder(folder);
+        }
+        if let Some(path) = self.files.take_midi() {
+            self.import_midi(&path, Some(self.tracks.chosen));
+        }
+        if let Some(name) = self.files.take_midi_saved() {
+            self.note_message = Some(format!("Saved “{name}”."));
         }
         if let Some((paths, over)) = self.files.take_chosen_sounds() {
             self.use_files(&crate::drop::Files::new(paths), over);
@@ -2114,7 +2152,14 @@ impl<O: Output> Studio<O> {
     /// Updates what the menu behind the song's name has. Returns whether that changed.
     fn show_song_menu(&mut self) -> bool {
         let no_earlier = self.files.why_no_earlier();
-        let items = song_items(self.shows_exporting, no_earlier, &self.shortcuts);
+        let start = self.files.has_start();
+        let items = song_items(
+            self.shows_exporting,
+            no_earlier,
+            start,
+            self.has_notes(),
+            &self.shortcuts,
+        );
         replace_items(&mut self.song_menu().menu, items)
     }
 
@@ -2290,15 +2335,21 @@ impl<O: Output> Studio<O> {
         changed |= self.song_menu().show(name, !saved);
         let position = self.sound.position();
         let cursor = self.tracks.list.timeline().cursor();
-        let label = self.tree.get_mut::<Label>(self.ids.position);
+        let (tempo, end) = (self.song().tempo(), self.song().end());
+        let at = position.unwrap_or(cursor);
+        let time = self.tree.get_mut::<Label>(self.ids.time);
+        changed |= time
+            .expect("this widget is a label")
+            .set(&crate::go_to::clock(at, tempo));
+        changed |= self.position().set_length(&crate::go_to::clock(end, tempo));
         let place = match self.sound.count_left() {
             // Only the beats that are left, so that nobody takes it for a place in the song.
             Some(left) => (left.max(1) as u64)
                 .div_ceil(TICKS_PER_QUARTER as u64)
                 .to_string(),
-            None => position_text(position.or(Some(cursor))),
+            None => position_text(Some(at)),
         };
-        changed |= label.expect("this widget is a label").set(&place);
+        changed |= self.position().set(&place);
         self.show_playing(position, self.playing_time()) || changed
     }
 
@@ -2761,6 +2812,8 @@ mod kept_tests;
 #[cfg(test)]
 mod key_tests;
 #[cfg(test)]
+mod lane_key_tests;
+#[cfg(test)]
 mod lane_tests;
 #[cfg(test)]
 mod layout_tests;
@@ -2789,6 +2842,8 @@ mod note_tests;
 #[cfg(test)]
 mod output_tests;
 #[cfg(test)]
+mod pad_key_tests;
+#[cfg(test)]
 mod pad_tests;
 #[cfg(test)]
 mod pad_track_tests;
@@ -2816,6 +2871,8 @@ mod sound_tests;
 mod starter_tests;
 #[cfg(test)]
 mod step_tests;
+#[cfg(test)]
+mod stretch_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
