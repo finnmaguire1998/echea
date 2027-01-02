@@ -338,7 +338,11 @@ impl Card {
                 // A card with very many makes a third line, if its pictures stay a good size.
                 let three = shares.inside - BETWEEN - dials(3);
                 let has_three = cells.len() > MOST_IN_TWO_LINES && three >= GOOD_PICTURE;
-                let (rows, picture) = if has_three && blocks.is_empty() {
+                // One more than fills two lines of three, with no picture to leave room for,
+                // also makes a third line, so that the card stays narrow. This is a drum on
+                // a pad.
+                let one_over = pictures.is_empty() && cells.len() == 7 && three >= 0.0;
+                let (rows, picture) = if (has_three || one_over) && blocks.is_empty() {
                     (3, three)
                 } else {
                     (shares.rows, shares.picture)
