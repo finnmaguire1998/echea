@@ -391,3 +391,64 @@ fn a_jump_while_it_records_ends_the_take() {
     assert_eq!(t.all_notes().len(), 1);
     assert_ne!(before, whole(1));
 }
+
+#[test]
+fn a_hit_just_before_the_loop_goes_round_is_short_and_on_the_first_beat() {
+    let mut t = Test::set_to(2).with_no_part();
+    t.studio.apply(Command::SetLoop(LoopRange {
+        start: 0,
+        length: bar_start(1),
+        on: true,
+    }));
+    t.studio.history.end_step();
+    t.studio.toggle_playing();
+    t.wait(STEP);
+    t.shortcut('r');
+    t.wait(BAR - STEP - STEP / 2);
+    t.play('a');
+    t.wait(STEP / 4);
+    t.lift('a');
+    t.wait(3 * BAR);
+    assert!(!t.is_recording());
+    let note = t.all_notes()[0];
+    assert_eq!(note.start, 0);
+    assert!(note.length < STEP_TICKS, "{}", note.length);
+}
+
+#[test]
+fn stopping_early_keeps_the_pedal_when_no_note_was_played() {
+    let mut t = Test::set_to(4);
+    let mut input = FakeMidi::default();
+    let receive = t.studio.take_midi_receiver().expect("the first time");
+    input.start(receive).unwrap();
+    t.studio.midi_started(Ok(Box::new(input.clone())));
+    let source = MidiSourceId(1);
+    input.report(MidiNews::Connected(MidiSource {
+        id: source,
+        name: "Keys".into(),
+    }));
+    t.studio.update();
+    t.shortcut('r');
+    t.wait(STEP);
+    for value in [127, 0] {
+        input.send(MidiEvent {
+            source,
+            time_nanos: fq_platform::clock::now_nanos(),
+            message: MidiMessage::ControlChange {
+                channel: 0,
+                controller: 64,
+                value,
+            },
+        });
+        t.studio.update();
+        t.wait(STEP);
+    }
+    t.shortcut('r');
+    t.wait(STEP);
+    let song = t.studio.song();
+    let track = song.track(t.studio.tracks.chosen).unwrap();
+    let moves = track
+        .clips()
+        .any(|(_, clip)| clip.moves(MoveKind::Pedal).next().is_some());
+    assert!(moves, "the pedal was kept");
+}

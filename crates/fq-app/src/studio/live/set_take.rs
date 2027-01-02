@@ -19,6 +19,9 @@ struct Key {
     velocity: u8,
     /// Where it went down, in ticks from the start of the take. Below 0 if it was early.
     from: i64,
+    /// Where it went down, in ticks since Play. How long it is held is counted from here, so
+    /// that the loop going round under it changes nothing.
+    down: i64,
 }
 
 pub(super) struct SetTake {
@@ -36,7 +39,7 @@ pub(super) struct SetTake {
     /// The bars are reached by the old loop going round.
     wraps: bool,
     held: Vec<Key>,
-    /// A note has been recorded.
+    /// A note or a movement has been recorded.
     any: bool,
 }
 
@@ -232,13 +235,15 @@ impl<O: Output> Studio<O> {
         };
         match note.action {
             LiveAction::Start { pitch, velocity } => {
-                if let Some(from) = place.and_then(|place| take.offset(place)) {
+                let from = place.and_then(|place| Some((place.total, take.offset(place)?)));
+                if let Some((down, from)) = from {
                     take.held.push(Key {
                         key: note.key,
                         track,
                         pitch,
                         velocity,
                         from,
+                        down,
                     });
                 }
             }
@@ -247,21 +252,10 @@ impl<O: Output> Studio<O> {
                 let Some(held) = held.map(|at| take.held.remove(at)) else {
                     return;
                 };
-                let up = match place {
-                    Some(place) if place.total < 0 => place.total,
-                    Some(place) => {
-                        let early = take.done.is_none() && place.tick < take.start;
-                        let up = place.tick - take.start;
-                        // Behind where it went down, it has gone round, so it was held to
-                        // the end.
-                        if up < held.from && !early {
-                            take.length
-                        } else {
-                            up
-                        }
-                    }
-                    None => take.done.unwrap_or(0),
-                };
+                let up = place.map_or_else(
+                    || take.done.unwrap_or(0),
+                    |place| held.from + (place.total - held.down),
+                );
                 let recorded = take.note(&held, up);
                 let pass = take.pass;
                 take.any = true;
@@ -296,6 +290,8 @@ impl<O: Output> Studio<O> {
             if let Recorded::Moves(moves) = recorded
                 && let Some(moves) = moves.part(&window)
             {
+                // The pedal or a wheel alone is a performance to keep, too.
+                take.any = true;
                 self.live
                     .finished
                     .push_back((take.pass, Recorded::Moves(moves)));
