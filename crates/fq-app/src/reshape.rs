@@ -8,6 +8,7 @@ use fq_time::{TICKS_PER_SIXTEENTH, grid::GridSize};
 use crate::note_edits;
 
 pub mod curves;
+pub mod follow;
 pub mod intervals;
 pub mod melody;
 pub mod movements;
@@ -16,6 +17,7 @@ pub mod patterns;
 pub mod rhythms;
 
 use curves::{Bend, Shape, Strum};
+use follow::Follow;
 use intervals::AddNotes;
 use melody::Melody;
 use movements::{Slide, Wobble};
@@ -54,10 +56,11 @@ pub enum ToolKind {
     Vary,
     AddNotes,
     DrumFill,
+    FollowShape,
 }
 
 impl ToolKind {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::LineUp,
         Self::Lengths,
         Self::Loosen,
@@ -79,6 +82,7 @@ impl ToolKind {
         Self::Vary,
         Self::AddNotes,
         Self::DrumFill,
+        Self::FollowShape,
     ];
 
     pub fn name(self) -> &'static str {
@@ -104,6 +108,7 @@ impl ToolKind {
             Self::Vary => "Vary",
             Self::AddNotes => "Add notes",
             Self::DrumFill => "Fill",
+            Self::FollowShape => "Follow a shape",
         }
     }
 
@@ -131,6 +136,7 @@ impl ToolKind {
             Self::Vary => "variation mutate beat",
             Self::AddNotes => "add interval octave harmony",
             Self::DrumFill => "drum fill roll break turnaround",
+            Self::FollowShape => "generate melody contour curve arch rise fall tune",
         }
     }
 
@@ -158,6 +164,7 @@ impl ToolKind {
             Self::Vary => "reshape.vary",
             Self::AddNotes => "reshape.add_notes",
             Self::DrumFill => "reshape.drum_fill",
+            Self::FollowShape => "reshape.follow_shape",
         }
     }
 
@@ -172,8 +179,14 @@ impl ToolKind {
                 | Self::Slide
                 | Self::Wobble
                 | Self::NewMelody
+                | Self::FollowShape
                 | Self::AddNotes
         )
+    }
+
+    /// It writes notes in the key of the part, where there need not be any.
+    pub fn writes_in_key(self) -> bool {
+        matches!(self, Self::NewMelody | Self::FollowShape)
     }
 
     /// Only drums have rows to spread hits over, and beats to vary.
@@ -190,7 +203,7 @@ impl ToolKind {
                 Self::Pattern => "Drums have no chords to play in turn.",
                 Self::Slide => "Drums cannot slide.",
                 Self::Wobble => "Drums cannot wobble.",
-                Self::NewMelody => "Drums have no tune to write.",
+                Self::NewMelody | Self::FollowShape => "Drums have no tune to write.",
                 Self::AddNotes => "Drums have no intervals.",
                 _ => "Drums have no chords to strum.",
             });
@@ -241,6 +254,7 @@ impl ToolKind {
             Self::Vary => Tool::Vary(Vary::default()),
             Self::AddNotes => Tool::AddNotes(AddNotes::default()),
             Self::DrumFill => Tool::DrumFill(DrumFill::default()),
+            Self::FollowShape => Tool::Follow(Follow::default()),
         }
     }
 }
@@ -358,6 +372,7 @@ pub enum Tool {
     Vary(Vary),
     AddNotes(AddNotes),
     DrumFill(DrumFill),
+    Follow(Follow),
 }
 
 impl Tool {
@@ -384,6 +399,7 @@ impl Tool {
             Self::Vary(_) => ToolKind::Vary,
             Self::AddNotes(_) => ToolKind::AddNotes,
             Self::DrumFill(_) => ToolKind::DrumFill,
+            Self::Follow(_) => ToolKind::FollowShape,
         }
     }
 
@@ -398,6 +414,7 @@ impl Tool {
                 | Self::Split(_)
                 | Self::Fill(_)
                 | Self::Melody(_)
+                | Self::Follow(_)
                 | Self::Vary(_)
                 | Self::DrumFill(_)
                 | Self::Swap(Swap { shuffle: true, .. })
@@ -421,6 +438,7 @@ impl Tool {
             Self::Pattern(_)
                 | Self::Split(_)
                 | Self::Melody(_)
+                | Self::Follow(_)
                 | Self::Spread(_)
                 | Self::AddNotes(_)
         )
@@ -576,7 +594,7 @@ impl From<Vec<Made>> for Change {
 
 pub fn reshape(tool: &Tool, chosen: &Chosen) -> Outcome {
     // A melody or a rhythm can be written where there are no notes yet.
-    let writes = matches!(tool.kind(), ToolKind::NewMelody | ToolKind::Spread);
+    let writes = tool.kind().writes_in_key() || tool.kind() == ToolKind::Spread;
     let nothing = chosen.notes.is_empty() && !writes;
     let kind = tool.kind();
     if nothing
@@ -619,6 +637,7 @@ pub fn reshape(tool: &Tool, chosen: &Chosen) -> Outcome {
         Tool::Vary(vary) => rhythms::vary(&notes, chosen, vary, &mut random),
         Tool::AddNotes(add) => intervals::add_notes(&notes, chosen, add),
         Tool::DrumFill(fill) => rhythms::drum_fill(&notes, chosen, fill, &mut random),
+        Tool::Follow(shape) => follow::follow(chosen, shape, &mut random),
     };
     settle(chosen.notes, change)
 }

@@ -75,6 +75,7 @@ mod steps;
 mod studio;
 mod synth_cards;
 mod synth_panels;
+mod tidy;
 mod timeline;
 mod tool;
 mod touch;

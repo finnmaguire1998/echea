@@ -38,6 +38,11 @@ impl Widget for PianoRoll {
                 Handled::No
             };
         }
+        if let Some(handled) = self.shape_event(ctx.size(), event) {
+            ctx.request_focus();
+            ctx.redraw();
+            return handled;
+        }
         match *event {
             Event::PointerDown {
                 point,
@@ -300,6 +305,7 @@ impl Widget for PianoRoll {
         if let Some(choice) = self.choice_box.as_ref().filter(|choice| choice.drawn) {
             self.paint_box(grid, choice, theme, scene);
         }
+        self.paint_shape(grid, theme, scene);
         scene.pop_clip();
         self.paint_lane(lane, right, theme, scene);
         let [left, top] = [grid.x - LINE, grid.y - LINE];

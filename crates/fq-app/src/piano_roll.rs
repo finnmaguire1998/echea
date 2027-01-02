@@ -56,6 +56,7 @@ mod note_drag;
 mod paint;
 mod part_end;
 mod rows;
+mod shape_draw;
 mod step_drag;
 mod stretch;
 #[cfg(test)]
@@ -68,6 +69,7 @@ use note_drag::{Taken, beneath, earliest, keep_apart};
 use paint::Look;
 pub use paint::{grid_lines, shape_numbers};
 use rows::{Rows, near_pitch};
+use shape_draw::ShapeDraw;
 
 const MIDDLE_C: u8 = 60;
 const OCTAVE: usize = 12;
@@ -408,6 +410,8 @@ pub struct PianoRoll {
     bend_control: Option<(ControlId, f32)>,
     /// How far that is now, in semitones.
     bend_range: f32,
+    /// A shape that is drawn for a tool.
+    shape: ShapeDraw,
 }
 
 /// A scroll bar that is being dragged, and how far from its start it is held.
@@ -605,6 +609,7 @@ impl PianoRoll {
             kind: String::new(),
             bend_control: None,
             bend_range: 0.0,
+            shape: ShapeDraw::default(),
             ghosts: Vec::new(),
             crowding: Crowding::default(),
             marks_crowded: true,

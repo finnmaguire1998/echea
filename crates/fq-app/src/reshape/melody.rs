@@ -54,20 +54,39 @@ const MOVES: [i64; 18] = [-4, -3, -2, -2, -1, -1, -1, -1, 0, 0, 1, 1, 1, 1, 2, 2
 const NO_PITCH: &str = "No note of the key is that low and that high.";
 const NO_TIME: &str = "The chosen time is too short for a note.";
 
-/// A new melody in place of what is in its time: from the first of the notes that were
+/// The time that a tool which writes notes fills: from the first of the notes that were
 /// picked out to the last of them, or the whole part.
+pub fn span(chosen: &Chosen) -> (i64, i64) {
+    if !chosen.picked || chosen.notes.is_empty() {
+        return (0, chosen.end);
+    }
+    let starts = chosen.notes.iter().map(|(_, note)| note.start);
+    let ends = chosen.notes.iter().map(|(_, note)| note.end());
+    (
+        starts.min().unwrap_or(0),
+        ends.max().unwrap_or(chosen.end).min(chosen.end),
+    )
+}
+
+/// It writes one note at a time, so whatever else is in that time goes.
+pub(super) fn clear(chosen: &Chosen, from: i64, to: i64, change: &mut Change) {
+    for (id, note) in chosen.notes.iter().chain(chosen.others) {
+        if (from..to).contains(&note.start) {
+            change.removed.push(*id);
+        } else if note.start < from && note.end() > from {
+            let length = from - note.start;
+            change.made.push((*id, Some(Note { length, ..*note })));
+        }
+    }
+}
+
+/// A new melody in place of what is in its time.
 pub(super) fn melody(chosen: &Chosen, melody: Melody, random: &mut Random) -> Change {
     let mut change = Change::default();
     let Some(key) = chosen.key else {
         return change;
     };
-    let (mut from, mut to) = (0, chosen.end);
-    if chosen.picked && !chosen.notes.is_empty() {
-        let starts = chosen.notes.iter().map(|(_, note)| note.start);
-        let ends = chosen.notes.iter().map(|(_, note)| note.end());
-        from = starts.min().unwrap_or(from);
-        to = ends.max().unwrap_or(to).min(to);
-    }
+    let (from, to) = span(chosen);
     let lowest = melody.lowest.min(melody.highest);
     let highest = melody.lowest.max(melody.highest);
     let pitches: Vec<u8> = (lowest..=highest).filter(|p| key.contains(*p)).collect();
@@ -81,15 +100,7 @@ pub(super) fn melody(chosen: &Chosen, melody: Melody, random: &mut Random) -> Ch
         change.notice = Some(NO_TIME);
         return change;
     }
-    // One note at a time, so whatever else is in that time goes too.
-    for (id, note) in chosen.notes.iter().chain(chosen.others) {
-        if (from..to).contains(&note.start) {
-            change.removed.push(*id);
-        } else if note.start < from && note.end() > from {
-            let length = from - note.start;
-            change.made.push((*id, Some(Note { length, ..*note })));
-        }
-    }
+    clear(chosen, from, to, &mut change);
     // It starts on the key's first note, if that is low and high enough.
     let home: Vec<usize> = (0..pitches.len())
         .filter(|i| pitches[*i] % 12 == key.root())

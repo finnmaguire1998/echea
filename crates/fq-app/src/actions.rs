@@ -1524,6 +1524,7 @@ mod tests {
             "reshape.vary",
             "reshape.add_notes",
             "reshape.drum_fill",
+            "reshape.follow_shape",
             "notes.steps",
             "notes.draw",
             "notes.snap",

@@ -13,7 +13,12 @@ use crate::{
     note_edits,
     piano_roll::{FULL, FULL_OF_MOVES},
     reshape::{
-        Chosen, Tool, ToolKind, curves::has_chord, intervals::octave, movements::has_next, reshape,
+        Chosen, Tool, ToolKind,
+        curves::has_chord,
+        follow::{Drawn, Outline},
+        intervals::octave,
+        movements::has_next,
+        reshape,
         rhythms::Spread,
     },
     reshape_panel::{Asked, Fits},
@@ -115,7 +120,7 @@ impl<O: Output> Studio<O> {
         self.reshaping.tool = Some(kind.starting());
         self.start_reshape();
         self.apply_reshape();
-        if kind == ToolKind::NewMelody && self.clip_key().is_none() {
+        if kind.writes_in_key() && self.clip_key().is_none() {
             self.note_message = Some(NO_KEY.into());
             self.refresh();
         }
@@ -159,7 +164,8 @@ impl<O: Output> Studio<O> {
         }
         let Some(clip) = self.tracks.clip else { return };
         // A melody can be written where there are no notes, but not without a key.
-        let melody = matches!(self.reshaping.tool, Some(Tool::Melody(_)));
+        let tool = self.reshaping.tool;
+        let melody = tool.is_some_and(|tool| tool.kind().writes_in_key());
         if melody && self.clip_key().is_none() {
             return;
         }
@@ -314,6 +320,31 @@ impl<O: Output> Studio<O> {
         self.refresh();
     }
 
+    /// Makes the shape of Follow a shape what was drawn on the grid.
+    pub(super) fn follow_drawn(&mut self, path: &[Drawn]) {
+        let Some(Tool::Follow(follow)) = self.reshaping.tool else {
+            return;
+        };
+        self.follow_reshaped();
+        self.start_reshape();
+        let Some(pending) = &self.reshaping.pending else {
+            return;
+        };
+        let mut from = 0;
+        let mut to = pending.end;
+        let picked = || {
+            let all = pending.all.iter();
+            all.filter(|(id, _)| pending.ids.contains(id))
+                .map(|(_, n)| n)
+        };
+        if let Some(first) = picked().map(|note| note.start).min() {
+            from = first;
+            to = picked().map(Note::end).max().unwrap_or(to).min(to);
+        }
+        self.reshaping.tool = Some(Tool::Follow(follow.drawn_as(path, from, to)));
+        self.apply_reshape();
+    }
+
     /// Keeps the result, if there is one, as one step to undo.
     pub(super) fn keep_reshape(&mut self) {
         self.apply_reshape();
@@ -391,6 +422,12 @@ impl<O: Output> Studio<O> {
             _ => Vec::new(),
         };
         self.roll().set_ghosts(was);
+        let own = matches!(
+            self.reshaping.tool,
+            Some(Tool::Follow(follow)) if follow.outline == Outline::Own
+        );
+        let draws = self.reshaping.open && own && self.clip_key().is_some();
+        self.roll().want_shape(draws);
         if !self.reshaping.open {
             return;
         }

@@ -45,6 +45,7 @@ The first version. It runs on macOS.
 - Play more softly or harder from the computer's keys.
 - Move and resize the loop without the mouse.
 - Make up a melody in the song's key.
+- Write a melody that follows a shape, including one you draw on the grid.
 - Add a second note above or below each one, for octaves, fifths and thirds.
 - Move or copy a drum pad to a track of its own.
 - Move, swap and colour drum pads from the keyboard.

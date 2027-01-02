@@ -1756,6 +1756,9 @@ impl<O: Output> Studio<O> {
             }
             self.show_song();
         }
+        if let Some(path) = self.roll().take_shape() {
+            self.follow_drawn(&path);
+        }
         for (pitch, velocity) in self.roll().take_heard() {
             self.sound.preview(pitch, velocity, self.history.song());
         }

@@ -819,7 +819,7 @@ impl<O: Output> Studio<O> {
             }
             ActionId::Reshape(kind) => {
                 let notes = self.reshape_notes();
-                let melody = kind == ToolKind::NewMelody;
+                let melody = kind.writes_in_key();
                 let keyless = melody && self.clip_key().is_none();
                 let roll = self.roll();
                 let drums = roll.is_drums();
