@@ -57,7 +57,8 @@ impl PadCard {
         };
         let volume = tree.add(
             card,
-            Dial::new("Volume", range, |v| shown(v, "dB", true), 0.0),
+            Dial::new("Volume", range, |v| shown(v, "dB", true), 0.0)
+                .about("How loud this drum is."),
         );
         let range = DialRange {
             min: -100.0,
@@ -66,7 +67,8 @@ impl PadCard {
             exponential: false,
             whole: true,
         };
-        let pan = tree.add(card, Dial::new("Pan", range, pan_words, 0.0));
+        let pan = Dial::new("Pan", range, pan_words, 0.0);
+        let pan = tree.add(card, pan.about("Where this drum sits, from left to right."));
         let name_label = tree.add(card, Label::new("Name"));
         let name = tree.add(card, TextField::new("Name", "").bare());
         let cut_label = tree.add(card, Label::new("Cut off by"));

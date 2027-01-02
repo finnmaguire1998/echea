@@ -272,3 +272,27 @@ fn the_view_menu_switches_scrolling_off() {
     t.scroll_up(point, -30.0);
     assert!(t.cutoff_in_song().is_some());
 }
+
+#[test]
+fn a_pad_dial_says_that_scrolling_turns_it_and_saves_no_sound_for_later() {
+    let mut t = Test::new();
+    t.studio.pretend_time = Some(Instant::now());
+    t.resize((1600.0, 900.0));
+    t.add_with(1);
+    t.show_sound_tab();
+    // The kick, on the first pad.
+    t.tap_pad(36);
+    for target in [Target::PadVolume, Target::PadPan] {
+        let point = t.rest_over(&target);
+        t.studio
+            .tree
+            .update_help(Instant::now() + Duration::from_secs(2));
+        t.studio.layout(t.size, &mut t.text);
+        let help = t.studio.tree.help_text().expect("it has help");
+        assert!(help.contains("Scroll to turn it."), "{help}");
+        let before = t.number(&target);
+        t.scroll_up(point, -30.0);
+        assert!(t.number(&target) < before);
+        assert!(!t.studio.pad_turned);
+    }
+}

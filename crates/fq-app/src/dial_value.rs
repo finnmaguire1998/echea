@@ -34,7 +34,7 @@ impl Kind {
             "bits" => Self::Bits,
             "cents" => Self::Cents,
             "semitones" => Self::Semitones,
-            "octaves" => Self::Octaves,
+            "oct" | "octaves" => Self::Octaves,
             _ => Self::Plain,
         }
     }

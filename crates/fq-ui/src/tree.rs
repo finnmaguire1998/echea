@@ -876,8 +876,12 @@ impl Tree {
         delta: [f32; 2],
         outcome: &mut Outcome,
     ) -> bool {
+        // Fingers that touch without moving yet say nothing.
+        if delta == [0.0; 2] {
+            return false;
+        }
         let now = self.clock();
-        if self.scrolling.begins(delta, now) {
+        if self.scrolling.begins(now) {
             let free = self.popup.is_none() && !self.is_dragging();
             let claimed = target
                 .filter(|id| free && self.scrolling.claims(*id, delta, now))

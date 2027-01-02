@@ -970,6 +970,9 @@ impl<O: Output> Studio<O> {
             let by = Turner::Scroll(widget);
             (by, self.begin_turn(by))
         });
+        // As with a knob, a drum is not played for what scrolling turns, because nothing
+        // says when the turning is over.
+        let scrolled = turned.is_some();
         let mut tempo_changed = false;
         let mut sound_edits = Vec::new();
         for (id, action) in outcome.actions {
@@ -1104,7 +1107,8 @@ impl<O: Output> Studio<O> {
                 _ => {
                     let place = (self.history.song(), self.tracks.chosen);
                     let edits = self.sound_panel.respond(id, &action, place);
-                    self.pad_turned |= !edits.is_empty()
+                    self.pad_turned |= !scrolled
+                        && !edits.is_empty()
                         && self.sound_panel.pad().is_some()
                         && !matches!(action, Action::Pressed | Action::Chosen(_));
                     sound_edits.extend(edits);

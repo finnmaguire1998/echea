@@ -121,9 +121,9 @@ impl Scrolling {
     }
 
     /// Whether this scrolling is the start of a new one.
-    pub fn begins(&self, delta: [f32; 2], now: Instant) -> bool {
+    pub fn begins(&self, now: Instant) -> bool {
         // A glide carries on what came before it.
-        if self.source.kind == ScrollKind::Glide || delta == [0.0; 2] {
+        if self.source.kind == ScrollKind::Glide {
             return false;
         }
         let gap = match self.source.kind {
@@ -476,6 +476,14 @@ mod tests {
         f.layout();
         assert_eq!(f.tree.get::<ScrollArea>(panel).unwrap().scroll(), 0.0);
         assert_eq!(f.tree.get::<Dial>(first).unwrap().value(), 100.0);
+    }
+
+    #[test]
+    fn fingers_that_touch_without_moving_do_not_restart_the_rest() {
+        let mut t = Turning::with(dial());
+        t.rest();
+        assert!(!t.scroll(0.0, 0.0).used);
+        assert_eq!(t.scroll(0.0, 60.0).turned, Some(t.id));
     }
 
     #[test]
