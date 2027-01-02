@@ -216,6 +216,7 @@ impl Sampler {
             }
             // There is no vibrato for the modulation wheel to add to.
             DeviceEvent::Bend { .. } | DeviceEvent::Wheel { .. } => {}
+            DeviceEvent::Swing { .. } => {}
             DeviceEvent::MoveNote {
                 key,
                 control,

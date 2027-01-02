@@ -137,6 +137,15 @@ pub enum DeviceEvent {
         /// Not always a whole number.
         samples: f32,
     },
+    /// The swing of the song, for devices that make steps of their own. Others ignore it.
+    ///
+    /// Steps of this length go in pairs, from the start of the song. The middle of each pair is
+    /// heard this much late, and everything else in the pair stretches or shrinks evenly with
+    /// it. Both are in quarter notes. `late` is from 0, which is straight, to half a step.
+    Swing {
+        step: f64,
+        late: f64,
+    },
 }
 
 /// What can change during one note, while other notes stay as they are. It is 0 at rest.

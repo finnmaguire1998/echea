@@ -320,6 +320,7 @@ impl Arpeggiator {
                     self.end_without_keys(frame, sent);
                 }
             }
+            DeviceEvent::Swing { .. } => {}
             // These go straight to the instrument.
             DeviceEvent::Bend { .. } | DeviceEvent::Wheel { .. } | DeviceEvent::MoveNote { .. } => {
             }

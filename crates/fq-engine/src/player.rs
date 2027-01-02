@@ -662,6 +662,10 @@ enum Message {
         id: ParameterId,
         value: f32,
     },
+    NoteSwing {
+        step: f64,
+        late: f64,
+    },
     Sample(Option<Sample>),
     Recordings(Option<Recordings>),
 }
@@ -959,6 +963,15 @@ impl PlayerControls {
             Some(value) => self.send_now(Message::NoteParameter { id, value }),
             None => Ok(()),
         }
+    }
+
+    /// Tells the note device the swing of the song, as in [`DeviceEvent::Swing`]. Takes effect as
+    /// [`set_parameter`](Self::set_parameter) does.
+    pub fn set_note_swing(&mut self, step: f64, late: f64) -> Result<(), PlayerBusy> {
+        if self.note_descriptor.is_none() {
+            return Ok(());
+        }
+        self.send_now(Message::NoteSwing { step, late })
     }
 
     /// Gives the device a sound to play, or takes it away. Takes effect as
@@ -1373,6 +1386,9 @@ impl Player {
                 Message::SwitchNotes(on) => self.switch_notes(on, rest),
                 Message::NoteParameter { id, value } => {
                     self.tell_notes(DeviceEvent::SetParameter { id, value }, rest);
+                }
+                Message::NoteSwing { step, late } => {
+                    self.tell_notes(DeviceEvent::Swing { step, late }, rest);
                 }
                 Message::Sample(sample) => {
                     // What was sent before it goes first.
@@ -3113,7 +3129,8 @@ mod tests {
                     }
                     DeviceEvent::Bend { .. }
                     | DeviceEvent::Wheel { .. }
-                    | DeviceEvent::MoveNote { .. } => {}
+                    | DeviceEvent::MoveNote { .. }
+                    | DeviceEvent::Swing { .. } => {}
                 }
             }
             notes.into_iter().map(|(_, note)| note).collect()
@@ -3601,6 +3618,8 @@ mod tests {
     /// A note device that plays every note an octave higher.
     #[derive(Default)]
     struct Higher {
+        /// Each swing that it was told of.
+        swings: Arc<Mutex<Vec<(f64, f64)>>>,
         /// Each key that is down, and the number of its note.
         down: Vec<(NoteKey, u32)>,
         next: u32,
@@ -3651,6 +3670,9 @@ mod tests {
                             let key = own_key(number);
                             send(DeviceEvent::NoteOff { key });
                         }
+                    }
+                    DeviceEvent::Swing { step, late } => {
+                        self.swings.lock().unwrap().push((step, late));
                     }
                     other => panic!("{other:?} is not for notes"),
                 }
@@ -3709,6 +3731,31 @@ mod tests {
             }
             assert_eq!(higher, plain);
         }
+    }
+
+    #[test]
+    fn only_the_note_device_is_told_of_the_swing() {
+        let higher = Higher::default();
+        let swings = Arc::clone(&higher.swings);
+        let calls = Arc::<Mutex<Vec<Call>>>::default();
+        let recorder = || Recorder {
+            calls: calls.clone(),
+            parameters: Vec::new(),
+            config: None,
+        };
+        let higher: Option<Box<dyn Device>> = Some(Box::new(higher));
+        for notes in [higher, None] {
+            let (mut player, mut controls) =
+                Player::create(RATE, MAX_FRAMES, Box::new(recorder()), notes, None);
+            // Even while it is off.
+            controls.set_note_swing(0.25, 0.125).unwrap();
+            let (mut left, mut right) = ([0.0; 64], [0.0; 64]);
+            let (left, right) = (&mut left[..], &mut right[..]);
+            player.process(&[], StereoMut { left, right });
+            assert_eq!(*swings.lock().unwrap(), [(0.25, 0.125)]);
+        }
+        let calls = calls.lock().unwrap();
+        assert!(calls.iter().all(|call| call.events.is_empty()));
     }
 
     #[test]

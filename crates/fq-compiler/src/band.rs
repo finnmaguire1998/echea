@@ -2218,6 +2218,7 @@ mod tests {
                     | DeviceEvent::Bend { .. }
                     | DeviceEvent::Wheel { .. }
                     | DeviceEvent::MoveNote { .. }
+                    | DeviceEvent::Swing { .. }
                     | DeviceEvent::Cut => {}
                 }
             }
