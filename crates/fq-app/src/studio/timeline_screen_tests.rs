@@ -1522,8 +1522,16 @@ impl Test {
 fn a_level_is_set_normalised_and_remembered_for_its_file() {
     let folder = Folder::new();
     let mut t = Test::with_clip(&folder, 2);
-    let media = || fs::read_dir(folder.join("Tune.echea/media"));
-    let before = media().ok().map(|files| files.count());
+    // The song's own copy of the file, byte for byte.
+    t.wait_for_sounds();
+    let clips = t.studio.song().tracks();
+    let name = clips
+        .flat_map(|(_, track)| track.sound_clips())
+        .map(|(_, clip)| clip.sound.file.clone())
+        .next()
+        .unwrap();
+    let kept = t.studio.files.media().unwrap();
+    let before = kept.read(&name).unwrap();
     t.studio.set_level(-6.0);
     t.studio.history.end_step();
     assert_eq!(t.only_level(), -60);
@@ -1533,7 +1541,7 @@ fn a_level_is_set_normalised_and_remembered_for_its_file() {
     // The tone's loudest sample is 0.2, which is 14 dB down, so 12 dB more stops 2 dB down.
     t.press_widget(t.studio.ids.normalise);
     assert_eq!(t.only_level(), 119);
-    assert_eq!(media().ok().map(|files| files.count()), before);
+    assert_eq!(kept.read(&name).unwrap(), before);
 
     // The same file has it again.
     let file = folder.join("Vocal.wav");
