@@ -940,7 +940,8 @@ fn run() -> Result<(), String> {
     // Only a run that uses the user's own folder looks for it, or moves anything.
     let mut users = None;
     let real = || {
-        let found = carry_over::folders(&dialogs::data_folder()?);
+        let library = dialogs::library_folder();
+        let found = carry_over::folders(&dialogs::data_folder()?, library.as_deref());
         let data = found.data.clone();
         users = Some(found);
         Some(data)
@@ -960,8 +961,8 @@ fn run() -> Result<(), String> {
     let messages = event_loop.create_proxy();
     // As above.
     studio.set_waker(Box::new(move || drop(messages.send_event(Message::Files))));
-    // Beside the app's own folder, so that other apps of the suite find the packs. A trial
-    // run keeps them in its own folder.
+    // In the library, so that people and other apps of the suite find the packs. A trial run
+    // keeps them in its own folder.
     let sounds = match users {
         Some(users) => Some(users.sounds),
         None => options.folder.as_ref().map(|folder| folder.join("Sounds")),
