@@ -407,7 +407,9 @@ fn the_line_under_the_chosen_tab_is_on_the_rows_line() {
         Primitive::Quad { rect, fill, .. } if *fill == Theme::Charcoal.text() => Some(*rect),
         _ => None,
     });
-    let under = quads.find(|rect| rect.h == 1.0 && rect.x == tabs.x + 12.0);
+    // With this many tools the tabs move closer together, and the line starts further left.
+    let starts = tabs.x..=tabs.x + 12.0;
+    let under = quads.find(|rect| rect.h == 1.0 && starts.contains(&rect.x));
     let under = under.expect("the chosen tab has a line");
     assert_eq!((under.y, tabs.x), (line.y, crate::rail::WIDTH + 12.0));
     t.leave();
@@ -670,6 +672,9 @@ fn the_tools_sit_beside_expand() {
         assert_eq!(tools.map(|id| t.is_visible(id)), shown, "{width}");
         let menu = t.studio.tree.get::<MenuButton>(note_menu).unwrap();
         let items = NoteAction::ALL.len() + usize::from(!shown[4]) + usize::from(!shown[5]);
+        // Steps and the four about rows go there before either.
+        let items = items + usize::from(!t.is_visible(t.studio.ids.steps));
+        let items = items + 4 * usize::from(!t.is_visible(t.studio.ids.rows));
         // And the four for Timing and the four for a MIDI keyboard's touch.
         assert_eq!(menu.items().len(), items + 8, "{width}");
     }
@@ -1297,10 +1302,10 @@ fn tab_visits_everything_in_order() {
     let add = t.studio.tracks.list.add();
     let arrow = t.studio.tracks.list.arrow(0);
     let [strip_menu, strip_block] = t.studio.tracks.list.strip();
-    let length = t.studio.ids.length;
     // The note is chosen, so the line above the grid has its values.
     let [start, long, pitch, loudness] = t.studio.info.boxes;
     let values = t.studio.info.values_button();
+    let (steps, length) = (t.studio.ids.steps, t.studio.ids.length);
     let search = t.studio.instruments.field();
     let [instruments, files] = [0, 1].map(|tab| t.studio.rail.button(tab));
     let sounds = t.studio.instruments.list();
@@ -1335,6 +1340,7 @@ fn tab_visits_everything_in_order() {
         block,
         divider,
         tabs,
+        steps,
         length,
         grid,
         draw,

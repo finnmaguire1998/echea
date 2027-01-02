@@ -43,7 +43,7 @@ impl PianoRoll {
             return self.target(size, point, false).is_none();
         }
         let step = self.step_at(size, point);
-        step.is_none_or(|(pitch, step)| self.hits_in(pitch, step).next().is_none())
+        step.is_none_or(|(pitch, step)| self.in_step(pitch, step).is_empty())
     }
 
     /// Follows the pointer with the end of the part, to a bar line unless `free`.

@@ -151,6 +151,7 @@ const LENGTH_WIDTH: f32 = 92.0;
 const QUANTISE_WIDTH: f32 = 70.0;
 const RESHAPE_WIDTH: f32 = 72.0;
 const STEPS_WIDTH: f32 = 56.0;
+const ROWS_WIDTH: f32 = 112.0;
 /// The tabs below the song, in the order of [`Parts::panels`].
 const TABS: [&str; 3] = ["Notes", "Sound", "Mixer"];
 const NOTES: usize = 0;
@@ -214,8 +215,9 @@ struct Ids {
     length_slot: WidgetId,
     length_field: WidgetId,
     grid: WidgetId,
-    /// Only for drums.
     steps: WidgetId,
+    /// All the note rows, or only those in use. Not for drums.
+    rows: WidgetId,
     draw: WidgetId,
     snap: WidgetId,
     /// Chooses what shows below the grid.
@@ -295,6 +297,7 @@ impl Ids {
                     focus: self.roll,
                     tools: vec![
                         item(self.steps, STEPS_WIDTH, BUTTON_GAP),
+                        item(self.rows, ROWS_WIDTH, BUTTON_GAP),
                         item(self.length_slot, LENGTH_WIDTH, BUTTON_GAP),
                         item(self.grid, GRID_WIDTH, BUTTON_GAP),
                         item(self.draw, ICON_BUTTON_WIDTH, BUTTON_GAP),
@@ -309,7 +312,7 @@ impl Ids {
                 self.mixer.clone(),
             ],
             gives_way: self.lane,
-            folding_tools: [self.reshape, self.quantise],
+            folding_tools: [self.rows, self.steps, self.reshape, self.quantise],
             own_window: item(self.own_window, ICON_BUTTON_WIDTH, GAP),
             show_keys: self.show_keys,
             status: self.status,
@@ -555,6 +558,7 @@ impl<O: Output> Studio<O> {
             divider: tree.add(root, Divider::default()),
             tabs: tree.add(root, Tabs::new("Panel", &TABS).height(shell::TABS)),
             steps: tree.add(root, steps_button(false, &shortcuts)),
+            rows: tree.add(root, rows_button()),
             length_slot: {
                 length_slot = tree.add(root, LengthSlot::default());
                 length_slot
@@ -2114,17 +2118,30 @@ impl<O: Output> Studio<O> {
     fn show_lanes(&mut self) -> bool {
         let is_expanded = self.shell().is_expanded() || self.windows.is_out(NOTES);
         let roll = self.roll();
-        let is_drums = roll.is_drums();
+        let (is_drums, used) = (roll.is_drums(), roll.shows_used());
         let lane = Lane::ALL.iter().position(|lane| *lane == roll.lane());
         let items = Lane::ALL.map(|lane| {
             let in_use = if roll.is_in_use(lane) { ", in use" } else { "" };
             MenuItem::new(format!("{}{in_use}", lane.name()))
         });
         let mut unused = Vec::new();
-        unused.extend((!is_drums).then_some(self.ids.steps));
+        unused.extend(is_drums.then_some(self.ids.rows));
         unused.extend((is_drums || !is_expanded).then_some(self.ids.lane));
         self.shell().leave_out(unused);
+        // Drum tracks have their steps where they can be seen.
+        let pinned = is_drums.then_some(self.ids.steps);
+        self.shell().pin(pinned.into_iter().collect());
         let changed = self.set_items(self.ids.lane, items.into());
+        let items = row_items(used, "All rows", "Used rows only");
+        let changed = self.set_items(self.ids.rows, items) || changed;
+        let label = if used { "Rows: Used" } else { "Rows: All" };
+        let menu = self.tree.get_mut::<MenuButton>(self.ids.rows);
+        let menu = menu.expect("this widget is a menu");
+        let relabelled = menu.face_text() != label;
+        if relabelled {
+            menu.set_label(label);
+        }
+        let changed = changed || relabelled;
         let menu = self.tree.get_mut::<MenuButton>(self.ids.lane);
         let menu = menu.expect("this widget is a menu");
         let changed = changed || menu.chosen() != lane;
@@ -2302,16 +2319,36 @@ impl<O: Output> Studio<O> {
         tools.map(|tool| self.shell().is_folded(tool))
     }
 
+    /// Whether the switch for steps, and the choice of rows, are in "More" for want of room.
+    fn folded_views(&mut self) -> [bool; 2] {
+        let [steps, rows] = [self.ids.steps, self.ids.rows];
+        let drums = self.roll().is_drums();
+        [steps, rows].map(|tool| !drums && self.shell().is_folded(tool))
+    }
+
     /// Updates what "More" beside the notes has. Returns whether that changed.
     fn show_note_actions(&mut self) -> bool {
         let clip = self.tracks.clip.and_then(|id| self.song().clip(id));
         let timing = clip.map(Clip::timing);
         let usable = self.refusal(ActionId::Timing(None)).is_none();
         let folded = self.folded_tools();
+        let [steps_folded, rows_folded] = self.folded_views();
         let roll = self.tree.get::<PianoRoll>(self.ids.roll);
         let roll = roll.expect("this widget is the piano roll");
         let marks = roll.marks_crowded();
         let mut items = note_items(folded, marks, |action| roll.can(action), &self.shortcuts);
+        if steps_folded {
+            let turn = if roll.shows_steps() {
+                "Turn steps off"
+            } else {
+                "Turn steps on"
+            };
+            items.push(MenuItem::new(turn));
+        }
+        if rows_folded {
+            let used = roll.shows_used();
+            items.extend(row_items(used, "Show all note rows", "Show only used rows"));
+        }
         items.extend(timing_items(timing, usable, &self.shortcuts));
         items.extend(touch_items(self.from_keyboard.touch(), &self.shortcuts));
         self.set_items(self.ids.note_menu, items)
@@ -2489,14 +2526,20 @@ impl<O: Output> Studio<O> {
                 "Arrows move the chosen notes. Hold Shift to change their length or octave."
             }
             None if self.song().tracks().count() == Song::MOST_TRACKS => track_list::FULL,
-            None if self.song().notes().next().is_none() && steps => {
+            None if self.song().notes().next().is_none() && steps && drums => {
                 "Click a step to add a hit, then press Space to play."
+            }
+            None if self.song().notes().next().is_none() && steps => {
+                "Click a step to add a note, then press Space to play."
             }
             None if self.song().notes().next().is_none() && !draws => {
                 "Double-click the grid to add a note, then press Space to play."
             }
             None if self.song().notes().next().is_none() => {
                 "Click the grid to add a note, then press Space to play."
+            }
+            None if steps && !drums => {
+                "Click or drag to add or remove notes. Drag a note up or down to change how loud it is."
             }
             None if steps => {
                 "Click or drag to add or remove hits. Drag a hit up or down to change how loud it is."
@@ -2810,6 +2853,27 @@ fn grid_button(chosen: GridSize) -> MenuButton {
         .about("How far apart the grid lines are. Snap and Quantise both use them.")
 }
 
+/// The choice of rows, then the two ways to add one, which only mean something while only
+/// those in use show.
+fn row_items(used: bool, all: &str, only: &str) -> Vec<MenuItem> {
+    let mut items = vec![
+        MenuItem::new(all).ticked(!used),
+        MenuItem::new(only).ticked(used),
+    ];
+    items.extend([true, false].map(|above| {
+        let side = if above { "above" } else { "below" };
+        let item = MenuItem::new(format!("Add a row {side}"));
+        if used { item } else { item.disabled() }
+    }));
+    items
+}
+
+fn rows_button() -> MenuButton {
+    MenuButton::new("Rows: All", Vec::new())
+        .width(ROWS_WIDTH)
+        .about("Show every note row, or only the rows that have notes.")
+}
+
 fn lane_button() -> MenuButton {
     MenuButton::choice("Lane", Vec::new(), None)
         .width(LANE_WIDTH)
@@ -3073,6 +3137,8 @@ mod live_tests;
 mod loop_tests;
 #[cfg(test)]
 mod loudness_tests;
+#[cfg(test)]
+mod melody_step_tests;
 #[cfg(test)]
 mod menu_tests;
 #[cfg(test)]

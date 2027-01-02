@@ -118,9 +118,8 @@ impl Widget for PianoRoll {
             }
             Event::SecondaryDown { point, .. } if self.shows_steps() => {
                 let step = self.step_at(ctx.size(), point);
-                let hits: Vec<_> = step.map_or(Vec::new(), |(pitch, step)| {
-                    self.hits_in(pitch, step).map(|(id, _)| id).collect()
-                });
+                let hits = step.map_or(Vec::new(), |(pitch, step)| self.in_step(pitch, step));
+                let hits: Vec<_> = hits.into_iter().map(|(id, _)| id).collect();
                 let Some(&under) = hits.first() else {
                     return Handled::No;
                 };

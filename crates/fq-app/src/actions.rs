@@ -183,6 +183,10 @@ pub enum ActionId {
     Quieter,
     /// Boxes to click a beat together, on a drum track.
     Steps,
+    /// Shows only the note rows in use, or all of them.
+    Rows(bool),
+    /// A row above those in use, or below.
+    AddRow(bool),
     /// Whether one click adds a note.
     Draw,
     Snap,
@@ -368,6 +372,10 @@ pub fn all() -> Vec<ActionId> {
         Timing(Some(100)),
         Note(NoteAction::Reshape),
         Steps,
+        Rows(false),
+        Rows(true),
+        AddRow(true),
+        AddRow(false),
         Draw,
         Snap,
     ];
@@ -507,6 +515,10 @@ impl ActionId {
             Self::Louder => "notes.louder",
             Self::Quieter => "notes.quieter",
             Self::Steps => "notes.steps",
+            Self::Rows(false) => "notes.all_rows",
+            Self::Rows(true) => "notes.used_rows",
+            Self::AddRow(true) => "notes.add_row_above",
+            Self::AddRow(false) => "notes.add_row_below",
             Self::Draw => "notes.draw",
             Self::Snap => "notes.snap",
             Self::ShowLane(lane) => match lane {
@@ -700,6 +712,8 @@ impl ActionId {
             | Self::Louder
             | Self::Quieter
             | Self::Steps
+            | Self::Rows(_)
+            | Self::AddRow(_)
             | Self::Draw
             | Self::Snap
             | Self::ShowLane(_)
@@ -810,7 +824,9 @@ impl ActionId {
             Self::MatchMac => "colours colors appearance system automatic light dark mode",
             Self::RestoreShortcuts => "reset default",
             Self::Louder | Self::Quieter => "velocity volume",
-            Self::Steps => "step sequencer drums beat pattern boxes",
+            Self::Steps => "step sequencer drums beat pattern boxes melody bass",
+            Self::Rows(_) => "hide unused empty note rows fold",
+            Self::AddRow(_) => "pitch note row",
             Self::Draw => "pencil click add notes mode",
             Self::Snap => "grid magnet",
             Self::ShowLane(lane) => match lane {
@@ -1553,6 +1569,10 @@ mod tests {
             "reshape.add_notes",
             "reshape.drum_fill",
             "notes.steps",
+            "notes.all_rows",
+            "notes.used_rows",
+            "notes.add_row_above",
+            "notes.add_row_below",
             "notes.draw",
             "notes.snap",
             "notes.show_loudness",

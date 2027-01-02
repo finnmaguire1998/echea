@@ -105,6 +105,8 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Choose several notes by dragging a box across empty space, or with ⇧ and a click.
 - Choose all (⌘A), cut (⌘X), copy (⌘C), paste (⌘V), duplicate (⌘D) or delete (⌫).
 - Hold ⌥ while dragging to move copies.
+- "Rows: Used" shows only the pitches that have a note in the part, with "Add a row above" and "Add a row below". A part with no notes shows one octave from C3. Drum tracks always show every drum. In a small window, this is in "More".
+- On a synth or sampled track, "Steps" gives a box for each step and pitch: click to add or remove a note one step long. A longer note shows at its full length, and steps leave it as it is. In a small window, this is in "More".
 - Switch notes off (⇧⌘D) to leave them out of what you hear and export, without deleting them. They show faint and hollow, and the same again switches them back on. A click on the hollow box of a drum step does that too.
 - Move the chosen notes with the arrow keys: left and right by a grid step, up and down by a semitone, or by an octave with ⇧. ⇧ with left or right changes their length, and ⌘ with left or right moves them finely.
 - Choose two or more notes that start at different times and a thin bar shows above them. Drag a handle at either end to make the phrase longer or shorter, with the spacing kept, by grid steps or freely with ⌘. The status line says the new size, such as 150%. "Stretch longer" and "Stretch shorter" in Find and the menu do it a grid step at a time.

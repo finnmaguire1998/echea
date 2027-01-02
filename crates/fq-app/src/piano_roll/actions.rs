@@ -72,7 +72,8 @@ impl PianoRoll {
                 };
                 let copied = self.copied.iter().copied();
                 let mut copied: Vec<_> = copied
-                    .filter(|note| self.rows.row(note.pitch).is_some())
+                    // A row is added for one that has none, while only those in use show.
+                    .filter(|note| self.shows_used() || self.rows.row(note.pitch).is_some())
                     .collect();
                 // The keyboard goes past what is pasted, which no key asked for.
                 self.key_place = false;
