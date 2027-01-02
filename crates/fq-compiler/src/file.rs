@@ -169,6 +169,11 @@ impl HeardFile {
         self.leaving
     }
 
+    /// Whether it keeps time with the song.
+    pub fn is_in_time(&self) -> bool {
+        self.in_time
+    }
+
     /// Whether nothing is left to send or to take out.
     pub fn is_settled(&self) -> bool {
         self.cue.is_none() && !self.leaving && self.outlets.iter().all(|outlet| !outlet.leaving)

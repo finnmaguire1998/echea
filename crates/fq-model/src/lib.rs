@@ -112,7 +112,7 @@ pub enum Command {
     RemoveTrack(TrackId),
     /// Moves a track to this place in the list. One past the end means last.
     MoveTrack(TrackId, usize),
-    /// Changes the name, colour, volume, pan or mute.
+    /// Changes the name, colour, volume, pan, mute, or how early or late it is.
     ChangeTrack(TrackId, TrackInfo),
     /// Gives a track another instrument, with these settings. Its notes, effects and mix
     /// stay. The id comes from [`Song::new_device_id`].
@@ -216,7 +216,7 @@ pub enum EditError {
     TooManyTracks,
     /// A song always has at least one track.
     LastTrack,
-    /// A track's name, colour, volume or pan is not allowed.
+    /// A track's name, colour, volume, pan, or how early or late it is, is not allowed.
     BadTrack,
     /// The volume of the whole song is not allowed.
     BadVolume,
@@ -295,7 +295,7 @@ impl fmt::Display for EditError {
             Self::TooManyNotes => "the song has no room for more notes",
             Self::TooManyTracks => "the song has no room for more tracks",
             Self::LastTrack => "a song needs at least one track",
-            Self::BadTrack => "a track cannot have that name, colour, volume or pan",
+            Self::BadTrack => "a track cannot have that name, colour, volume, pan or time",
             Self::BadVolume => "a song cannot have that volume",
             Self::BadDevice => "an instrument or effect cannot be of that type",
             Self::TooManyEffects => "the track has no room for more effects",
@@ -1687,6 +1687,10 @@ pub(crate) mod tests {
             pan,
             ..good.clone()
         };
+        let late = |late| TrackInfo {
+            late,
+            ..good.clone()
+        };
         let color = TrackInfo {
             color: TrackInfo::COLORS,
             ..good.clone()
@@ -1704,6 +1708,9 @@ pub(crate) mod tests {
             pan(1.01),
             pan(f32::NAN),
             color,
+            late(-1_001),
+            late(1_001),
+            late(i16::MIN),
         ] {
             let change = Command::ChangeTrack(first, bad.clone());
             assert_eq!(song.apply(change), Err(EditError::BadTrack), "{bad:?}");
@@ -2293,6 +2300,7 @@ pub(crate) mod tests {
                     // Some are refused.
                     pan: below(12) as f32 / 4.0 - 1.25,
                     muted: below(2) == 0,
+                    late: below(2_300) as i16 - 1_150,
                     ..track.info().clone()
                 };
                 Command::ChangeTrack(id, info)

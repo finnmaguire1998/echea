@@ -522,6 +522,7 @@ pub struct Studio<O> {
     context: context::Context,
     unlimited_volumes: several::Unlimited,
     unlimited_pans: several::Unlimited,
+    unlimited_lates: several::Unlimited,
     finding: Finding,
     /// Whatever the box asks about someone's shortcuts.
     asking: Asking,
@@ -787,6 +788,7 @@ impl<O: Output> Studio<O> {
             context: context::Context::default(),
             unlimited_volumes: Default::default(),
             unlimited_pans: Default::default(),
+            unlimited_lates: Default::default(),
             finding: Finding::default(),
             asking: Asking::default(),
             settings,
@@ -3258,6 +3260,8 @@ mod knob_tests;
 mod lane_key_tests;
 #[cfg(test)]
 mod lane_tests;
+#[cfg(test)]
+mod late_tests;
 #[cfg(test)]
 mod layout_tests;
 #[cfg(test)]

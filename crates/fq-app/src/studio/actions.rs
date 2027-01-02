@@ -1318,10 +1318,13 @@ impl<O: Output> Studio<O> {
         self.tree.focused().is_some_and(|id| fields.contains(&id))
     }
 
-    /// Whether a shortcut for the grid works now. In the tempo or some text, it means that,
+    /// Whether a shortcut for the grid works now. In the tempo, another number or some text, it means that,
     /// even when there is none to copy or paste.
     pub(super) fn grid_has_keys(&mut self, action: ActionId) -> bool {
-        let is_typing = self.is_in_text() || self.tree.focused() == Some(self.ids.tempo);
+        let focused = self.tree.focused();
+        let is_typing = self.is_in_text()
+            || focused == Some(self.ids.tempo)
+            || focused.is_some_and(|id| self.mixer.is_late(id));
         !is_typing
             && (self.notes_have_keys()
                 || self.zooms_song(action)

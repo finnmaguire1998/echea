@@ -60,7 +60,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 
 - Have up to 16 synth and drum tracks, each with its own colour. A new track comes with an empty two-bar clip.
 - Fold a track's row, or make it tall enough to follow the tune in its clips, with the small arrow in the row. Hold Option to do it to every track. The heights are remembered with each song on this Mac, and are not an edit.
-- Rename, duplicate, move up, move down or delete a track. A duplicate has the same instrument, settings, effects, volume, pan and clips.
+- Rename, duplicate, move up, move down or delete a track. A duplicate has the same instrument, settings, effects, volume, pan, early or late setting and clips.
 - Mute a track.
 - Set each track's volume. Double-click the slider to go back to 0 dB.
 - See every sound in the Instruments panel. Click one to put it on the chosen track, or drag it below the tracks to make a new track.
@@ -84,6 +84,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 
 - Balance every track in one place, with a strip for each and one for the whole song.
 - Set each track's volume and how far left or right it is, and mute it. Double-click a volume or pan to put it back.
+- Move a whole track up to 100 ms earlier or later with the number at the bottom of its strip, to make a part feel pushed or laid back. Drag it, type it or use the arrow keys, and double-click for 0. Below 0 is earlier. What you play live is never held back by it.
 - Each strip lists its track's effects. Press a dot to turn one off or on, or a name to open its card. Drag a name to change the order or to move it to another track (Option copies it), and add one with "+". With the keyboard, ⌘ and an arrow moves the chosen name. In a low window the list is one line with a menu.
 - Solo one track or several to hear only those. Solo is for listening: it is not saved or exported.
 - Watch a level meter on each strip. The highest level of the song turns red when it is too loud, until you clear it or press Play.

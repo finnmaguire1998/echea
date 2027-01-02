@@ -519,6 +519,7 @@ impl<O: Output> Studio<O> {
         self.tracks.also.clear();
         self.unlimited_volumes.clear();
         self.unlimited_pans.clear();
+        self.unlimited_lates.clear();
         if self.tracks.chosen == id {
             return;
         }

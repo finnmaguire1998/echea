@@ -84,7 +84,7 @@ fn the_file_can_be_read_and_compared() {
     let text = fs::read_to_string(path.join("project.json")).unwrap();
     let expected = r#"{
   "format": "freequency",
-  "version": 20,
+  "version": 21,
   "song_id": "ID",
   "created": 1798571825,
   "made_from": null,
@@ -717,7 +717,7 @@ fn the_journal_is_written_in_a_form_that_people_can_read() {
     let (id, made_from) = (identity.id, identity.made_from.unwrap());
     let expected = [
         format!(
-            "{{\"journal\":21,\"follows\":\"{follows}\",\"song_id\":\"{id}\",\
+            "{{\"journal\":22,\"follows\":\"{follows}\",\"song_id\":\"{id}\",\
              \"created\":1798571825,\"made_from\":\"{made_from}\"}}\n"
         ),
         "{\"edits\":[{\"remove\":1},{\"tempo\":150.0}]}\n".into(),
@@ -905,8 +905,8 @@ fn a_project_cut_short_still_gives_its_whole_notes() {
 
 #[test]
 fn a_newer_project_is_refused_and_left_alone() {
-    for version in ["21", "999999999999999999999999", "20.5"] {
-        let newer = text().replacen(r#""version": 20"#, &format!(r#""version": {version}"#), 1);
+    for version in ["22", "999999999999999999999999", "21.5"] {
+        let newer = text().replacen(r#""version": 21"#, &format!(r#""version": {version}"#), 1);
         // Even if the rest cannot be understood.
         for text in [newer.clone(), newer.replace("\"notes\": [", "\"notes\": <")] {
             let error = open_text(&text).err().unwrap();
@@ -928,7 +928,7 @@ fn a_newer_journal_is_kept_but_not_used() {
     drop(project);
     let journal = path.join("journal.log");
     let text = fs::read_to_string(&journal).unwrap();
-    fs::write(&journal, text.replacen(":21,", ":22,", 1)).unwrap();
+    fs::write(&journal, text.replacen(":22,", ":23,", 1)).unwrap();
     let opened = Project::open(&path).unwrap();
     assert_eq!(opened.unsaved, None);
     assert!(
@@ -1445,6 +1445,7 @@ fn every_volume_comes_back_exactly() {
                 volume_db: *volume_db,
                 pan: 0.0,
                 muted: false,
+                late: 0,
             };
             (
                 TrackId::new(number),
@@ -2532,6 +2533,7 @@ fn largest_song() -> Song {
         volume_db: -12.345_678,
         pan: -0.123_456_78,
         muted: false,
+        late: 0,
     };
     let mut song = None::<Song>;
     let per_track = Song::MOST_CLIPS / Song::MOST_TRACKS;
@@ -3265,7 +3267,7 @@ fn a_project_from_before_song_ids_still_opens() {
     drop(project);
     let text = fs::read_to_string(path.join("project.json")).unwrap();
     let lines = format!(
-        "\"version\": 20,\n  \"song_id\": \"{}\",\n  \"created\": null,\n  \"made_from\": null,",
+        "\"version\": 21,\n  \"song_id\": \"{}\",\n  \"created\": null,\n  \"made_from\": null,",
         identity.id
     );
     let text = text.replace(",\n        \"zones\": []", "");
@@ -3832,7 +3834,7 @@ fn a_new_instrument_comes_back_from_the_journal() {
     drop(opened);
 
     // The version before had every line but this one, so its journals still open.
-    let older = whole.replacen(r#"{"journal":21,"#, r#"{"journal":10,"#, 1);
+    let older = whole.replacen(r#"{"journal":22,"#, r#"{"journal":10,"#, 1);
     assert_ne!(older, whole);
     fs::write(&journal, older).unwrap();
     let opened = Project::open(&path).unwrap();

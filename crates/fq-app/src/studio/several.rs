@@ -32,7 +32,7 @@ impl Extend {
     }
 }
 
-/// The volumes, or the pans, that the chosen tracks would have if there were no limits. It
+/// The volumes, pans or times that the chosen tracks would have if there were no limits. It
 /// is what keeps the difference between them after one has reached the end.
 pub(super) type Unlimited = BTreeMap<TrackId, f32>;
 
@@ -98,6 +98,7 @@ impl<O: Output> Studio<O> {
         self.tracks.far_end = Some(id);
         self.unlimited_volumes.clear();
         self.unlimited_pans.clear();
+        self.unlimited_lates.clear();
         self.show_song();
         self.say_how_many();
     }
@@ -181,6 +182,25 @@ impl<O: Output> Studio<O> {
             };
         });
         self.unlimited_pans = kept;
+    }
+
+    /// The same for how early or late they are, in tenths of a millisecond.
+    pub(super) fn shift_late(&mut self, id: TrackId, late: i16) {
+        let ids = self.reach(id);
+        let most = f32::from(TrackInfo::MOST_LATE);
+        let mut kept = std::mem::take(&mut self.unlimited_lates);
+        let now = self.song().track(id).map_or(0, |t| t.info().late);
+        let by = f32::from(late) - f32::from(now);
+        self.change_infos(&ids, |other, info| {
+            info.late = if other == id {
+                kept.insert(other, late.into());
+                late
+            } else {
+                // Whole numbers this small are exact.
+                shifted(&mut kept, other, info.late.into(), by, &(-most..=most)) as i16
+            };
+        });
+        self.unlimited_lates = kept;
     }
 
     /// Mutes them all, or none: whatever the pressed one would become.

@@ -33,8 +33,8 @@ const FORMAT: &str = "freequency";
 /// version 12 notes could not move by themselves. In version 13 every clip was heard as it was
 /// played. In version 14 songs had no key. Version 15 had no instruments made of many
 /// recordings. In version 16 no note could be switched off. Version 17 had no sound tracks.
-/// Version 18 had no swing, and version 19 no words.
-const VERSION: u32 = 20;
+/// Version 18 had no swing, version 19 no words, and in version 20 no track was early or late.
+const VERSION: u32 = 21;
 /// Ids stay below this, because every JSON reader keeps such numbers exact.
 pub const LARGEST_ID: u64 = 1 << 53;
 /// A song whose ids have come this far must get new ones before anyone adds to
@@ -156,6 +156,13 @@ pub struct InfoData {
     #[serde(default)]
     pan: f32,
     muted: bool,
+    /// Below 0 is early. Left out if it is 0. It is there from version 21 on.
+    #[serde(default, skip_serializing_if = "is_on_time")]
+    late_tenths_of_ms: i16,
+}
+
+fn is_on_time(late: &i16) -> bool {
+    *late == 0
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -605,6 +612,7 @@ impl InfoData {
             volume_db: info.volume_db,
             pan: info.pan,
             muted: info.muted,
+            late_tenths_of_ms: info.late,
         }
     }
 
@@ -616,6 +624,7 @@ impl InfoData {
             volume_db: self.volume_db,
             pan: self.pan,
             muted: self.muted,
+            late: self.late_tenths_of_ms,
         };
         (self.id < LARGEST_ID).then_some((TrackId::new(self.id), info))
     }
@@ -1627,6 +1636,12 @@ fn read_info(value: &Value, usual: TrackInfo, has_pan: bool) -> (TrackInfo, Vec<
         info.muted = value.get("muted")?.as_bool()?;
         Some(())
     });
+    if let Some(late) = value.get("late_tenths_of_ms") {
+        set("early or late setting", &|info| {
+            info.late = late.as_i64()?.try_into().ok()?;
+            Some(())
+        });
+    }
     (info, bad)
 }
 
@@ -2293,6 +2308,7 @@ impl Reader {
             volume_db: 0.0,
             pan: 0.0,
             muted: false,
+            late: 0,
         };
         // The limits are those of a track.
         let (info, mut bad) = read_info(value, usual, true);

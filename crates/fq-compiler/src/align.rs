@@ -1,5 +1,5 @@
-//! Works out how long sound must wait, so that everything stays in time when an effect
-//! delays its sound.
+//! Works out how long everything must wait: the sound, so that it stays in time when an effect
+//! delays some of it, and the song on each track, so that one can be early or late.
 
 use std::collections::HashMap;
 
@@ -47,6 +47,42 @@ pub(crate) fn waits(graph: &[Stop]) -> Vec<Vec<u32>> {
         inputs.into_iter().map(|leaves| latest - leaves).collect()
     });
     waits.collect()
+}
+
+/// How long the song waits on each track, in samples. A track can only be early if all the others
+/// wait, but that is no reason for live notes to wait too. So this is apart from [`waits`], and
+/// the players hold back the song alone.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Shift {
+    sample_rate: u32,
+    /// How long a track waits that is neither early nor late.
+    pub usual: u32,
+}
+
+impl Shift {
+    /// For tracks that are this late, as in [`TrackInfo::late`](fq_model::TrackInfo::late).
+    pub fn new(tracks: impl Iterator<Item = i16>, sample_rate: u32) -> Self {
+        let on_time = Self {
+            sample_rate,
+            usual: 0,
+        };
+        let earliest = tracks.map(|late| on_time.samples(late)).min();
+        Self {
+            usual: earliest.map_or(0, |samples| samples.min(0).unsigned_abs()),
+            ..on_time
+        }
+    }
+
+    /// How many samples later than usual that is.
+    fn samples(&self, late: i16) -> i32 {
+        const TENTHS_PER_SECOND: f64 = 10_000.0;
+        (f64::from(late) * f64::from(self.sample_rate) / TENTHS_PER_SECOND).round() as i32
+    }
+
+    /// How long a track waits that is this late.
+    pub fn wait(&self, late: i16) -> u32 {
+        self.usual.saturating_add_signed(self.samples(late))
+    }
 }
 
 #[cfg(test)]

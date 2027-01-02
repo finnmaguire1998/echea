@@ -8,6 +8,7 @@ pub mod dealer;
 pub mod device;
 pub mod effect;
 pub mod engine;
+mod late;
 pub mod live;
 pub mod meter;
 pub mod nodes;

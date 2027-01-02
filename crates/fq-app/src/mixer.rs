@@ -26,6 +26,7 @@ use crate::knobs::Target;
 use crate::studio::several::Extend;
 use crate::{
     control, effect_row,
+    late_field::LateField,
     mixer_effects::{self as fx, Chosen, Fx, FxIds},
     shell::{MARGIN, Panel},
     song_area::draw_text,
@@ -53,7 +54,7 @@ const BUTTON: f32 = 32.0;
 const VALUE: f32 = 18.0;
 /// Where the volume and its meter begin.
 const TOP: f32 = NAME + PAN + BUTTONS;
-/// The value, and the peak below it, which only Main has.
+/// The value, and below it the peak of Main, or how early or late a track is.
 const BOTTOM: f32 = 2.0 * VALUE;
 /// Between a volume and its meter.
 const APART: f32 = 4.0;
@@ -63,8 +64,11 @@ const EDGE: f32 = 2.0;
 const LINE: f32 = 1.0;
 /// Pan moves in steps of this many hundredths.
 const PAN_STEP: f64 = 1.0;
+/// In a low strip the volume's value shares its line, and has this much of the left. How
+/// early or late the track is has the rest.
+const SHARED: f32 = 34.0;
 /// How many widgets each strip has.
-const EACH: usize = 7 + fx::WIDGETS;
+const EACH: usize = 8 + fx::WIDGETS;
 /// The least height of a volume for the effects to have lines of their own.
 const LEAST_FADER: f32 = 140.0;
 
@@ -111,6 +115,8 @@ pub enum Request {
     Volume(usize, f32),
     /// From -1 on the left to 1 on the right.
     Pan(usize, f32),
+    /// In tenths of a millisecond, below 0 for earlier.
+    Late(usize, i16),
     MainVolume(f32),
     /// Forget the highest level of the song.
     ClearPeak,
@@ -208,6 +214,8 @@ pub struct StripIds {
     pub mute: WidgetId,
     pub solo: WidgetId,
     pub fader: WidgetId,
+    /// How early or late the track is.
+    pub late: WidgetId,
     pub meter: WidgetId,
     pub effects: FxIds,
 }
@@ -215,7 +223,7 @@ pub struct StripIds {
 impl StripIds {
     fn all(&self) -> impl Iterator<Item = WidgetId> {
         let own = [
-            self.name, self.fold, self.pan, self.mute, self.solo, self.fader, self.meter,
+            self.name, self.fold, self.pan, self.mute, self.solo, self.fader, self.late, self.meter,
         ];
         own.into_iter().chain(self.effects.all())
     }
@@ -270,6 +278,7 @@ impl Mixer {
                     mute: tree.add(strips_area, mute_button(false).width(BUTTON)),
                     solo: tree.add(strips_area, solo_button(false)),
                     fader: tree.add(strips_area, Fader::new("Volume", 0.0)),
+                    late: tree.add(strips_area, LateField::default()),
                     meter: tree.add(strips_area, Meter::default()),
                 }
             })
@@ -439,6 +448,7 @@ impl Mixer {
             *get::<Button>(tree, strip.mute) = mute;
             *get::<Button>(tree, strip.solo) = solo_button(solo.contains(&id));
             get::<Fader>(tree, strip.fader).set_value(info.volume_db.into());
+            get::<LateField>(tree, strip.late).set_value(info.late);
         }
         get::<Fader>(tree, self.main.fader).set_value(song.main_volume_db().into());
         let pads = self.show_pads(tree, song, solo_pads);
@@ -614,6 +624,9 @@ impl Mixer {
                 Some(Request::Pan(place, (pan / 100.0) as f32))
             }
             Action::Submitted if id == strip.pan => Some(Request::Pan(place, 0.0)),
+            Action::ValueChanged(tenths) if id == strip.late => {
+                Some(Request::Late(place, tenths as i16))
+            }
             _ => None,
         }
     }
@@ -683,6 +696,11 @@ impl Mixer {
     fn strip_of(&self, id: WidgetId) -> Option<(usize, &StripIds)> {
         let mut strips = self.strips.iter().enumerate();
         strips.find(|(_, strip)| strip.all().any(|other| other == id))
+    }
+
+    /// Whether this is how early or late a track is, which can be typed.
+    pub fn is_late(&self, id: WidgetId) -> bool {
+        self.strips.iter().any(|strip| strip.late == id)
     }
 
     /// Whether Tab passes this by, because it belongs to a track that is not chosen.
@@ -1058,7 +1076,18 @@ impl Widget for Strips {
             if x + STRIP <= 0.0 || x >= max.w {
                 continue;
             }
-            let [name, fold, ref effects @ .., pan, mute, solo, fader, meter] = *strip else {
+            let [
+                name,
+                fold,
+                ref effects @ ..,
+                pan,
+                mute,
+                solo,
+                fader,
+                late,
+                meter,
+            ] = *strip
+            else {
                 continue;
             };
             let count = self.effects.get(place).copied().unwrap_or(0);
@@ -1101,6 +1130,11 @@ impl Widget for Strips {
             put(solo, second, top, BUTTON, look::CONTROL_HEIGHT);
             let left = (STRIP - PAIR) / 2.0;
             put(fader, left, rows.top, fader::WIDTH, height);
+            if rows.listed {
+                put(late, 8.0, max.h - VALUE, STRIP - 16.0, VALUE);
+            } else {
+                put(late, SHARED, max.h - VALUE, STRIP - SHARED, VALUE);
+            }
             put(
                 meter,
                 left + fader::WIDTH + APART,
@@ -1224,7 +1258,8 @@ impl Widget for Strips {
             let x = left(place);
             // A value that is partly out of sight would be cut in two.
             if x >= area.x && x + STRIP <= area.x + area.w {
-                let below = Rect::new(x, area.y + area.h - bottom, STRIP, VALUE);
+                let width = if self.listed { STRIP } else { SHARED };
+                let below = Rect::new(x, area.y + area.h - bottom, width, VALUE);
                 centred(scene, value, below, theme.text());
             }
         }

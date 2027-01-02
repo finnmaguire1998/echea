@@ -5,7 +5,7 @@ use fq_model::{PadId, PadInfo, TrackInfo};
 
 use super::*;
 use crate::{
-    control,
+    control, late_field,
     mixer::{PadAsked, Request},
     track_list::{Request as Asked, short_name},
 };
@@ -40,6 +40,7 @@ impl<O: Output> Studio<O> {
                 self.change_tracks(Asked::Volume(place, volume_db), Some(event), text);
             }
             Request::Pan(place, pan) => self.set_pan(place, pan),
+            Request::Late(place, late) => self.set_late(place, late),
             Request::MainVolume(volume_db) => self.set_main_volume(volume_db),
             Request::ClearPeak => {
                 self.mixer.clear_peak(&mut self.tree);
@@ -175,6 +176,20 @@ impl<O: Output> Studio<O> {
         self.tracks.volume_changed();
         let track = self.song().track(id);
         let said = track.map(|track| pan_text(track.info()));
+        self.note_message = said.map(|said| format!("{said}{}", self.and_more(id)));
+    }
+
+    /// Makes a track sound earlier or later, in tenths of a millisecond.
+    pub(super) fn set_late(&mut self, place: usize, late: i16) {
+        let Some(id) = self.track_at(place) else {
+            return;
+        };
+        self.shift_late(id, late);
+        let track = self.song().track(id);
+        let said = track.map(|track| {
+            let info = track.info();
+            format!("{}: {}", short_name(info), late_field::said(info.late))
+        });
         self.note_message = said.map(|said| format!("{said}{}", self.and_more(id)));
     }
 

@@ -380,7 +380,7 @@ pub fn ring(scene: &mut Scene, theme: Theme, rect: Rect, radius: f32) {
 pub const RING_REACH: f32 = 2.0 * RING;
 
 /// Somewhere to type or choose.
-pub(crate) fn field(scene: &mut Scene, theme: Theme, rect: Rect, focused: bool) {
+pub fn field(scene: &mut Scene, theme: Theme, rect: Rect, focused: bool) {
     scene.push(Primitive::Quad {
         rect,
         radius: RADIUS,

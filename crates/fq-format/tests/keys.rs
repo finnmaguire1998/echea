@@ -75,7 +75,7 @@ fn keys_come_back_from_the_journal() {
 fn a_file_without_keys_has_none() {
     let text = text_of(&Song::default());
     assert!(!text.contains("\"key"), "{text}");
-    let older = text.replacen("\"version\": 20", "\"version\": 14", 1);
+    let older = text.replacen("\"version\": 21", "\"version\": 14", 1);
     assert_ne!(older, text);
     let opened = open_text(&older).unwrap();
     assert_eq!(opened.problems, [""; 0]);

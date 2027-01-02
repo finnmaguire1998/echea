@@ -35,6 +35,10 @@ pub struct TrackInfo {
     /// From -1, which is left, to 1, which is right. 0 leaves the sound as it is.
     pub pan: f32,
     pub muted: bool,
+    /// How much later than the other tracks it is heard, in tenths of a millisecond, up to
+    /// [`MOST_LATE`](Self::MOST_LATE) either way. Below 0 is earlier. Its notes stay as they
+    /// are written.
+    pub late: i16,
 }
 
 /// This volume in decibels, if a track or the song may have it.
@@ -51,6 +55,8 @@ impl TrackInfo {
     /// This and below is silence.
     pub const SILENT_DB: f32 = -60.0;
     pub const LOUDEST_DB: f32 = 6.0;
+    /// 100 ms.
+    pub const MOST_LATE: i16 = 1_000;
 
     /// What the first track of a song is like.
     pub(crate) fn first() -> Self {
@@ -60,6 +66,7 @@ impl TrackInfo {
             volume_db: 0.0,
             pan: 0.0,
             muted: false,
+            late: 0,
         }
     }
 
@@ -70,6 +77,7 @@ impl TrackInfo {
             && name.chars().count() <= Self::MOST_NAME
             && !name.chars().any(char::is_control)
             && self.color < Self::COLORS
+            && (-Self::MOST_LATE..=Self::MOST_LATE).contains(&self.late)
             // This also refuses what is not a number.
             && (-1.0..=1.0).contains(&self.pan);
         if !good {

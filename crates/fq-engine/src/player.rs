@@ -9,11 +9,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 
 use crate::conductor::{Beat, ConductorControls, Course, Span};
-use crate::cue::{Cue, Cueing, Due, Now};
+use crate::cue::{Cue, Cueing, Due};
 use crate::device::{
     Device, DeviceDescriptor, DeviceEvent, EventBuffer, NoteControl, NoteKey, ParameterId,
     ProcessConfig, ProcessContext, TimedEvent, Transport,
 };
+use crate::late::{Late, Moment, Speed, Step, most_wait};
 use crate::live::{LIVE_QUEUE, LiveReceiver};
 use crate::meter::{Peak, Tap};
 use crate::nodes::check_sample_rate;
@@ -696,6 +697,10 @@ pub struct PlayerControls {
     /// Of the note device.
     note_descriptor: Option<Arc<DeviceDescriptor>>,
     latency: u32,
+    /// See [`waits`].
+    waits: Arc<AtomicU64>,
+    /// The longest wait.
+    most_wait: u32,
     /// The sound of the device.
     level: Arc<Tap>,
     /// Whether the last cue has started.
@@ -704,6 +709,12 @@ pub struct PlayerControls {
     phrase: Option<SentPhrase>,
     /// See [`phrase::news`].
     phrase_news: Arc<AtomicU64>,
+}
+
+/// Two waits in one number, so that the player always reads them together: its own, and then
+/// that of the song. See [`PlayerControls::set_waits`].
+fn waits(own: u32, song: u32) -> u64 {
+    u64::from(song) << 32 | u64::from(own)
 }
 
 /// What a player was told about a phrase.
@@ -725,6 +736,19 @@ impl PlayerControls {
     /// The highest level of the device since the last call, while watched. Never busy.
     pub fn take_peak(&self) -> Peak {
         self.level.take()
+    }
+
+    /// Holds back everything that the song does here by `own` samples: notes, wheels, clicks,
+    /// cues, and the time that the device and the effects are told. Live notes, previews and
+    /// phrases never wait. `song` is how late a track is heard that is neither early nor late.
+    /// What is played live is reported with the place that was heard then. Never busy.
+    ///
+    /// From the next block on. Notes that sound already go on, so this never clicks. The
+    /// longest wait is 0.2 seconds, and a longer one counts as this.
+    pub fn set_waits(&self, own: u32, song: u32) {
+        let [own, song] = [own, song].map(|wait| wait.min(self.most_wait));
+        // Relaxed: this value stands alone.
+        self.waits.store(waits(own, song), Ordering::Relaxed);
     }
 
     /// Changes the notes, the movements, the end, the loop or the tempo. While playing, the
@@ -1074,6 +1098,13 @@ pub struct Player {
     song_time: Arc<SongTime>,
     /// The sound of the device.
     level: Arc<Tap>,
+    /// See [`waits`].
+    waits: Arc<AtomicU64>,
+    /// How many samples the song waits here, in this block.
+    wait: u32,
+    /// How many samples late the rest of the song is heard.
+    song_wait: u32,
+    late: Late,
 }
 
 /// A live note that sounds.
@@ -1227,6 +1258,7 @@ impl Player {
         let level = Arc::new(Tap::default());
         let cue_started = Arc::new(AtomicBool::new(false));
         let phrase_news = Arc::new(AtomicU64::new(0));
+        let waits = Arc::new(AtomicU64::new(0));
         let controls = PlayerControls {
             messages: messages_in,
             beat: beat.clone(),
@@ -1237,6 +1269,8 @@ impl Player {
             descriptor: device.descriptor(),
             note_descriptor,
             latency: device.latency_samples(),
+            waits: Arc::clone(&waits),
+            most_wait: most_wait(sample_rate),
             level: Arc::clone(&level),
             cue_started: Arc::clone(&cue_started),
             phrase: None,
@@ -1244,6 +1278,10 @@ impl Player {
         };
         let player = Player {
             level,
+            waits,
+            wait: 0,
+            song_wait: 0,
+            late: Late::new(sample_rate, max_frames),
             cue: None,
             cue_started,
             phrase: None,
@@ -1365,7 +1403,7 @@ impl Player {
                 }
                 Message::Cue(cue) => {
                     self.end_cue(rest);
-                    self.cue = Some(Cueing::new(cue, self.now()));
+                    self.cue = Some(Cueing::new(cue, self.heard().now()));
                 }
                 Message::Parameter { id, value } => {
                     self.add(DeviceEvent::SetParameter { id, value }, rest);
@@ -1490,7 +1528,7 @@ impl Player {
     /// Reports where the song is, if it is playing.
     fn report_stopped(&mut self) {
         if let Some(clock) = &mut self.clock {
-            let place = clock.place(self.pattern.as_deref(), 0.0);
+            let place = clock.place(self.pattern.as_deref(), -f64::from(self.song_wait));
             // The recorder copes without this news if nobody has read the rest.
             let _ = self.played.push(Played::Stopped { place });
         }
@@ -1561,6 +1599,8 @@ impl Player {
             nanos as f64 * self.sample_rate / 1e9
         };
         let pattern = self.pattern.as_deref();
+        // What was heard then had left the song a little earlier.
+        let samples = samples - f64::from(self.song_wait);
         let place = self.clock.as_mut().map(|c| c.place(pattern, samples));
         // The recorder copes without this news if nobody has read the rest.
         let _ = self.played.push(Played::Note { note, place });
@@ -1615,9 +1655,44 @@ impl Player {
         }
     }
 
+    /// Does something that the pattern does, once it has waited as long as the song does here.
+    fn later(&mut self, step: Step, rest: &mut Rest<'_>) {
+        if self.wait == 0 {
+            // Nothing else waits, so this keeps its place.
+            self.take(step, rest);
+            return;
+        }
+        while let Some(oldest) = self.late.take_if_full() {
+            self.take(oldest, rest);
+        }
+        self.late.add(step);
+    }
+
+    /// Does everything that has waited long enough.
+    fn take_due(&mut self, rest: &mut Rest<'_>) {
+        while let Some(step) = self.late.take_due(self.wait) {
+            self.take(step, rest);
+        }
+    }
+
+    fn take(&mut self, step: Step, rest: &mut Rest<'_>) {
+        match step {
+            // Its end comes too, and is ignored.
+            Step::Key(DeviceEvent::NoteOn { pitch, .. }) if self.rubbed() & bit(pitch) != 0 => {}
+            Step::Key(event) => self.add_key(event, rest),
+            Step::Direct(event) => self.add(event, rest),
+            Step::Move(movement) => self.take_wheel(movement, rest),
+            Step::Cut => {
+                if self.notes.as_ref().is_some_and(NoteStage::is_on) {
+                    self.tell_notes(DeviceEvent::Cut, rest);
+                }
+            }
+        }
+    }
+
     /// Does what the pattern does with a wheel. The device is told if nobody holds that wheel
     /// away from rest, and only if it changes.
-    fn move_wheel(&mut self, movement: Movement, rest: &mut Rest<'_>) {
+    fn take_wheel(&mut self, movement: Movement, rest: &mut Rest<'_>) {
         let before = self.wheels;
         self.wheels.set(movement);
         let is_free = match movement {
@@ -1634,8 +1709,8 @@ impl Player {
     }
 
     fn move_wheels(&mut self, to: Wheels, rest: &mut Rest<'_>) {
-        self.move_wheel(Movement::Bend(to.bend), rest);
-        self.move_wheel(Movement::Wheel(to.wheel), rest);
+        self.later(Step::Move(Movement::Bend(to.bend)), rest);
+        self.later(Step::Move(Movement::Wheel(to.wheel)), rest);
     }
 
     /// Puts both wheels where the pattern has them at the place of the clock.
@@ -1776,7 +1851,7 @@ impl Player {
         // This never uses the heap.
         ends.sort_unstable_by_key(|(order, _)| *order);
         for (_, key) in ends {
-            self.add_key(DeviceEvent::NoteOff { key: *key }, rest);
+            self.later(Step::Key(DeviceEvent::NoteOff { key: *key }), rest);
         }
     }
 
@@ -1787,8 +1862,7 @@ impl Player {
         key
     }
 
-    /// Starts a note of the pattern or a live one, which the note device can change. Returns
-    /// the key that ends it, with [`add_key`](Self::add_key).
+    /// Starts a live note, which the note device can change. Returns the key that ends it, with [`add_key`](Self::add_key).
     fn start_key(&mut self, pitch: u8, velocity: u8, rest: &mut Rest<'_>) -> NoteKey {
         let (key, event) = self.new_note(pitch, velocity);
         self.add_key(event, rest);
@@ -1840,11 +1914,10 @@ impl Player {
         notes.is_some_and(|notes| give(notes, rest.done).unwrap_or(false))
     }
 
-    /// Ends every note that the note device plays. It forgets the keys that are down.
+    /// Ends every note that the note device plays, where the pattern stops. It forgets the keys
+    /// that are down.
     fn cut_notes(&mut self, rest: &mut Rest<'_>) {
-        if self.notes.as_ref().is_some_and(NoteStage::is_on) {
-            self.tell_notes(DeviceEvent::Cut, rest);
-        }
+        self.later(Step::Cut, rest);
     }
 
     /// Switches the note device. Once it is on, it plays the keys that are down. Once it is off,
@@ -1854,7 +1927,7 @@ impl Player {
             return;
         };
         if !on {
-            self.cut_notes(rest);
+            self.take(Step::Cut, rest);
             if let Some(notes) = &mut self.notes {
                 notes.set_on(false);
             }
@@ -1885,10 +1958,12 @@ impl Player {
     fn hold(&mut self, pitch: u8, velocity: u8, rest: &mut Rest<'_>) {
         // Only if `play_from` was given what sounds in another pattern. It must not stick.
         self.release(self.held & bit(pitch), rest);
-        if self.rubbed() & bit(pitch) != 0 {
+        // If the song waits here, what counts is which keys are down once this is heard.
+        if self.wait == 0 && self.rubbed() & bit(pitch) != 0 {
             return;
         }
-        let key = self.start_key(pitch, velocity, rest);
+        let (key, event) = self.new_note(pitch, velocity);
+        self.later(Step::Key(event), rest);
         self.held |= bit(pitch);
         for slid in &mut self.slid {
             *slid &= !bit(pitch);
@@ -1921,7 +1996,7 @@ impl Player {
             if let Some(slid) = self.slid.get_mut(slide.control as usize) {
                 *slid |= bit;
             }
-            self.add(event, rest);
+            self.later(Step::Direct(event), rest);
         }
     }
 
@@ -1956,7 +2031,7 @@ impl Player {
                         to: 0.0,
                         samples: 0.0,
                     };
-                    self.add(event, rest);
+                    self.later(Step::Direct(event), rest);
                 }
             }
         }
@@ -2009,17 +2084,6 @@ impl Player {
         wait
     }
 
-    /// What a cue needs to know, or `None` without a pattern.
-    fn now(&self) -> Option<Now<'_>> {
-        let pattern = self.pattern.as_deref()?;
-        Some(Now {
-            course: self.clock.as_ref().map(|clock| &clock.course),
-            span: &pattern.span,
-            samples_per_tick: pattern.samples_per_tick,
-            ticks_per_quarter: pattern.ticks_per_quarter,
-        })
-    }
-
     /// Drops the cue, which frees nothing, and ends its note.
     fn end_cue(&mut self, rest: &mut Rest<'_>) {
         if let Some(key) = self.cue.take().and_then(|cue| cue.key) {
@@ -2031,7 +2095,7 @@ impl Player {
     /// Returns how many samples there are until it is due again, which is never 0.
     fn play_cue(&mut self, rest: &mut Rest<'_>) -> Option<usize> {
         let mut cue = self.cue.take()?;
-        let (ticks, speed) = match cue.due(self.now()) {
+        let (ticks, speed) = match cue.due(self.heard().now()) {
             Due::Nothing(wait) => {
                 self.cue = Some(cue);
                 return wait;
@@ -2047,7 +2111,7 @@ impl Player {
         // Relaxed: this value stands alone.
         self.cue_started.store(true, Ordering::Relaxed);
         cue.repeats()?;
-        let wait = match cue.due(self.now()) {
+        let wait = match cue.due(self.heard().now()) {
             Due::Nothing(wait) => wait,
             // It lasts less than a sample, which no real one does.
             Due::Start { .. } | Due::Over => None,
@@ -2132,8 +2196,9 @@ impl Player {
                 let is_high = tick.checked_rem_euclid(clicks.high_every) == Some(0);
                 let pitch = if is_high { clicks.high } else { clicks.low };
                 *tick = tick.saturating_add(clicks.every);
-                let key = self.start_note(pitch, CLICK_VELOCITY, rest);
-                self.add(DeviceEvent::NoteOff { key }, rest);
+                let (key, click) = self.new_note(pitch, CLICK_VELOCITY);
+                self.later(Step::Direct(click), rest);
+                self.later(Step::Direct(DeviceEvent::NoteOff { key }), rest);
                 continue;
             }
             let edge = clock.course.edge(&pattern.span);
@@ -2149,7 +2214,7 @@ impl Player {
                     What::Start { pitch, velocity } => self.hold(pitch, velocity, rest),
                     // The start may have been before playback began.
                     What::End { pitch } => self.release(self.held & bit(pitch), rest),
-                    What::Move(movement) => self.move_wheel(movement, rest),
+                    What::Move(movement) => self.later(Step::Move(movement), rest),
                     What::Slide(place) => {
                         // If the next one starts on this sample too, only that is heard.
                         let next = pattern.slides.after(place);
@@ -2177,9 +2242,12 @@ impl Player {
         }
     }
 
-    /// How many samples there are until the song starts, jumps back or stops, if it is playing.
-    /// This is never 0 once everything due has been played.
+    /// How many samples there are until what the device plays starts, jumps back or stops, if it
+    /// is playing. This is never 0 once everything due has been played.
     fn edge(&self) -> Option<usize> {
+        if self.wait > 0 {
+            return self.late.next_change(self.wait);
+        }
         let (clock, pattern) = (self.clock.as_ref()?, self.pattern.as_ref()?);
         if self.count.is_some() {
             return Some(clock.course.count_left());
@@ -2207,8 +2275,7 @@ impl Player {
     /// None of them may be later. `frames` is at most `rest.done`.
     fn render(&mut self, frames: usize, rest: &mut Rest<'_>) {
         self.sent.clear();
-        let transport = self.transport(rest.done);
-        let exact = self.exact_position(rest.done);
+        let (transport, exact) = self.time(rest.done);
         let mut part = rest.output.take(frames);
         let mut events = self.events.events();
         if let Some(notes) = &mut self.notes {
@@ -2231,35 +2298,43 @@ impl Player {
         rest.done = rest.done.saturating_sub(frames);
     }
 
-    /// The time this many samples ago. The song must not have jumped or stopped since,
-    /// and no message may have been read.
-    fn transport(&self, ago: usize) -> Transport {
-        let bpm = self.pattern.as_ref().map_or(USUAL_BPM, |pattern| {
-            let quarter = pattern.samples_per_tick * pattern.ticks_per_quarter as f64;
-            self.sample_rate * 60.0 / quarter
-        });
-        // The time stands still without a pattern.
-        let playing = self.clock.as_ref().filter(|_| self.count.is_none());
-        let position = playing.and_then(|clock| match &self.pattern {
-            Some(pattern) => {
-                let ticks = clock.course.heard(ago, &pattern.span)?;
-                Some(ticks / pattern.ticks_per_quarter as f64)
-            }
-            None => Some(0.0),
-        });
-        Transport {
-            playing: position.is_some(),
-            bpm,
-            position: position.unwrap_or(0.0),
+    /// Where the song is now.
+    fn moment(&self) -> Moment {
+        Moment {
+            course: self.clock.as_ref().map(|clock| clock.course),
+            counting: self.count.is_some(),
+            speed: self.pattern.as_ref().map(|pattern| Speed {
+                span: pattern.span,
+                samples_per_tick: pattern.samples_per_tick,
+                ticks_per_quarter: pattern.ticks_per_quarter,
+            }),
         }
     }
 
-    /// The position this many samples ago, for the note device. Just after a jump, it can be a
-    /// little before the start of the part that repeats. Otherwise, notes would depend on where
-    /// the blocks begin.
-    fn exact_position(&self, ago: usize) -> Option<f64> {
-        let (clock, pattern) = (self.clock.as_ref()?, self.pattern.as_ref()?);
-        Some(clock.course.tick_ago(ago) / pattern.ticks_per_quarter as f64)
+    /// Where the song is that the device plays now.
+    fn heard(&self) -> Moment {
+        match self.wait {
+            0 => self.moment(),
+            wait => self.late.before(wait.into()),
+        }
+    }
+
+    /// The time for the device this many samples ago, and the position for the note device. What
+    /// it plays must not have jumped or stopped since, and no message may have been read.
+    fn time(&self, ago: usize) -> (Transport, Option<f64>) {
+        let (moment, ago) = match self.wait {
+            0 => (self.moment(), ago),
+            wait => {
+                let samples = u64::from(wait).saturating_add(ago as u64);
+                (self.late.before(samples), 0)
+            }
+        };
+        let transport = moment.transport(ago, self.sample_rate, USUAL_BPM);
+        (transport, moment.exact_position(ago))
+    }
+
+    fn transport(&self, ago: usize) -> Transport {
+        self.time(ago).0
     }
 
     fn publish_position(&self) {
@@ -2278,9 +2353,16 @@ impl Node for Player {
         let mut rest = Rest { output, done: 0 };
         let block = rest.output.len();
         self.queue_left = LIVE_QUEUE;
+        // Relaxed: this value stands alone.
+        let waits = self.waits.load(Ordering::Relaxed);
+        // The cut leaves the last 32 bits.
+        (self.wait, self.song_wait) = (waits as u32, (waits >> 32) as u32);
+        // If the wait is shorter now, much of this can be due. It comes before anything new.
+        self.take_due(&mut rest);
         // Messages go first. A note played just after Play then finds the song playing.
         self.read_messages(&mut rest);
         self.read_queue(&mut rest);
+        self.late.follow(self.moment());
         self.song_time.begin(self.transport(0));
         // The last block may have ended where the song starts, jumps back or stops.
         let mut at_edge = self.edge() == Some(0);
@@ -2288,8 +2370,11 @@ impl Node for Player {
             if self.preview.as_ref().is_some_and(|p| p.samples_left == 0) {
                 self.end_preview(&mut rest);
             }
+            self.take_due(&mut rest);
             // Move on to the next change.
             let next_event = self.play_due_events(&mut rest).unwrap_or(usize::MAX);
+            let next_event = next_event.min(self.late.next_step(self.wait).unwrap_or(usize::MAX));
+            self.late.follow(self.moment());
             let next_cue = self.play_cue(&mut rest).unwrap_or(usize::MAX);
             let next_phrase = self.play_phrase(&mut rest).unwrap_or(usize::MAX);
             if std::mem::take(&mut at_edge) {
@@ -2306,6 +2391,7 @@ impl Node for Player {
             let frames = left.min(next_event).min(next_cue).min(next_phrase);
             let frames = frames.min(preview_end).min(edge);
             rest.done += frames;
+            self.late.advance(frames);
             if let Some(preview) = &mut self.preview {
                 preview.samples_left = preview.samples_left.saturating_sub(frames);
             }
@@ -5818,5 +5904,214 @@ mod tests {
             let calls = heap_calls(|| player.process(&[], StereoMut { left, right }));
             assert_eq!(calls, 0);
         }
+    }
+
+    /// The time on each sample: whether the song plays, its tempo and the position.
+    fn times(calls: &[Call]) -> Vec<(bool, f64, f64)> {
+        let each = calls.iter().flat_map(|call| {
+            let Transport {
+                playing,
+                bpm,
+                position,
+            } = call.transport;
+            let step = if playing { bpm / 60.0 / RATE } else { 0.0 };
+            (0..call.frames).map(move |i| (playing, bpm, position + i as f64 * step))
+        });
+        each.collect()
+    }
+
+    #[test]
+    fn a_song_that_waits_does_all_the_same_on_exactly_later_samples() {
+        let mut random = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut below = |limit: u64| {
+            random ^= random << 13;
+            random ^= random >> 7;
+            random ^= random << 17;
+            random % limit
+        };
+        let mut heard = 0;
+        for wait in [1, 30, 480, 4_800, 9_600] {
+            let mut plain = Recording::new(Vec::new());
+            let mut late = Recording::new(Vec::new());
+            late.controls.set_waits(wait, 0);
+            // Without a pattern, the time would stand still.
+            for recording in [&mut plain, &mut late] {
+                recording.controls.set_pattern(pattern(&[], 3_000)).unwrap();
+            }
+            for _ in 0..600 {
+                let action = below(12);
+                let notes: Vec<_> = (0..3)
+                    .map(|i| note(30 + below(4) as u8, i * 1_000, 1 + below(1_000) as i64))
+                    .collect();
+                let speed = SAMPLES_PER_TICK * (1.0 + below(3) as f64);
+                let (bend, from) = (below(8_000) as i16, below(300_000) as i64);
+                for recording in [&mut plain, &mut late] {
+                    let controls = &mut recording.controls;
+                    let sounding = Sounding::default();
+                    match action {
+                        0 | 1 => controls.play_from(from, sounding).unwrap(),
+                        2 => controls.stop().unwrap(),
+                        3 => {
+                            let clicks = Clicks {
+                                every: 20_000,
+                                high_every: 80_000,
+                                high: 90,
+                                low: 80,
+                            };
+                            let sent = controls.count_in(from, sounding, 50_000, Some(clicks));
+                            sent.unwrap();
+                        }
+                        4..=6 => {
+                            let moves = [(0, bend), (150_000, 0)].map(|(tick, bend)| PatternMove {
+                                tick,
+                                movement: Movement::Bend(bend),
+                            });
+                            let new = timed_pattern(&notes, 300_000, speed);
+                            controls
+                                .set_pattern(new.with_moves(&moves).unwrap())
+                                .unwrap();
+                        }
+                        _ => {}
+                    }
+                }
+                let frames = 1 + below(900) as usize;
+                plain.block(frames);
+                late.block(frames);
+            }
+            plain.controls.stop().unwrap();
+            late.controls.stop().unwrap();
+            for _ in 0..4 {
+                plain.block(MAX_FRAMES);
+                late.block(MAX_FRAMES);
+            }
+            let moved = plain.events().into_iter();
+            let moved: Vec<_> = moved.map(|(at, e)| (at + wait as usize, e)).collect();
+            assert!(late.events() == moved, "{wait} samples late");
+            heard += moved.len();
+
+            let plain = times(&plain.calls.lock().unwrap());
+            let late = times(&late.calls.lock().unwrap());
+            assert!(late[..wait as usize].iter().all(|(playing, ..)| !playing));
+            for (at, (late, plain)) in late[wait as usize..].iter().zip(&plain).enumerate() {
+                let same = (late.0, late.1) == (plain.0, plain.1);
+                // Where a call begins just after a jump, its time is rounded by half a sample.
+                let rounding = 0.51 * plain.1 / 60.0 / RATE;
+                let apart = (late.2 - plain.2).abs();
+                assert!(same && apart < rounding, "{at}: {late:?} {plain:?}");
+            }
+        }
+        assert!(heard > 2_000, "{heard}");
+    }
+
+    #[test]
+    fn a_live_note_never_waits_with_the_song() {
+        let mut recording = Recording::playing(pattern(&[note(40, 10, 50)], 1_000));
+        recording.controls.set_waits(300, 300);
+        recording.act(&[(1, start(60)), (1, LiveAction::End)]);
+        recording.controls.preview(70, 100).unwrap();
+        for _ in 0..8 {
+            recording.block(64);
+        }
+        let notes: Vec<_> = recording.notes().iter().map(|n| (n.0, n.1)).collect();
+        assert_eq!(notes, [(60, 0), (70, 128), (40, 310)]);
+    }
+
+    #[test]
+    fn a_live_note_is_placed_where_the_song_was_heard() {
+        // The track itself is earlier or later than the song, which does not matter.
+        for own in [0, 100, 500] {
+            let mut recording = Recording::playing(pattern(&[], 1_000));
+            recording.controls.set_waits(own, 300);
+            for _ in 0..10 {
+                recording.block(64);
+            }
+            recording.act(&[(1, start(60))]);
+            let played = everything_played(&mut recording.controls);
+            let [Played::Note { place, .. }] = played[..] else {
+                panic!("{played:?}");
+            };
+            assert_eq!(place.unwrap().tick, (640 - 300) * TICKS);
+        }
+    }
+
+    #[test]
+    fn rubbing_out_silences_what_is_heard_while_the_key_is_down() {
+        let notes = [note(38, 10, 10), note(38, 100, 10), note(38, 200, 10)];
+        let mut recording = Recording::playing(pattern(&notes, 1_000));
+        recording.controls.set_waits(300, 300);
+        recording.controls.set_rubbing(true).unwrap();
+        for _ in 0..5 {
+            recording.block(64);
+        }
+        // From 320 to 448. The notes are heard at 310, 400 and 500.
+        recording.act(&[(1, start(38))]);
+        recording.block(64);
+        recording.act(&[(1, LiveAction::End)]);
+        for _ in 0..4 {
+            recording.block(64);
+        }
+        let started = recording.events().into_iter();
+        let started = started.filter(|(_, event)| matches!(event, DeviceEvent::NoteOn { .. }));
+        let started: Vec<_> = started.map(|(at, _)| at).collect();
+        assert_eq!(started, [310, 500]);
+    }
+
+    #[test]
+    fn a_wait_that_changes_leaves_no_note_stuck_and_never_clicks() {
+        let mut random = 0x2545_F491_4F6C_DD1D_u64;
+        let mut below = |limit: u64| {
+            random ^= random << 13;
+            random ^= random >> 7;
+            random ^= random << 17;
+            random % limit
+        };
+        let (mut player, mut controls) = synth_player();
+        let mut out = Vec::new();
+        for round in 0..3_000 {
+            match below(12) {
+                0 => controls.play_from(0, Sounding::default()).unwrap(),
+                1 => controls.stop().unwrap(),
+                2 | 3 => {
+                    let notes: Vec<_> = (0..3)
+                        .map(|i| note(30 + below(4) as u8, i * 1_000, 1 + below(1_000) as i64))
+                        .collect();
+                    controls.set_pattern(pattern(&notes, 3_000)).unwrap();
+                }
+                4 => controls.play_live(live(round, 0, start(35))).unwrap(),
+                5 => controls.end_live(0..=u64::MAX, 0).unwrap(),
+                6..=9 => controls.set_waits([0, below(9_600) as u32][below(2) as usize], 0),
+                _ => {}
+            }
+            out.extend(run(&mut player, 1 + below(700) as usize, 128));
+        }
+        assert!(peak(&out) > 0.05);
+        let steps = out.windows(2).map(|w| (w[1] - w[0]).abs());
+        let step = steps.fold(0.0, f32::max);
+        // The same limit as without any wait.
+        assert!(step < 0.02, "a jump of {step}");
+        controls.stop().unwrap();
+        controls.end_live(0..=u64::MAX, 0).unwrap();
+        run(&mut player, 30_000, 128);
+        assert_eq!(peak(&run(&mut player, 5_000, 128)), 0.0);
+    }
+
+    #[test]
+    fn more_than_can_wait_loses_nothing() {
+        let steps = crate::late::STEPS as i64;
+        let notes: Vec<_> = (0..steps)
+            .map(|i| note((i % 100) as u8, i * 2, 1))
+            .collect();
+        let mut recording = Recording::playing(pattern(&notes, 3_000));
+        recording.controls.set_waits(9_600, 0);
+        for _ in 0..200 {
+            recording.block(64);
+        }
+        recording.controls.stop().unwrap();
+        for _ in 0..200 {
+            recording.block(64);
+        }
+        let notes = recording.notes();
+        assert!(notes.len() > steps as usize);
+        assert!(notes.iter().all(|(_, _, end)| end.is_some()));
     }
 }

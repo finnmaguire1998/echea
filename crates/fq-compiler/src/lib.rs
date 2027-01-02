@@ -130,7 +130,8 @@ pub type Sides = (Vec<f32>, Vec<f32>);
 ///
 /// `carry_on` gets the share that is done, from 0 to 1, at least once for every 4,096 samples.
 /// If it returns false, this stops and returns `None`. The song starts with the first sample,
-/// even if its effects delay the sound.
+/// even if its effects delay the sound. Only if an early track is heard before the song would
+/// start, the file starts that much sooner, so that nothing is cut off.
 ///
 /// # Panics
 ///
@@ -180,6 +181,7 @@ fn export(
     // Everything comes out of the engine this much later. All the times below are the
     // engine's, and the start is left out at the end.
     let late = band.latency_samples() as usize;
+    let early = band.early_samples() as usize;
     // Swing can take the last notes a little past where they are written.
     let ticks = (song.swing().heard(song.end()) - first) as f64;
     // The players round in the same way.
@@ -230,8 +232,7 @@ fn export(
                 // Nothing came, so the wait for it is not part of the sound.
                 left.truncate(i + 1 - gap);
                 right.truncate(i + 1 - gap);
-                left.drain(..late);
-                right.drain(..late);
+                drop_start(&mut left, &mut right, late, early);
                 // What is left is too quiet to hear, but must not end with a step.
                 fade_out(&mut left, rate / 100);
                 fade_out(&mut right, rate / 100);
@@ -239,11 +240,24 @@ fn export(
             }
         }
     }
-    left.drain(..late);
-    right.drain(..late);
+    drop_start(&mut left, &mut right, late, early);
     fade_out(&mut left, rate);
     fade_out(&mut right, rate);
     Ok(Some((left, right)))
+}
+
+/// Leaves out what came before the song, which is this late. If an early track is heard there,
+/// that stays, and so does all the time by which a track can be early.
+fn drop_start(left: &mut Vec<f32>, right: &mut Vec<f32>, late: usize, early: usize) {
+    let start = late.saturating_sub(early);
+    let sounds = |side: &[f32]| side.iter().take(late).skip(start).any(|s| *s != 0.0);
+    let start = if sounds(left) || sounds(right) {
+        start
+    } else {
+        late
+    };
+    left.drain(..start.min(left.len()));
+    right.drain(..start.min(right.len()));
 }
 
 /// Fades the last samples in a straight line. The very last one becomes 0.

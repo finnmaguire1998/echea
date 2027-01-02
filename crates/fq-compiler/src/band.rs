@@ -38,7 +38,7 @@ use fq_engine::workers::WorkerHandle;
 use fq_model::{DeviceId, Effect, PadId, Song, Track, TrackId, TrackInfo};
 use fq_time::{TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH, bar_at, bar_start};
 
-use crate::align::{Stop, waits};
+use crate::align::{Shift, Stop, waits};
 use crate::file::{self, FilePlay, HeardFile};
 use crate::moves::{held_notes, track_moves, uses_pedal};
 use crate::note_moves::{Heard, add_slides};
@@ -156,6 +156,7 @@ fn build(
         fixed: vec![(CONDUCTOR, Box::new(node)), (MAIN, Box::new(main_node))],
         main,
         main_gain: 1.0,
+        shift: Shift::default(),
         solo: BTreeSet::new(),
         solo_pads: BTreeSet::new(),
         plan_unsent: true,
@@ -208,6 +209,8 @@ pub struct Band {
     main: MainControls,
     /// The volume that `main` was last given.
     main_gain: f32,
+    /// How long the song waits on each track, because some are early or late.
+    shift: Shift,
     /// The tracks to hear instead of all, if any of them is in the song.
     solo: BTreeSet<TrackId>,
     /// The pads to hear in each rack that has any of them, instead of all its pads.
@@ -689,6 +692,7 @@ impl Band {
         self.set_main_gain(volume(song.main_volume_db()));
         self.find_members(song);
         self.find_files();
+        self.set_shift(song);
         let playing_plan = self.sent_plans - self.waiting_plans.len() as u64;
         let mut rows_done = true;
         let mut changes = Vec::new();
@@ -1319,11 +1323,18 @@ impl Band {
         self.conductor.position()
     }
 
-    /// How late the song comes out of the engine, in samples.
+    /// How late the song comes out of the engine, in samples. A track that is early or late
+    /// itself comes out that much before or after this.
     pub fn latency_samples(&self) -> u32 {
         let members = self.members.iter();
         let members = members.filter(|member| member.is_in_engine() && !member.replaced);
-        members.map(Member::latency).max().unwrap_or(0)
+        let effects = members.map(Member::latency).max().unwrap_or(0);
+        effects.saturating_add(self.shift.usual)
+    }
+
+    /// How long before the song an early track can be heard, in samples.
+    pub(crate) fn early_samples(&self) -> u32 {
+        self.shift.usual
     }
 
     /// The same, with how the song got there. `None` also if that cannot be read now.
@@ -1684,6 +1695,26 @@ impl Band {
         }
         self.conductor.commit();
         true
+    }
+
+    /// Tells every player how long the song waits there. Files that start at once do not belong to
+    /// the song, nor do sounds that are being tried.
+    fn set_shift(&mut self, song: &Song) {
+        let tracks = song.tracks().map(|(_, track)| track.info().late);
+        self.shift = Shift::new(tracks, self.sample_rate);
+        let usual = self.shift.usual;
+        for member in self.members.iter().filter(|member| !member.leaving) {
+            let own = match member.track.and_then(|id| song.track(id)) {
+                Some(track) => self.shift.wait(track.info().late),
+                None if member.audition => 0,
+                None => usual,
+            };
+            member.player.set_waits(own, usual);
+        }
+        for file in self.files.iter().filter(|file| !file.is_leaving()) {
+            let own = if file.is_in_time() { usual } else { 0 };
+            file.player.set_waits(own, usual);
+        }
     }
 
     /// Tells every track in the engine how long to wait now.

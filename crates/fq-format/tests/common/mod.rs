@@ -257,6 +257,7 @@ impl Random {
                     volume_db: self.below(6_600_001) as f32 / 1e5 - 60.0,
                     pan: self.below(2_000_001) as f32 / 1e6 - 1.0,
                     muted: self.below(2) == 0,
+                    late: [0, self.below(2_001) as i16 - 1_000][self.below(2) as usize],
                 };
                 Command::ChangeTrack(id, info)
             }

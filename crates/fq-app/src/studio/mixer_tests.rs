@@ -20,24 +20,24 @@ impl Test {
         );
     }
 
-    fn strip(&self, place: usize) -> StripIds {
+    pub fn strip(&self, place: usize) -> StripIds {
         self.studio.mixer.strip(place)
     }
 
     /// Three tracks called A, B and C, with B chosen, and the Mixer open.
-    fn mixing() -> Self {
+    pub fn mixing() -> Self {
         let mut t = Self::with_three();
         t.show_mixer();
         t
     }
 
     /// Drags a control this far down, or up if negative.
-    fn pull(&mut self, id: WidgetId, by: [f32; 2]) {
+    pub fn pull(&mut self, id: WidgetId, by: [f32; 2]) {
         let from = self.middle(id);
         self.drag(from, [from[0] + by[0], from[1] + by[1]]);
     }
 
-    fn twice(&mut self, id: WidgetId) {
+    pub fn twice(&mut self, id: WidgetId) {
         let point = self.middle(id);
         for clicks in [1, 2] {
             self.send(Event::PointerDown {
@@ -316,7 +316,15 @@ fn tab_goes_through_the_chosen_strip_and_then_main() {
     let strip = t.strip(1);
     let main = t.studio.mixer.main();
     let [add, pan, mute] = [strip.effects.add, strip.pan, strip.mute];
-    for id in [add, pan, mute, strip.solo, strip.fader, main.fader] {
+    for id in [
+        add,
+        pan,
+        mute,
+        strip.solo,
+        strip.fader,
+        strip.late,
+        main.fader,
+    ] {
         t.key(Key::Tab);
         assert_eq!(t.focused(), Some(id));
     }
@@ -461,6 +469,7 @@ fn every_track_can_be_reached_and_main_is_always_whole() {
                     strip.mute,
                     strip.solo,
                     strip.fader,
+                    strip.late,
                     strip.meter,
                 ];
                 for id in ids {

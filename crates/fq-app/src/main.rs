@@ -38,6 +38,7 @@ mod kept_list;
 mod keys;
 mod knobs;
 mod label;
+mod late_field;
 mod level;
 mod limiter_panel;
 mod loader;
