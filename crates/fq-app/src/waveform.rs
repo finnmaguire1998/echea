@@ -35,6 +35,8 @@ const HANDLE: [f32; 2] = [10.0, 5.0];
 const CLOSEST: f64 = 8.0;
 /// Small enough for the longest sound to fit.
 const FURTHEST: f64 = 1e-9;
+/// In samples. Far more than the places in the longest sound are wrong by.
+const ROUNDING: f64 = 1e-3;
 /// How much finer a drag is with Shift.
 const FINE: f64 = 10.0;
 
@@ -191,6 +193,8 @@ struct Drag {
     fine: bool,
     /// The pointer has left the place where it was pressed.
     moved: bool,
+    /// A double click has put the edge where it goes, so a shaky hand does not move it.
+    settled: bool,
 }
 
 /// What the picture is of.
@@ -215,6 +219,11 @@ impl Open {
     /// Where an edge is, from the left of the sound's room.
     fn x(&self, edge: Edge) -> f32 {
         self.axis.place(edge.of(&self.zone) as f64) as f32
+    }
+
+    /// Whether an edge that is here, in a picture this wide, can be seen.
+    fn is_seen(x: f32, width: f32) -> bool {
+        (-0.5..=width + 0.5).contains(&x)
     }
 
     /// Scrolls until an edge can be seen.
@@ -362,11 +371,13 @@ impl Waveform {
         }
         let is_low = y >= loop_top(inside);
         let near = open.edges().filter_map(|edge| {
-            let far = x - inside.x - open.x(edge);
+            let place = open.x(edge);
+            let far = x - inside.x - place;
             let can_hold = is_low || !edge.is_loop();
             let other_group = edge.is_loop() != is_low;
             let other_side = edge.is_first() == (far > 0.0);
             let order = (far.abs(), other_group, other_side);
+            let can_hold = can_hold && Open::is_seen(place, inside.w);
             (can_hold && far.abs() <= REACH).then_some((order, edge))
         });
         let nearest = near.min_by(|((far, a, b), _), ((other_far, c, d), _)| {
@@ -382,18 +393,20 @@ impl Waveform {
         };
         // A press that has not moved yet changes nothing.
         drag.moved |= point != drag.from;
-        if !drag.moved {
+        if !drag.moved || drag.settled {
             return;
         }
         let finer = if drag.fine { FINE } else { 1.0 };
         let by = f64::from(point[0] - drag.from[0]) / open.axis.scale() / finer;
         let at = drag.edge.of(&drag.zone) as f64;
-        // It stops at the sides of the picture.
+        // It stops at the sides of the picture. Those are rounded a little, so the last sample
+        // may seem to be just past them.
         let seen = open.axis.visible();
-        let to = (at + by)
-            .round()
-            .min(seen.end.floor())
-            .max(seen.start.ceil());
+        let (first, last) = (
+            (seen.start - ROUNDING).ceil(),
+            (seen.end + ROUNDING).floor(),
+        );
+        let to = (at + by).round().min(last).max(first);
         let zone = moved(&drag.zone, drag.edge, to as u64);
         self.ask_for(zone, ctx);
     }
@@ -571,6 +584,7 @@ impl Widget for Waveform {
                     zone,
                     fine: modifiers.shift,
                     moved: false,
+                    settled: clicks == 2,
                 });
                 ctx.redraw();
             }
@@ -631,7 +645,7 @@ impl Widget for Waveform {
         let keyed = self.keyed(ctx);
         for edge in open.edges() {
             let x = open.x(edge);
-            if !(-0.5..=inside.w + 0.5).contains(&x) {
+            if !Open::is_seen(x, inside.w) {
                 continue;
             }
             let top = if edge.is_loop() {

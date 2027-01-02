@@ -370,6 +370,55 @@ fn a_double_click_takes_an_edge_to_its_end() {
 }
 
 #[test]
+fn a_hand_that_shakes_does_not_spoil_a_double_click() {
+    let folder = Folder::new();
+    let mut t = Test::with_sound(&folder, &kick());
+    t.set_zone(3_000, [3_000, 10_000], 10_000);
+    let [x, _] = t.handle(Edge::Start).unwrap();
+    t.zoom_by(4.0, x);
+    t.slide([40.0, 0.0]);
+    let point = t.handle(Edge::Start).unwrap();
+    t.press_with(point, 1, PLAIN);
+    t.lift_edge(point);
+    t.press_with(point, 2, PLAIN);
+    let beside = [point[0] + 2.0, point[1]];
+    t.send(Event::PointerMove { point: beside });
+    t.lift_edge(beside);
+    assert_eq!(t.places()[0], 0);
+}
+
+#[test]
+fn an_edge_out_of_sight_cannot_be_held() {
+    let folder = Folder::new();
+    let mut t = Test::with_sound(&folder, &kick());
+    t.set_zone(3_000, [3_000, 10_000], 10_000);
+    let [x, y] = t.handle(Edge::Start).unwrap();
+    t.zoom_by(4.0, x);
+    let left = t.picture_area().x + 12.0;
+    // The line is 4 points left of the middle of its handle.
+    let line = t.handle(Edge::Start).unwrap()[0] - 4.0;
+    t.slide([line - left + 6.0, 0.0]);
+    assert_eq!(t.edges(), []);
+    let before = t.studio.song().clone();
+    t.drag([left + 1.0, y], [left + 30.0, y]);
+    assert_eq!(*t.studio.song(), before);
+}
+
+#[test]
+fn the_end_reaches_the_last_sample_whatever_the_length() {
+    let folder = Folder::new();
+    for frames in (5_000..5_010).chain([44_099, 47_999]) {
+        let mut t = Test::with_sound(&folder, &vec![0.1; frames]);
+        let before = t.studio.song().clone();
+        t.pull_edge(Edge::End, 30.0, PLAIN);
+        assert_eq!(*t.studio.song(), before, "{frames}");
+        t.pull_edge(Edge::End, -60.0, PLAIN);
+        t.pull_edge(Edge::End, 90.0, PLAIN);
+        assert_eq!(t.places()[3], frames as u64);
+    }
+}
+
+#[test]
 fn a_click_on_an_edge_changes_nothing() {
     let folder = Folder::new();
     let mut t = Test::with_loop(&folder, &kick());
@@ -391,15 +440,15 @@ fn arrow_keys_move_an_edge() {
     t.set_zone(2_000, [4_000, 8_000], 10_000);
     let (_, scale) = t.picture().view();
     let keys = t.edge_keys();
-    for place in 0..4 {
-        t.focus_by_key(keys[place]);
+    for (place, key_widget) in keys.into_iter().enumerate() {
+        t.focus_by_key(key_widget);
         let points = |points: f64| (points / scale).round() as i64;
         for (modifiers, by) in [(PLAIN, points(1.0)), (SHIFT, points(10.0)), (WORD, 1)] {
             for (key, by) in [(Key::Right, by), (Key::Left, -by)] {
                 let (before, from) = (t.studio.song().clone(), t.places()[place]);
                 t.key_with(key, modifiers);
                 assert_eq!(t.places()[place] as i64, from as i64 + by);
-                assert_eq!(t.focused(), Some(keys[place]));
+                assert_eq!(t.focused(), Some(key_widget));
                 t.is_one_step(&before);
                 // Each press is a step of its own.
                 t.key_with(key, modifiers);
