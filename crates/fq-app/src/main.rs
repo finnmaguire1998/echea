@@ -89,6 +89,7 @@ mod swing;
 mod synth_cards;
 mod synth_panels;
 mod timeline;
+mod tapping;
 mod tool;
 mod touch;
 mod track_list;
