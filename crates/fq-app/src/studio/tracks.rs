@@ -647,7 +647,7 @@ impl<O: Output> Studio<O> {
         self.show_song();
         if id.is_none() {
             // Ready to write in.
-            self.show_panel(NOTES, false);
+            self.reveal_panel(NOTES, false);
         }
     }
 

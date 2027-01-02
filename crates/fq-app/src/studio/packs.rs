@@ -270,7 +270,7 @@ impl<O: Output> Studio<O> {
         self.try_once_read = (!coming.added).then_some(coming.item.id);
         self.show_song();
         if coming.added {
-            self.show_panel(NOTES, true);
+            self.reveal_panel(NOTES, true);
         }
     }
 }

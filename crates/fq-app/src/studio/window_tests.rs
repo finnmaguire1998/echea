@@ -588,8 +588,36 @@ fn the_on_screen_keys_and_reshape_go_with_the_notes() {
         .run(ActionId::Note(NoteAction::Reshape), false, &mut t.text);
     t.studio.layout(t.size, &mut t.text);
     assert!(t.shows_in(Place::Notes, t.studio.ids.keys));
-    let panel = t.studio.tree.rect(t.studio.ids.notes);
-    assert!(Place::nearest(panel.x) == Place::Notes);
+    assert!(t.studio.reshaping.open);
+    assert!(t.shows_in(Place::Notes, t.studio.reshape.panel));
+}
+
+#[test]
+fn a_new_track_or_clip_brings_the_notes_window_forward() {
+    // The usual sound, a chosen one, and one that has gone.
+    for chosen in [None, Some("Deep Water"), Some("missing")] {
+        let mut t = Test::with_windows(&[Place::Notes]);
+        t.go_to(Place::Main);
+        if let Some(name) = chosen {
+            let found = crate::instruments::items(&t.studio.packs.items())
+                .into_iter()
+                .find(|item| item.name == name);
+            t.studio.new_sound = Some(crate::new_sound_file::NewSound {
+                id: found.map_or(fq_devices::presets::PresetId(9999), |item| item.id),
+                name: name.to_owned(),
+            });
+        }
+        t.studio
+            .run(ActionId::AddTrack(Track::SYNTH), false, &mut t.text);
+        t.studio.refresh();
+        t.studio.layout(t.size, &mut t.text);
+        assert_eq!(t.follow_windows(), Some(Place::Notes), "{chosen:?}");
+        assert_eq!(t.focused(), Some(t.studio.ids.roll), "{chosen:?}");
+    }
+    let mut t = Test::with_windows(&[Place::Notes]);
+    t.go_to(Place::Main);
+    t.double_click_at(t.row_point(0, 6 * 16 * TICKS_PER_SIXTEENTH));
+    assert_eq!(t.follow_windows(), Some(Place::Notes), "a new clip");
 }
 
 #[test]
@@ -604,6 +632,22 @@ fn another_track_or_clip_shows_in_notes_and_sound() {
         let notes: Vec<_> = clips.flat_map(|(_, clip)| clip.notes()).collect();
         assert_eq!(t.studio.roll().notes().len(), notes.len());
         assert_eq!(t.studio.roll().notes()[0].1, notes[0].1);
+        // A sound chosen in the Sound window goes to the same track.
+        let sounds = |t: &Test| -> Vec<String> {
+            let tracks = t.studio.song().tracks();
+            tracks
+                .map(|(_, track)| crate::sound_panel::sound_name(track))
+                .collect()
+        };
+        let before = sounds(&t);
+        t.go_to(Place::Sound);
+        t.choose_preset(3);
+        let after = sounds(&t);
+        let changed: Vec<_> = (0..after.len())
+            .filter(|&i| before[i] != after[i])
+            .collect();
+        assert_eq!(changed, [place]);
+        t.go_to(Place::Main);
     }
 }
 

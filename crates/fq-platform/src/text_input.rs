@@ -83,9 +83,10 @@ pub unsafe fn watch(view: NonNull<c_void>, handler: impl Fn(Inserted) + 'static)
     let view: &AnyObject = unsafe { view.cast().as_ref() };
     let (ours, _) = CLASSES.with(|classes| *classes.get_or_init(|| extend(view.class())));
     // SAFETY: Our class extends the class of the first view that was watched. A later
-    // window's view has that class, or the one that it extends, and our class adds no
-    // storage, so everything that was true of the view still is. Key-value observing,
-    // part of macOS, changes the class of objects in the same way.
+    // window's view has that class, or one that it inherits from (the first view may
+    // already have had its class changed, by `title_bar`). Neither that change nor ours
+    // adds storage, so everything that was true of the view still is. Key-value
+    // observing, part of macOS, changes the class of objects in the same way.
     unsafe { AnyObject::set_class(view, ours) };
 }
 
