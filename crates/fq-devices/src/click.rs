@@ -9,10 +9,48 @@ use fq_engine::device::{
 };
 use fq_engine::plan::StereoMut;
 
-/// The pitch for the first beat of a bar.
-pub const BAR: u8 = 77;
-/// The pitch for any other beat.
-pub const BEAT: u8 = 76;
+/// The lowest pitch that clicks. See [`pitch`].
+const FIRST: u8 = 64;
+/// How many kinds of click there are for each division of the beat.
+const KINDS: u8 = 4;
+/// The most parts that a beat is divided into.
+pub const MOST_PARTS: u8 = 4;
+
+/// What a click stands for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// A strong beat, which is higher.
+    Strong,
+    /// Any other beat.
+    Ordinary,
+    /// A beat that makes no sound.
+    Silent,
+    /// Between two beats, and quieter.
+    Between,
+}
+
+/// The pitch of a click, where a beat is divided into `parts`, from 1 to [`MOST_PARTS`]. Every
+/// beat says how many, and clicks between beats are only heard if they agree with the last
+/// beat. So a new choice is heard from the next beat, even if its notes change between two.
+pub fn pitch(kind: Kind, parts: u8) -> u8 {
+    FIRST + (parts.clamp(1, MOST_PARTS) - 1) * KINDS + kind as u8
+}
+
+/// What this pitch stands for, and the parts of a beat.
+fn meaning(pitch: u8) -> Option<(Kind, u8)> {
+    let from = pitch.checked_sub(FIRST)?;
+    let parts = from / KINDS + 1;
+    let kind = match from % KINDS {
+        0 => Kind::Strong,
+        1 => Kind::Ordinary,
+        2 => Kind::Silent,
+        _ => Kind::Between,
+    };
+    (parts <= MOST_PARTS).then_some((kind, parts))
+}
+
+/// A click between beats is 9 dB quieter than a beat.
+const BETWEEN: f32 = 0.354_813_4;
 
 const BAR_HZ: f64 = 1_500.0;
 const BEAT_HZ: f64 = 1_000.0;
@@ -22,13 +60,15 @@ const CUT_SECONDS: f64 = 0.005;
 /// This is −12 dB.
 const LEVEL: f64 = 0.251_188_643_150_958;
 
-/// A short, soft tick. Pitch 77 is the first beat of a bar, and 76 is any other. Other
-/// pitches are silent. It always lasts 30 ms, however long the note is.
+/// A short, soft tick. [`pitch`] says which is which. Other pitches are silent. It always
+/// lasts 30 ms, however long the note is.
 #[derive(Default)]
 pub struct Click {
     /// The whole sound of each, made by `prepare`.
     bar: Vec<f32>,
     beat: Vec<f32>,
+    /// The parts of a beat, as the last beat said. `None` before the first.
+    parts: Option<u8>,
     /// Two, so that a click never cuts off the end of the one before.
     playing: [Option<Playing>; 2],
     /// How many samples a cut takes.
@@ -77,16 +117,29 @@ impl Click {
     }
 
     fn start(&mut self, pitch: u8, velocity: u8) {
-        let is_bar = match pitch {
-            BAR => true,
-            BEAT => false,
-            _ => return,
+        let Some((kind, parts)) = meaning(pitch) else {
+            return;
+        };
+        let (is_bar, loudness) = match kind {
+            Kind::Between => {
+                if self.parts.is_some_and(|now| now != parts) {
+                    return;
+                }
+                (false, BETWEEN)
+            }
+            _ => {
+                self.parts = Some(parts);
+                match kind {
+                    Kind::Silent => return,
+                    _ => (kind == Kind::Strong, 1.0),
+                }
+            }
         };
         // The newest is first, so the oldest makes way.
         let [newest, oldest] = &mut self.playing;
         *oldest = newest.replace(Playing {
             is_bar,
-            gain: f32::from(velocity.min(127)) / 127.0,
+            gain: loudness * f32::from(velocity.min(127)) / 127.0,
             done: 0,
             cut_left: None,
         });
@@ -94,6 +147,8 @@ impl Click {
 
     /// Fades out what is playing.
     fn cut(&mut self) {
+        // The next one may start anywhere, between beats too.
+        self.parts = None;
         for playing in self.playing.iter_mut().flatten() {
             playing.cut_left.get_or_insert(self.cut_samples);
         }
@@ -163,6 +218,7 @@ impl Device for Click {
     }
 
     fn reset(&mut self) {
+        self.parts = None;
         self.playing = [None; 2];
     }
 
@@ -182,6 +238,8 @@ mod tests {
     use super::*;
 
     const RATE: usize = 48_000;
+    const BAR: u8 = FIRST;
+    const BEAT: u8 = FIRST + 1;
     /// 30 ms.
     const LENGTH: usize = 1_440;
 
@@ -273,6 +331,38 @@ mod tests {
 
     #[test]
     fn other_pitches_are_silent() {
-        assert!(play(&[(0, 60, 127), (9, 78, 127)], 64, 500) == [0.0; 500]);
+        assert!(play(&[(0, 60, 127), (9, 80, 127)], 64, 500) == [0.0; 500]);
+    }
+
+    fn peak(sound: &[f32]) -> f32 {
+        sound.iter().fold(0.0, |peak, s| peak.max(s.abs()))
+    }
+
+    #[test]
+    fn a_click_between_beats_is_9_db_quieter_and_a_silent_beat_makes_no_sound() {
+        let ordinary = peak(&play(&[(0, pitch(Kind::Ordinary, 2), 127)], 64, 2_000));
+        let between = peak(&play(&[(0, pitch(Kind::Between, 2), 127)], 64, 2_000));
+        let quieter = 20.0 * (between / ordinary).log10();
+        assert!((quieter + 9.0).abs() < 0.01, "{quieter}");
+        assert!(play(&[(0, pitch(Kind::Silent, 1), 127)], 64, 500) == [0.0; 500]);
+    }
+
+    #[test]
+    fn clicks_between_beats_wait_for_a_beat_that_agrees() {
+        let halves = pitch(Kind::Between, 2);
+        let thirds = pitch(Kind::Between, 3);
+        // After a beat in halves, the choice changes to thirds.
+        let notes = [(0, pitch(Kind::Silent, 2), 127), (10, thirds, 127)];
+        assert!(play(&notes, 64, 2_000) == [0.0; 2_000]);
+        let notes = [
+            (0, pitch(Kind::Silent, 2), 127),
+            (10, halves, 127),
+            (2_000, pitch(Kind::Silent, 3), 127),
+            (2_010, thirds, 127),
+        ];
+        let sound = play(&notes, 64, 4_000);
+        assert!(peak(&sound[10..100]) > 0.01 && peak(&sound[2_010..2_100]) > 0.01);
+        // Playing can begin between two beats.
+        assert!(peak(&play(&[(0, thirds, 127)], 64, 500)) > 0.01);
     }
 }
