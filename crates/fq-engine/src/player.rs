@@ -3272,15 +3272,17 @@ mod tests {
 
     #[test]
     fn a_key_played_well_before_the_count_ends_leaves_the_song_to_be_heard() {
-        let mut recording = Recording::playing(pattern(&[note(38, 10, 10)], 1_000));
+        let mut recording = Recording::playing(pattern(&[note(38, 10, 10)], 100_000));
         recording.controls.set_replacing(true).unwrap();
         recording
             .controls
-            .count_in(0, Sounding::default(), 960 * TICKS, None)
+            .count_in(0, Sounding::default(), TICKS_PER_QUARTER, None)
             .unwrap();
         recording.block(64);
         recording.act(&[(1, start(60)), (1, LiveAction::End)]);
-        recording.block(1_024);
+        for _ in 0..TICKS_PER_QUARTER / TICKS / 512 + 2 {
+            recording.block(512);
+        }
         assert!(recording.notes().iter().any(|(pitch, _, _)| *pitch == 38));
     }
 

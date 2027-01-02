@@ -1056,11 +1056,13 @@ impl<O: Output> Studio<O> {
                     .copied()
                     .map(ActionId::RecordFor);
                 // Then what happens to old notes, and Rub out where the bar has no room for it.
-                Some(bars.unwrap_or(match item - record_file::BARS.len() {
-                    0 => ActionId::NewNotes(false),
-                    1 => ActionId::NewNotes(true),
-                    _ => ActionId::RubOut,
-                }))
+                Some(
+                    bars.unwrap_or_else(|| match item - record_file::BARS.len() {
+                        0 => ActionId::NewNotes(false),
+                        1 => ActionId::NewNotes(true),
+                        _ => ActionId::RubOut,
+                    }),
+                )
             }
             Action::Chosen(item) if id == ids.click_menu => match u8::try_from(item) {
                 Ok(bars @ 0..=Clicks::MOST_BARS) => Some(ActionId::CountIn(bars)),
