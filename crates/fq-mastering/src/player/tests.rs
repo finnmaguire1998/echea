@@ -253,7 +253,9 @@ fn turning_a_control_is_heard_within_50_ms_without_a_click() {
     };
     let rig = changed_while_playing(&made, quieter);
     let after = 12_000 + 2_400;
-    let most = rig.left[after..].iter().fold(0.0_f32, |m, s| m.max(s.abs()));
+    let most = rig.left[after..]
+        .iter()
+        .fold(0.0_f32, |m, s| m.max(s.abs()));
     assert!(most <= 10_f32.powf(-11.9 / 20.0), "{most}");
     assert!(step(&rig.left) <= step(&made.rendered[0]) * 1.1);
 

@@ -11,7 +11,7 @@ use std::{
 };
 
 use fq_gfx::{Scene, TextSystem};
-use fq_master::{Aim, Finished, MOST_SONGS};
+use fq_master::{Aim, BANDS, EffectSettings, Finished, LIMITER, MOST_SONGS, Song};
 use fq_shell::{theme_file, zoom::Zoom};
 use fq_ui::{
     button::Button,
@@ -30,9 +30,11 @@ use crate::{
     sound::{Column, Sound, Unreadable},
     worker::{Event as Told, Job, News, Worker, file},
 };
+use cards::Cards;
 use layout::{Layout, Words};
 use widgets::{Check, DropBox, Line, List, Pick, Picture, PlayButton};
 
+mod cards;
 mod layout;
 #[cfg(test)]
 mod tests;
@@ -44,8 +46,8 @@ pub use layout::BAR_HEIGHT;
 
 /// How often to look for news while a song is read or worked out.
 const WORKING: Duration = Duration::from_millis(100);
-/// The limiter holding the sound back by more than this, in dB, may spoil it.
-const SQUASHED: f32 = 6.0;
+/// How long the dials must be left alone before the loudness is worked out again.
+const QUIET: Duration = Duration::from_millis(400);
 const ORIGINAL: usize = 0;
 const FINISHED: usize = 1;
 
@@ -90,13 +92,53 @@ struct Known {
     picture: Vec<Column>,
     worked_out: Option<WorkedOut>,
     problem: Option<Unreadable>,
+    /// How its sound is balanced between low and high, unless it is silent.
+    tone: Option<[f32; BANDS]>,
 }
 
 struct WorkedOut {
     aim: Aim,
+    /// The settings that it was worked out for.
+    settings: Settings,
     finished: Finished,
     picture: Vec<Column>,
     held: Vec<f32>,
+    /// `None` until the picture of these settings is drawn.
+    evens: Option<f32>,
+}
+
+/// What a song is set to, as far as its sound goes.
+#[derive(Clone, PartialEq)]
+struct Settings {
+    effects: [EffectSettings; 4],
+    beside_db: f32,
+}
+
+impl Settings {
+    fn of(song: &Song) -> Self {
+        Self {
+            effects: song.effects.clone(),
+            beside_db: song.beside_db,
+        }
+    }
+}
+
+/// The trim and Louder to play the song with, from how it was last worked out. Until it is
+/// worked out again, a change of how loud it is beside the others already counts.
+fn gains(song: &Song, worked_out: Option<&WorkedOut>) -> (f32, f32) {
+    let Some(worked_out) = worked_out else {
+        return (0.0, 0.0);
+    };
+    let finished = worked_out.finished;
+    if !song.effects[LIMITER].on {
+        return (0.0, 0.0);
+    }
+    let shift = song.beside_db - worked_out.settings.beside_db;
+    if shift == 0.0 {
+        return (finished.trim_db, finished.louder_db);
+    }
+    let gain = finished.trim_db + finished.louder_db + shift;
+    (gain.min(0.0), gain.max(0.0))
 }
 
 /// The chosen song in memory.
@@ -113,6 +155,8 @@ struct Running {
     ticket: u64,
     id: u64,
     aim: Option<Aim>,
+    /// The settings that it is worked out for.
+    settings: Settings,
     read: Option<InMemory>,
 }
 
@@ -125,6 +169,7 @@ struct Ids {
     play: WidgetId,
     picture: WidgetId,
     drop_box: WidgetId,
+    context: WidgetId,
 }
 
 pub struct Screen {
@@ -140,8 +185,17 @@ pub struct Screen {
     running: Option<Running>,
     tickets: u64,
     player: Player,
-    /// What the player was last given: the song, its rate, trim and Louder.
-    given: Option<(u64, u32, u32, u32)>,
+    /// What the player was last given: the song, its rate, trim, Louder and settings.
+    given: Option<(u64, u32, u32, u32, Settings)>,
+    /// What the changes of settings that are being made belong to, while they do.
+    gesture: Option<(WidgetId, usize)>,
+    /// Until then, no loudness is worked out again.
+    quiet: Option<Instant>,
+    /// The widget that is to have the keyboard.
+    wants_focus: Option<WidgetId>,
+    /// The songs that the right-click menu is about: the one it was opened on, and then
+    /// each that it can copy to, where `None` is all of them.
+    copying: Option<(u64, Vec<Option<u64>>)>,
     /// The finished sound is wanted, and not the original.
     finished: bool,
     equally: bool,
@@ -172,15 +226,26 @@ impl Screen {
                 .disabled()
                 .about("This version can't export songs yet."),
         );
+        let list = tree.add(root, List::default());
+        let aim = tree.add(root, Tabs::new("How loud", &["Gentle", "Balanced", "Loud"]));
+        let play = tree.add(root, PlayButton::default());
+        let picture = tree.add(root, Picture::default());
+        let drop_box = tree.add(root, DropBox::default());
+        let cards = Cards::new(&mut tree, root);
+        let context = tree.add(root, MenuButton::at_pointer("Song"));
+        if let Some(layout) = tree.get_mut::<Layout>(root) {
+            layout.cards = Some(cards);
+        }
         let ids = Ids {
             name,
             equally,
             compare,
-            list: tree.add(root, List::default()),
-            aim: tree.add(root, Tabs::new("How loud", &["Gentle", "Balanced", "Loud"])),
-            play: tree.add(root, PlayButton::default()),
-            picture: tree.add(root, Picture::default()),
-            drop_box: tree.add(root, DropBox::default()),
+            list,
+            aim,
+            play,
+            picture,
+            drop_box,
+            context,
         };
         let mut screen = Self {
             tree,
@@ -196,6 +261,10 @@ impl Screen {
             tickets: 0,
             player: Player::new(output),
             given: None,
+            gesture: None,
+            quiet: None,
+            wants_focus: None,
+            copying: None,
             finished: true,
             equally: true,
             wants_files: false,
@@ -391,6 +460,7 @@ impl Screen {
             return;
         }
         self.player.unload();
+        self.with_cards(|_, cards| cards.forget());
         (self.chosen, self.given, self.news) = (Some(id), None, None);
         self.in_memory = None;
         if let Some(running) = &self.running
@@ -429,10 +499,12 @@ impl Screen {
 
     fn needs_working_out(&self, id: u64) -> bool {
         let known = self.known.get(&id);
-        let aim = known
-            .and_then(|known| known.worked_out.as_ref())
-            .map(|w| w.aim);
-        aim != Some(self.doc.release().aim)
+        let worked_out = known.and_then(|known| known.worked_out.as_ref());
+        let song = self.doc.song(id);
+        let now = worked_out.zip(song).is_some_and(|(worked_out, song)| {
+            worked_out.aim == self.doc.release().aim && worked_out.settings == Settings::of(song)
+        });
+        !now
     }
 
     fn needs(&self, id: u64) -> bool {
@@ -444,16 +516,23 @@ impl Screen {
     }
 
     /// Gives the worker what is most wanted: the chosen song, and then the others in order.
+    /// While a dial is still being turned, songs are only read.
     fn schedule(&mut self) {
+        let quiet = self.quiet.is_some();
         let songs = self.doc.release().songs.iter().map(|song| song.id);
         let chosen = self.chosen.filter(|id| self.needs(*id));
         let wanted = chosen.or_else(|| songs.clone().find(|id| self.needs(*id)));
         if let Some(running) = &self.running {
-            let gone = self.doc.song(running.id).is_none();
-            let old_aim = running.aim.is_some_and(|aim| aim != self.doc.release().aim);
+            let song = self.doc.song(running.id);
+            let gone = song.is_none();
+            // A newer change makes the work on an older one useless.
+            let old = running.aim.is_some_and(|aim| {
+                aim != self.doc.release().aim
+                    || song.is_some_and(|song| Settings::of(song) != running.settings)
+            });
             // The chosen song cannot be heard until it has been read.
             let in_the_way = chosen.is_some_and(|id| id != running.id && self.needs_reading(id));
-            if !gone && !old_aim && !in_the_way {
+            if !gone && !old && !in_the_way {
                 return;
             }
             self.running = None;
@@ -464,20 +543,34 @@ impl Screen {
             return;
         };
         let aim = self.needs_working_out(id).then_some(self.doc.release().aim);
+        let aim = aim.filter(|_| !quiet);
+        if aim.is_none() && !self.needs_reading(id) {
+            return;
+        }
         let memory = self.in_memory.as_ref().filter(|memory| memory.id == id);
+        let known = self.known.get(&id);
+        let last_time = known.and_then(|known| known.worked_out.as_ref());
+        let last_time = last_time.map(|worked_out| worked_out.finished);
+        let sound = memory
+            .filter(|memory| memory.rate == self.player.rate())
+            .map(|memory| (Arc::clone(&memory.sound), Arc::clone(&memory.played)));
+        let tone = known.is_none_or(|known| known.tone.is_none());
         self.tickets += 1;
         self.running = Some(Running {
             ticket: self.tickets,
             id,
             aim,
+            settings: Settings::of(&song),
             read: memory.cloned(),
         });
         self.worker.start(Job {
             ticket: self.tickets,
             song,
             aim,
-            sound: memory.map(|memory| Arc::clone(&memory.sound)),
+            sound,
             device_rate: self.player.rate(),
+            last_time,
+            tone,
         });
     }
 
@@ -501,8 +594,12 @@ impl Screen {
                     rate,
                     picture,
                     loudness,
+                    tone,
                 } => {
                     (known.picture, known.loudness) = (picture, loudness);
+                    if let Some(tone) = tone {
+                        known.tone = tone.map(|tone| *tone);
+                    }
                     let memory = InMemory {
                         id,
                         sound,
@@ -516,16 +613,33 @@ impl Screen {
                 }
                 News::WorkedOut {
                     aim,
+                    song,
                     finished,
-                    picture,
-                    held,
                 } => {
+                    // The picture is the old one until the new one is drawn.
+                    let (picture, held) = known
+                        .worked_out
+                        .take()
+                        .map(|old| (old.picture, old.held))
+                        .unwrap_or_default();
                     known.worked_out = Some(WorkedOut {
                         aim,
+                        settings: Settings::of(&song),
                         finished,
                         picture,
                         held,
+                        evens: None,
                     });
+                }
+                News::Drawn {
+                    picture,
+                    held,
+                    evens,
+                } => {
+                    if let Some(worked_out) = &mut known.worked_out {
+                        (worked_out.picture, worked_out.held) = (picture, held);
+                        worked_out.evens = Some(evens);
+                    }
                 }
                 News::Unreadable(why) => {
                     known.problem = Some(why);
@@ -550,11 +664,17 @@ impl Screen {
         let known = self.known.get(&id);
         let worked_out = known.and_then(|known| known.worked_out.as_ref());
         let finished = worked_out.map(|worked_out| worked_out.finished);
-        let (trim_db, louder_db) = finished.map_or((0.0, 0.0), |f| (f.trim_db, f.louder_db));
         let memory = self.in_memory.as_ref().filter(|memory| memory.id == id);
         if let (Some(memory), Some(song)) = (memory, self.doc.song(id)) {
-            let now = (id, memory.rate, trim_db.to_bits(), louder_db.to_bits());
-            if memory.rate == self.player.rate() && self.given != Some(now) {
+            let (trim_db, louder_db) = gains(song, worked_out);
+            let now = (
+                id,
+                memory.rate,
+                trim_db.to_bits(),
+                louder_db.to_bits(),
+                Settings::of(song),
+            );
+            if memory.rate == self.player.rate() && self.given.as_ref() != Some(&now) {
                 self.given = Some(now);
                 self.player.load(Spec {
                     sound: Arc::clone(&memory.played),
@@ -625,6 +745,13 @@ impl Screen {
 
     pub fn layout(&mut self, size: Size, text: &mut TextSystem) {
         self.tree.layout(size, text);
+        // Only now can a menu that has just opened, or a new point, take the keyboard.
+        if let Some(id) = self.wants_focus.take() {
+            let mut clipboard = NoClipboard;
+            let mut services = services_of(text, &mut clipboard);
+            self.tree.focus(id, &mut services);
+            self.tree.layout(size, text);
+        }
     }
 
     pub fn paint(&self, scene: &mut Scene) {
@@ -638,6 +765,16 @@ impl Screen {
         text: &mut TextSystem,
         clipboard: &mut dyn Clipboard,
     ) -> bool {
+        // The changes of one drag, or of one turn of a wheel, are undone together.
+        let new_gesture = matches!(
+            event,
+            Event::PointerDown { .. }
+                | Event::SecondaryDown { .. }
+                | Event::KeyDown { repeat: false, .. }
+        );
+        if new_gesture {
+            self.gesture = None;
+        }
         if let Event::KeyDown {
             key,
             modifiers,
@@ -667,6 +804,7 @@ impl Screen {
                 Pick::Move(id, place) => {
                     self.doc.move_to(id, place);
                 }
+                Pick::Menu(id, point) => self.open_menu(id, point),
             }
         }
         if !outcome.used
@@ -677,6 +815,9 @@ impl Screen {
         if any || picked {
             self.follow_release();
             redraw = true;
+        }
+        if matches!(event, Event::PointerUp { .. } | Event::PointerCancel) {
+            self.gesture = None;
         }
         redraw
     }
@@ -699,7 +840,8 @@ impl Screen {
                     self.set_finished(!self.finished);
                 }
             }
-            Key::Delete | Key::Backspace => {
+            // The equaliser takes its own points away.
+            Key::Delete | Key::Backspace if !self.on_the_equaliser() => {
                 self.choose(Choice::Remove);
             }
             Key::Up | Key::Down if modifiers.word => {
@@ -717,8 +859,113 @@ impl Screen {
     }
 
     fn ring_on_a_button(&self) -> bool {
-        let plays = [self.ids.list, self.ids.picture];
-        self.tree.shows_ring() && !self.tree.focused().is_some_and(|id| plays.contains(&id))
+        let focused = self.tree.focused();
+        let plays = focused.is_some_and(|id| {
+            let turns = self.cards().is_some_and(|cards| {
+                let dials = [
+                    cards.starts,
+                    cards.strength,
+                    cards.width,
+                    cards.this_song,
+                    cards.ceiling,
+                ];
+                dials.contains(&id) || cards.is_picture(id)
+            });
+            [self.ids.list, self.ids.picture].contains(&id) || turns
+        });
+        self.tree.shows_ring() && !plays
+    }
+
+    fn cards(&self) -> Option<&Cards> {
+        let root = self.tree.root();
+        self.tree.get::<Layout>(root)?.cards.as_ref()
+    }
+
+    /// Lends the cards out, together with the widgets that they change.
+    fn with_cards<T>(&mut self, then: impl FnOnce(&mut Tree, &mut Cards) -> T) -> Option<T> {
+        let root = self.tree.root();
+        let mut cards = self.tree.get_mut::<Layout>(root)?.cards.take()?;
+        let done = then(&mut self.tree, &mut cards);
+        if let Some(layout) = self.tree.get_mut::<Layout>(root) {
+            layout.cards = Some(cards);
+        }
+        Some(done)
+    }
+
+    fn on_the_equaliser(&self) -> bool {
+        let focused = self.tree.focused();
+        self.cards()
+            .zip(focused)
+            .is_some_and(|(cards, id)| cards.is_picture(id))
+    }
+
+    /// Opens the menu of this song, at this place in the list.
+    fn open_menu(&mut self, id: u64, [x, y]: [f32; 2]) {
+        let songs = &self.doc.release().songs;
+        let others = songs.iter().filter(|song| song.id != id);
+        let mut to = vec![None];
+        let mut items = vec![MenuItem::new("Use these settings on all songs")];
+        for song in others {
+            to.push(Some(song.id));
+            items.push(MenuItem::new(format!(
+                "Use these settings on “{}”",
+                song.name
+            )));
+        }
+        if to.len() == 1 {
+            items = vec![MenuItem::new("Use these settings on all songs").disabled()];
+        }
+        self.copying = Some((id, to));
+        let area = self.tree.rect(self.ids.list);
+        let root = self.tree.root();
+        if let Some(layout) = self.tree.get_mut::<Layout>(root) {
+            layout.context = Some((self.ids.context, [area.x + x, area.y + y]));
+        }
+        if let Some(menu) = self.tree.get_mut::<MenuButton>(self.ids.context) {
+            menu.open_at(items);
+            self.wants_focus = Some(self.ids.context);
+        }
+    }
+
+    fn copy_settings(&mut self, item: usize) {
+        let Some((from, to)) = self.copying.take() else {
+            return;
+        };
+        let Some(&to) = to.get(item) else { return };
+        let count = self.doc.copy_settings(from, to);
+        let songs = match count {
+            0 => return,
+            1 => "1 song".to_owned(),
+            count => format!("{count} songs"),
+        };
+        let undo = shortcut('z', false);
+        self.news = Some(format!(
+            "Copied the settings to {songs}. Press {undo} to undo."
+        ));
+    }
+
+    /// What an action on the cards asks for. Returns whether it was about them.
+    fn act_on_cards(&mut self, id: WidgetId, action: &Action) -> bool {
+        let chosen = self.chosen.and_then(|id| self.doc.song(id)).cloned();
+        let Some(song) = chosen else { return false };
+        let followed = self
+            .with_cards(|tree, cards| cards.follow(tree, id, action, &song))
+            .flatten();
+        let Some(followed) = followed else {
+            return false;
+        };
+        if let Some(new) = followed.song {
+            let joins = followed.gesture.is_some() && followed.gesture == self.gesture;
+            if self.doc.edit(new, joins) {
+                self.gesture = followed.gesture;
+                self.quiet = Some(Instant::now() + QUIET);
+                self.news = None;
+            }
+        }
+        if followed.focus.is_some() {
+            self.wants_focus = followed.focus;
+        }
+        true
     }
 
     fn command_key(&mut self, key: Key, modifiers: Modifiers) -> bool {
@@ -740,7 +987,11 @@ impl Screen {
     }
 
     fn act(&mut self, id: WidgetId, action: Action) {
+        if self.act_on_cards(id, &action) {
+            return;
+        }
         match action {
+            Action::Chosen(item) if id == self.ids.context => self.copy_settings(item),
             Action::Chosen(item) if id == self.ids.name => {
                 if let Some(choice) = self.choices().get(item) {
                     self.choose(*choice);
@@ -839,6 +1090,9 @@ impl Screen {
     /// Does whatever is due: reading and sound. Returns whether to draw again.
     pub fn update(&mut self, now: Instant) -> bool {
         let mut redraw = self.follow_worker();
+        if self.quiet.take_if(|quiet| *quiet <= now).is_some() {
+            self.schedule();
+        }
         let rate = self.player.rate();
         let playing = self.player.playing();
         self.player.update();
@@ -854,7 +1108,8 @@ impl Screen {
     /// How long until [`update`](Self::update) has something to do.
     pub fn due(&self, now: Instant) -> Option<Duration> {
         let working = self.running.as_ref().map(|_| WORKING);
-        let all = [working, self.player.wake(), self.tree.help_due(now)];
+        let quiet = self.quiet.map(|quiet| quiet.saturating_duration_since(now));
+        let all = [working, quiet, self.player.wake(), self.tree.help_due(now)];
         all.into_iter().flatten().min()
     }
 
@@ -912,7 +1167,38 @@ impl Screen {
         if let Some(layout) = self.tree.get_mut::<Layout>(root) {
             layout.empty = empty;
         }
+        self.refresh_cards();
         self.refresh_words();
+    }
+
+    /// Makes the four cards agree with the chosen song.
+    fn refresh_cards(&mut self) {
+        let Some(id) = self.chosen else { return };
+        let Some(song) = self.doc.song(id).cloned() else {
+            return;
+        };
+        let songs = &self.doc.release().songs;
+        let tones: Vec<&[f32; BANDS]> = songs
+            .iter()
+            .filter(|other| other.id != id)
+            .filter_map(|other| self.known.get(&other.id)?.tone.as_ref())
+            .collect();
+        let others = (!tones.is_empty()).then(|| {
+            std::array::from_fn(|band| {
+                tones.iter().map(|tone| tone[band]).sum::<f32>() / tones.len() as f32
+            })
+        });
+        let known = self.known.get(&id);
+        let worked_out = known.and_then(|known| known.worked_out.as_ref());
+        let (trim_db, louder_db) = gains(&song, worked_out);
+        let shown = cards::Known {
+            evens: worked_out.and_then(|worked_out| worked_out.evens),
+            turned: worked_out.map(|_| trim_db + louder_db),
+            held: worked_out.map_or(0.0, |worked_out| worked_out.finished.held_db),
+            tone: known.and_then(|known| known.tone),
+            others,
+        };
+        self.with_cards(|tree, cards| cards.show(tree, &song, shown));
     }
 
     /// The items of the menu on the release's name.
@@ -1024,7 +1310,7 @@ impl Screen {
         }
         let finished = known.and_then(|known| known.worked_out.as_ref());
         match finished.map(|worked_out| worked_out.finished) {
-            Some(finished) if finished.held_db > SQUASHED => {
+            Some(finished) if finished.held_db > cards::SQUASHED => {
                 "This may sound squashed. Try a gentler aim.".into()
             }
             Some(finished) if !finished.reached => "This song can't get that loud.".into(),
@@ -1048,6 +1334,23 @@ impl Screen {
     pub fn is_moving(&self, now: Instant) -> bool {
         self.player.playing() || self.tree.is_moving(now)
     }
+}
+
+/// Taking the keyboard needs one, and uses none.
+struct NoClipboard;
+
+impl Clipboard for NoClipboard {
+    fn read(&mut self) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+
+    fn write(&mut self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+fn services_of<'a>(text: &'a mut TextSystem, clipboard: &'a mut dyn Clipboard) -> Services<'a> {
+    Services { text, clipboard }
 }
 
 fn is_sound(path: &Path) -> bool {

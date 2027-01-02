@@ -21,8 +21,8 @@ use fq_devices::{
     tone,
 };
 // The equaliser's picture is shared with the mastering app.
-pub use fq_devices::equaliser_picture::{CURVE_RATE, MARKS, across, curve, hertz_at, rounded};
 use fq_devices::equaliser_picture::LOWEST;
+pub use fq_devices::equaliser_picture::{CURVE_RATE, MARKS, across, curve, hertz_at, rounded};
 use fq_engine::device::{Curve, ParameterDescriptor, ParameterId, ParameterKind};
 use fq_ui::graph::{Drawing, Graph, Point};
 

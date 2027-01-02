@@ -133,6 +133,68 @@ impl Widget for Check {
     }
 }
 
+const DOT: f32 = 10.0;
+
+/// The dot that turns a card off or on. Sends [`Action::Pressed`].
+pub struct Dot {
+    about: &'static str,
+    pub on: bool,
+}
+
+impl Dot {
+    pub fn new(about: &'static str) -> Self {
+        Self { about, on: true }
+    }
+}
+
+impl Widget for Dot {
+    fn layout(&mut self, ctx: &mut LayoutCtx, max: Size) -> Size {
+        ctx.accept_focus();
+        Size::new(28.0_f32.min(max.w), look::CONTROL_HEIGHT.min(max.h))
+    }
+
+    fn event(&mut self, ctx: &mut EventCtx, event: &Event) -> Handled {
+        match event {
+            Event::PointerDown { .. } => {
+                ctx.request_focus();
+                ctx.emit(Action::Pressed);
+            }
+            _ if pressed_by_key(event) => ctx.emit(Action::Pressed),
+            _ => return Handled::No,
+        }
+        Handled::Yes
+    }
+
+    fn paint(&self, ctx: &mut PaintCtx, scene: &mut Scene) {
+        let theme = ctx.theme();
+        let area = ctx.rect();
+        let dot = Rect::new(
+            area.x + (area.w - DOT) / 2.0,
+            area.y + (area.h - DOT) / 2.0,
+            DOT,
+            DOT,
+        );
+        let fill = if self.on {
+            theme.accent()
+        } else {
+            theme.control()
+        };
+        scene.fill(dot, DOT / 2.0, fill);
+        if ctx.shows_ring() {
+            ring(scene, theme, dot, DOT / 2.0);
+        }
+    }
+
+    fn pointer_shape(&self, _: Pointing) -> PointerShape {
+        PointerShape::Hand
+    }
+
+    fn access(&self, node: &mut accesskit::Node) {
+        node.set_role(accesskit::Role::CheckBox);
+        node.set_label(self.about);
+    }
+}
+
 const PLAY: Size = Size { w: 32.0, h: 28.0 };
 
 /// The button that plays and stops. Sends [`Action::Pressed`].
@@ -214,6 +276,8 @@ pub enum Pick {
     Choose(u64),
     /// Put this song at this place, from 0.
     Move(u64, usize),
+    /// Open the menu of this song, at this place in the list.
+    Menu(u64, [f32; 2]),
 }
 
 struct Shaped {
@@ -338,6 +402,15 @@ impl Widget for List {
                 self.held = Some((id, point[1], None));
                 self.picks.push(Pick::Choose(id));
             }
+            Event::SecondaryDown { point, .. } => {
+                let Some(row) = self.row_at(point[1]) else {
+                    return Handled::No;
+                };
+                ctx.request_focus();
+                let id = self.lines[row].id;
+                self.picks.push(Pick::Choose(id));
+                self.picks.push(Pick::Menu(id, point));
+            }
             Event::PointerMove { point } => {
                 let Some((id, from, to)) = self.held else {
                     return Handled::No;
@@ -359,6 +432,19 @@ impl Widget for List {
                 if before == self.scrolled {
                     return Handled::No;
                 }
+            }
+            Event::KeyDown {
+                key: Key::Enter,
+                modifiers,
+                repeat: false,
+            } if !modifiers.command => {
+                let now = self.lines.iter().position(|l| Some(l.id) == self.chosen);
+                let Some(now) = now else {
+                    return Handled::No;
+                };
+                let below = HEADER + (now + 1) as f32 * ROW - self.scrolled;
+                self.picks
+                    .push(Pick::Menu(self.lines[now].id, [SIDE + 34.0, below]));
             }
             Event::KeyDown { key, modifiers, .. } if !modifiers.command && !modifiers.word => {
                 let now = self.lines.iter().position(|l| Some(l.id) == self.chosen);

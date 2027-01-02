@@ -14,7 +14,9 @@ use std::time::{Duration, Instant};
 use common::{RATE, Random, Sound, bits, mixes, sides, song, turned};
 use fq_devices::{compressor, equaliser, limiter, utility};
 use fq_dsp::loudness::{Loudness, PeakFinder};
-use fq_master::{Aim, COMPRESSOR, EQUALISER, Finished, LIMITER, Song, UTILITY, finish, finish_from, render};
+use fq_master::{
+    Aim, COMPRESSOR, EQUALISER, Finished, LIMITER, Song, UTILITY, finish, finish_from, render,
+};
 
 /// How far a finished song may be from its aim, in LU.
 const CLOSE: f32 = 0.2;

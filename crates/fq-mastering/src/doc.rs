@@ -126,6 +126,45 @@ impl Document {
         self.change(|release| release.aim = aim)
     }
 
+    /// Gives a song new settings. One that `joins` the change before it is taken back with
+    /// it, as the steps of one drag are.
+    pub fn edit(&mut self, new: Song, joins: bool) -> bool {
+        let depth = self.undo.len().min(MOST_UNDO - 1);
+        let changed = self.change(|release| {
+            if let Some(song) = release.songs.iter_mut().find(|song| song.id == new.id) {
+                *song = new;
+            }
+        });
+        if changed && joins && depth > 0 && self.undo.len() > depth {
+            self.undo.pop();
+        }
+        changed
+    }
+
+    /// Copies the settings of the four cards from one song to another, or to all the others.
+    /// Returns how many songs changed.
+    pub fn copy_settings(&mut self, from: u64, to: Option<u64>) -> usize {
+        let Some(source) = self.song(from) else {
+            return 0;
+        };
+        let (effects, beside_db) = (source.effects.clone(), source.beside_db);
+        let mut count = 0;
+        self.change(|release| {
+            let others = release
+                .songs
+                .iter_mut()
+                .filter(|song| song.id != from && to.is_none_or(|to| to == song.id));
+            for song in others {
+                if (&song.effects, song.beside_db) != (&effects, beside_db) {
+                    song.effects.clone_from(&effects);
+                    song.beside_db = beside_db;
+                    count += 1;
+                }
+            }
+        });
+        count
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }

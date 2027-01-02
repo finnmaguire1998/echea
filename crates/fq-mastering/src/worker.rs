@@ -11,7 +11,7 @@ use std::{
     thread,
 };
 
-use fq_master::{Aim, Finished, Song, Source, finish};
+use fq_master::{Aim, BANDS, Finished, Song, Source, average_tone, finish_from};
 
 use crate::sound::{self, Column, RATE, Sound, Unreadable};
 
@@ -21,10 +21,15 @@ pub struct Job {
     pub song: Song,
     /// The aim to work it out for, or `None` to only read it.
     pub aim: Option<Aim>,
-    /// The song, if it is in memory already.
-    pub sound: Option<Arc<Sound>>,
+    /// The song, if it is in memory already, and the same at the speakers' rate. Nothing is
+    /// said about a song that comes this way, because it has all been said.
+    pub sound: Option<(Arc<Sound>, Arc<Sound>)>,
     /// The rate that the speakers run at.
     pub device_rate: u32,
+    /// How the song came out last time, which is where to start from.
+    pub last_time: Option<Finished>,
+    /// Whether its tone is not known yet.
+    pub tone: bool,
 }
 
 pub enum News {
@@ -35,12 +40,21 @@ pub enum News {
         rate: u32,
         picture: Vec<Column>,
         loudness: Option<f32>,
+        /// If it was asked for. `None` inside if the song is silent.
+        tone: Option<Option<Box<[f32; BANDS]>>>,
     },
+    /// The new loudness, as soon as it is known.
     WorkedOut {
         aim: Aim,
+        song: Box<Song>,
         finished: Finished,
+    },
+    /// What the finished song looks like, and what the effects did to it.
+    Drawn {
         picture: Vec<Column>,
         held: Vec<f32>,
+        /// The furthest that the compressor turned it down, in dB.
+        evens: f32,
     },
     Unreadable(Unreadable),
     /// The job is over, whether it was done or stopped. Always the last.
@@ -106,29 +120,61 @@ impl Worker {
 
 /// Does a job. It stops without a word as soon as `carry_on` returns false.
 fn run(job: Job, carry_on: &mut dyn FnMut(f32) -> bool, tell: &mut dyn FnMut(News)) {
-    let sound = match job.sound {
-        Some(sound) => sound,
+    let sound = match job.sound.clone() {
+        Some((sound, _)) => sound,
         None => {
-            let read = match &job.song.from {
-                Source::File(path) => sound::load(path, carry_on),
-                Source::Echea { .. } => Some(Err(Unreadable::Because(
-                    "This version can't open songs from Echea yet.".into(),
-                ))),
+            let Some(sound) = read(&job, carry_on, tell) else {
+                return;
             };
-            match read {
-                None => return,
-                Some(Err(why)) => return tell(News::Unreadable(why)),
-                Some(Ok(sound)) => Arc::new(sound),
-            }
+            sound
         }
+    };
+    let Some(aim) = job.aim else { return };
+    let mix = [&sound.left[..], &sound.right];
+    let last_time = job.last_time.as_ref();
+    let Some(finished) = finish_from(&job.song, aim, mix, RATE, last_time, carry_on) else {
+        return;
+    };
+    tell(News::WorkedOut {
+        aim,
+        song: Box::new(job.song.clone()),
+        finished,
+    });
+    let Some((picture, held, evens)) =
+        sound::finished_picture(&job.song, &finished, &sound, carry_on)
+    else {
+        return;
+    };
+    tell(News::Drawn {
+        picture,
+        held,
+        evens,
+    });
+}
+
+/// Reads the song, and says what it is like. `None` if it cannot be read, or was stopped.
+fn read(
+    job: &Job,
+    carry_on: &mut dyn FnMut(f32) -> bool,
+    tell: &mut dyn FnMut(News),
+) -> Option<Arc<Sound>> {
+    let read = match &job.song.from {
+        Source::File(path) => sound::load(path, carry_on),
+        Source::Echea { .. } => Some(Err(Unreadable::Because(
+            "This version can't open songs from Echea yet.".into(),
+        ))),
+    };
+    let sound = match read? {
+        Err(why) => {
+            tell(News::Unreadable(why));
+            return None;
+        }
+        Ok(sound) => Arc::new(sound),
     };
     let played = if job.device_rate == RATE {
         Arc::clone(&sound)
     } else {
-        let Some(other) = sound::at_rate(&sound, job.device_rate, carry_on) else {
-            return;
-        };
-        Arc::new(other)
+        Arc::new(sound::at_rate(&sound, job.device_rate, carry_on)?)
     };
     tell(News::Read {
         sound: Arc::clone(&sound),
@@ -136,22 +182,11 @@ fn run(job: Job, carry_on: &mut dyn FnMut(f32) -> bool, tell: &mut dyn FnMut(New
         rate: job.device_rate,
         picture: sound::picture(&sound),
         loudness: sound::loudness(&sound),
+        tone: job
+            .tone
+            .then(|| average_tone([&sound.left, &sound.right], RATE).map(Box::new)),
     });
-    let Some(aim) = job.aim else { return };
-    let mix = [&sound.left[..], &sound.right];
-    let Some(finished) = finish(&job.song, aim, mix, RATE, carry_on) else {
-        return;
-    };
-    let Some((picture, held)) = sound::finished_picture(&job.song, &finished, &sound, carry_on)
-    else {
-        return;
-    };
-    tell(News::WorkedOut {
-        aim,
-        finished,
-        picture,
-        held,
-    });
+    Some(sound)
 }
 
 /// The file that a song comes from, if it comes from one.

@@ -12,8 +12,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use fq_engine::spsc::{self, Consumer, Producer};
 use fq_devices::limiter;
+use fq_engine::spsc::{self, Consumer, Producer};
 use fq_master::{Chain, LIMITER, Song};
 use fq_platform::{
     audio::{AudioError, AudioEvent, StreamConfig},
@@ -582,9 +582,10 @@ impl Player {
             return;
         }
         if self.link.is_some() {
-            let same = self.spec.as_ref().filter(|old| {
-                Arc::ptr_eq(&old.sound, &spec.sound) && old.rate == spec.rate
-            });
+            let same = self
+                .spec
+                .as_ref()
+                .filter(|old| Arc::ptr_eq(&old.sound, &spec.sound) && old.rate == spec.rate);
             match same.map(|old| turns(old, &spec)) {
                 Some(Some(commands)) => {
                     for command in commands {
