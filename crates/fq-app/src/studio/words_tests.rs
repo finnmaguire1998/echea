@@ -333,3 +333,36 @@ fn a_paste_splits_into_lines_and_the_song_keeps_them() {
     assert!(t.undo());
     assert_eq!(t.lyrics(), []);
 }
+
+#[test]
+fn the_full_window_keeps_the_keyboard_after_a_click_and_tab() {
+    let mut t = Test::with_words("a");
+    t.click_on(t.studio.words.open_full);
+    let point = [600.0, 400.0];
+    t.down(point);
+    t.send(Event::PointerUp { point });
+    t.key(Key::Tab);
+    t.key(Key::Tab);
+    assert_eq!(t.focused(), Some(t.studio.words.full));
+    t.key(Key::Escape);
+    assert!(!t.studio.shell().is_words_full());
+}
+
+#[test]
+fn only_what_is_heard_or_closes_works_over_the_full_window() {
+    let mut t = Test::with_words("a");
+    t.studio.open_words_full(&mut t.text);
+    assert!(!t.studio.can_choose(ActionId::Undo));
+    assert!(!t.studio.can_choose(ActionId::Save));
+    assert!(t.studio.can_choose(ActionId::Play));
+    assert!(t.studio.can_choose(ActionId::WordsFull));
+}
+
+#[test]
+fn there_is_no_bar_to_type_without_words() {
+    let mut t = Test::new();
+    t.open_words_panel();
+    t.studio.run(ActionId::LineBar, false, &mut t.text);
+    t.write_words("la");
+    assert_eq!(t.typing().text(), "la");
+}

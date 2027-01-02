@@ -1040,12 +1040,7 @@ impl<O: Output> Studio<O> {
         if self.shell().is_finder_open() && action != ActionId::Find {
             return false;
         }
-        // The words cover everything, so only what can be heard or closed works.
-        let heard = matches!(
-            action,
-            ActionId::Play | ActionId::PlayOn | ActionId::Record | ActionId::Loop
-        );
-        if self.shell().is_words_full() && !heard {
+        if !self.words_allow(action) {
             return false;
         }
         if action.is_for_grid() && !self.grid_has_keys(action) {

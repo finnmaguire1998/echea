@@ -77,7 +77,6 @@ impl Tabs {
         }
     }
 
-    /// Puts a small dot after the names of these tabs. Returns whether that is a change.
     /// Puts these tabs in place of the others. The first is selected if the one that was
     /// is gone. Lay out again afterwards.
     pub fn set_tabs(&mut self, tabs: &[&str]) {
@@ -90,6 +89,7 @@ impl Tabs {
         }
     }
 
+    /// Puts a small dot after the names of these tabs. Returns whether that is a change.
     pub fn set_dots(&mut self, dotted: &[bool]) -> bool {
         let changed = self.dotted != dotted;
         if changed {

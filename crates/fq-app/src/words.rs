@@ -194,10 +194,17 @@ impl Widget for Stage {
                 }
                 Handled::Yes
             }
-            // Nothing behind gets the pointer.
-            Event::PointerDown { .. } | Event::Scroll { .. } | Event::SecondaryDown { .. } => {
+            // Nothing behind gets the pointer, or the keyboard.
+            Event::PointerDown { .. } => {
+                ctx.request_focus();
                 Handled::Yes
             }
+            Event::Scroll { .. } | Event::SecondaryDown { .. } => Handled::Yes,
+            Event::KeyDown {
+                key: Key::Tab,
+                modifiers,
+                ..
+            } if !modifiers.command => Handled::Yes,
             _ => Handled::No,
         }
     }

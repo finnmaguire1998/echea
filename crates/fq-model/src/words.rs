@@ -50,15 +50,18 @@ pub struct Splice {
 }
 
 /// The change that makes `old` read as `text`, and keeps each line's place with its words.
-/// `None` if nothing changes. Lines and characters past the limits are left out.
-pub fn retyped(old: &[WordLine], text: &str) -> Option<Splice> {
+/// `None` if nothing changes. Lines and characters past the limits are left out. `caret` is
+/// the line that the caret is in afterwards, which tells apart lines that read the same.
+pub fn retyped(old: &[WordLine], text: &str, caret: usize) -> Option<Splice> {
     let typed = text.split('\n').filter(|_| !text.is_empty());
     let new: Vec<String> = typed
         .take(WordLine::MOST)
         .map(|line| line.chars().take(WordLine::LONGEST).collect())
         .collect();
     let pairs = old.iter().zip(&new);
-    let start = pairs.take_while(|(old, new)| old.text == **new).count();
+    let same = pairs.take_while(|(old, new)| old.text == **new).count();
+    // Nothing changed below the caret.
+    let start = same.min(caret);
     let pairs = old[start..].iter().rev().zip(new[start..].iter().rev());
     let end = pairs.take_while(|(old, new)| old.text == **new).count();
     let removed = &old[start..old.len() - end];
@@ -158,7 +161,7 @@ mod tests {
     }
 
     fn retype(old: &[WordLine], text: &str) -> Vec<WordLine> {
-        retyped(old, text).map_or_else(|| old.to_vec(), |splice| after(old, &splice))
+        retyped(old, text, usize::MAX).map_or_else(|| old.to_vec(), |splice| after(old, &splice))
     }
 
     #[test]
@@ -167,13 +170,13 @@ mod tests {
         let texts: Vec<_> = lines.iter().map(|line| line.text.as_str()).collect();
         assert_eq!(texts, ["one", "two", "", "three"]);
         assert_eq!(retype(&lines, ""), []);
-        assert_eq!(retyped(&lines, "one\ntwo\n\nthree"), None);
+        assert_eq!(retyped(&lines, "one\ntwo\n\nthree", 0), None);
     }
 
     #[test]
     fn only_the_lines_that_differ_are_replaced() {
         let old = [line("one", 1), line("two", 2), line("three", 3)];
-        let splice = retyped(&old, "one\ntwos\nthree").unwrap();
+        let splice = retyped(&old, "one\ntwos\nthree", 1).unwrap();
         assert_eq!((splice.at, splice.remove), (1, 1));
         assert_eq!(splice.insert, [line("twos", 2)]);
     }
@@ -272,5 +275,18 @@ mod tests {
             assert_eq!(song.apply(bad), Err(EditError::BadWords));
         }
         assert_eq!(song, Song::default());
+    }
+
+    #[test]
+    fn deleting_one_of_two_lines_that_read_the_same_keeps_the_other_ones_place() {
+        let old = [
+            WordLine::new("la", Some(0)),
+            WordLine::new("la", Some(3840)),
+            WordLine::new("end", None),
+        ];
+        for (caret, kept) in [(0, Some(3840)), (1, Some(0))] {
+            let splice = retyped(&old, "la\nend", caret).unwrap();
+            assert_eq!(after(&old, &splice)[0].at, kept);
+        }
     }
 }

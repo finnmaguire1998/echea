@@ -151,7 +151,8 @@ impl<O: Output> Studio<O> {
 
     fn words_typed(&mut self) {
         let typed = self.typing().text().to_owned();
-        let Some(splice) = words::retyped(self.history.song().words(), &typed) else {
+        let caret = self.typing().caret_line();
+        let Some(splice) = words::retyped(self.history.song().words(), &typed, caret) else {
             return;
         };
         let line = (splice.remove <= 1 && splice.insert.len() == 1).then_some(splice.at);
@@ -227,6 +228,10 @@ impl<O: Output> Studio<O> {
             self.note_message = Some(OPEN_FIRST.into());
             return;
         }
+        if self.history.song().words().is_empty() {
+            self.note_message = Some("There are no words yet.".into());
+            return;
+        }
         let typing = self.typing();
         let line = typing.caret_line();
         typing.type_number(line);
@@ -259,12 +264,23 @@ impl<O: Output> Studio<O> {
         true
     }
 
+    /// Whether this can be done. The full window covers everything, so then only what can be
+    /// heard or closed can.
+    pub(super) fn words_allow(&mut self, action: ActionId) -> bool {
+        let heard = matches!(
+            action,
+            ActionId::Play | ActionId::PlayOn | ActionId::Record | ActionId::Loop
+        );
+        heard || action == ActionId::WordsFull || !self.shell().is_words_full()
+    }
+
     pub(super) fn open_words_full(&mut self, text: &mut TextSystem) {
         if self.shell().is_words_full() || self.tree.is_dragging() {
             return;
         }
         self.finish_renaming(true);
         self.words.back = self.tree.focused();
+        self.bring_main();
         self.shell().set_words_full(true);
         self.show_words();
         self.tracks.to_focus = Some(self.words.full);
