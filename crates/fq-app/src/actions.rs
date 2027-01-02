@@ -7,7 +7,9 @@ use std::collections::BTreeMap;
 
 use crate::auto_grid::Auto;
 use fq_devices::{
-    crush, drive, drum_kit, echo, filter,
+    crush, drive,
+    drum::DrumKind,
+    drum_kit, echo, filter, one_drum,
     presets::{Category, KITS, PRESETS, PresetId},
     reverb, tone, utility,
 };
@@ -380,7 +382,7 @@ pub fn all() -> Vec<ActionId> {
     all.extend(Panel::ALL.map(AddPanel));
     all.extend(effect_row::Choice::ALL.map(Effect));
     all.extend(PRESETS.iter().chain(KITS).map(|preset| Preset(preset.id)));
-    all.extend((0..drum_kit::PLACES.len() as u8).map(AddDrum));
+    all.extend((0..one_drum::DRUMS.len() as u8).map(AddDrum));
     let pad = [
         PadChoice::Color,
         PadChoice::Mute,
@@ -539,7 +541,7 @@ impl ActionId {
             Self::ShowInstrument => "effects.show_instrument",
             Self::MoreInstruments => "sound.more_instruments",
             Self::AddDrum(drum) => {
-                let place = drum_kit::PLACES.get(usize::from(drum))?;
+                let place = one_drum::DRUMS.get(usize::from(drum))?;
                 let name = place.name.to_lowercase().replace(' ', "_");
                 return Some(format!("pads.add.{name}"));
             }
@@ -820,7 +822,14 @@ impl ActionId {
             Self::ShowInstrument => "synth drums envelope adsr lfo oscillator portamento",
             Self::MoreInstruments => "download packs orchestra piano guitar recorded",
             Self::ShowEffect(_) => "show fx",
-            Self::AddDrum(_) => "new pad sound",
+            Self::AddDrum(drum) => match one_drum::DRUMS.get(usize::from(drum)).map(|d| d.kind) {
+                Some(DrumKind::Rim) => "new pad sound percussion side stick",
+                Some(DrumKind::Shaker) => "new pad sound percussion maraca",
+                Some(DrumKind::Cowbell) => "new pad sound percussion",
+                Some(DrumKind::Crash | DrumKind::Ride) => "new pad sound cymbal",
+                Some(DrumKind::HandDrum) => "new pad sound percussion conga bongo",
+                _ => "new pad sound",
+            },
             Self::Pad(PadChoice::Color) => "drum color",
             Self::Pad(_) => "drum",
             Self::MovePad(_) => "drum swap rearrange reorder",
@@ -1558,6 +1567,12 @@ mod tests {
                 "add.closed_hat",
                 "add.open_hat",
                 "add.tom",
+                "add.rim",
+                "add.shaker",
+                "add.cowbell",
+                "add.crash",
+                "add.ride",
+                "add.hand_drum",
                 "colour",
                 "mute",
                 "solo",

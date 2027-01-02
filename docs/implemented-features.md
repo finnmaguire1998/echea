@@ -37,6 +37,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Export the whole song as a stereo WAV file, 24-bit at 48 kHz (⌘E).
 - The file includes the end of each sound and echo as it fades.
 - You can keep working while it exports, see how far it has got, and cancel it.
+- Afterwards it says how loud the file is, in LUFS as streaming services measure it, and its highest peak.
 
 ## Playing the song
 
@@ -197,6 +198,7 @@ A second app beside Echea. Its name is a working one.
 ## Drum pads
 
 - A new drum track has sixteen pads, with a drum on six of them. Add more drums to the empty ones, and use the arrows to reach further pads.
+- Twelve drums to choose from: the six of the drum kit, and a rim, shaker, cowbell, crash, ride and hand drum. Each has a control of its own, such as how metallic the crash is.
 - Give each pad its own effects, volume and pan. Mute it, or hear it alone.
 - Choose which pads cut a pad off, as a closed hat does to an open one.
 - Drag a pad to move it, or to swap it with another. Its notes go with it. From the keyboard, hold ⌥ and press an arrow, or find "Move the pad".
