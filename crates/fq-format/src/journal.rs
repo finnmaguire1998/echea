@@ -28,9 +28,10 @@ use crate::{
 /// movements of the pedal and the wheels, version 12 no sound files on pads, version 13 no
 /// movements of single notes, version 14 no timing, version 15 no key, version 16 no
 /// instruments made of many recordings, version 17 no notes that were switched off, version 18
-/// no clips of sound, and version 19 no swing. Edits that follow recovered ones go into the same
-/// file, so lines of this version can come after a first line that says an older one.
-const VERSION: u32 = 20;
+/// no clips of sound, version 19 no swing, and version 20 no pressure or swell. Edits that
+/// follow recovered ones go into the same file, so lines of this version can come after a first
+/// line that says an older one.
+const VERSION: u32 = 21;
 
 #[derive(Serialize)]
 struct StartData<'a> {

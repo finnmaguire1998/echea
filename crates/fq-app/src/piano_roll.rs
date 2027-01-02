@@ -401,7 +401,7 @@ pub struct PianoRoll {
     shows_lane: bool,
     /// The last layout had room for it.
     lane_fits: bool,
-    /// The lane that was chosen. Drums only have loudness.
+    /// The lane that was chosen. Drums only have loudness and the swell.
     lane: Lane,
     /// The name of each lane.
     lane_names: Vec<TextLayout>,
@@ -413,8 +413,8 @@ pub struct PianoRoll {
     marks_crowded: bool,
     /// Loudness that is being changed with the pointer, and what to go back to.
     loudness: Option<(velocity::Drag, Before)>,
-    /// What the pedal and each wheel do, in the order of [`MoveKind::ALL`].
-    lane_moves: [move_lane::Points; 3],
+    /// What each pedal and wheel does, in the order of [`MoveKind::ALL`]. Counted from rest.
+    lane_moves: [move_lane::Points; MoveKind::ALL.len()],
     /// The same for one of them, being changed with the pointer.
     lane_drag: Option<LaneDrag>,
     /// Where the keyboard is in that lane, while it works there.
@@ -778,6 +778,7 @@ impl PianoRoll {
         let length = clip.map_or(0, |clip| clip.times().content_end());
         let moves = MoveKind::ALL.map(|kind| {
             let moves = clip.into_iter().flat_map(|clip| clip.moves(kind));
+            let moves = moves.map(|(at, value)| (at, move_lane::from_rest(kind, value)));
             moves.collect::<Vec<_>>()
         });
         if (&self.notes, self.length, &self.lane_moves) != (&notes, length, &moves) {
@@ -988,7 +989,7 @@ impl PianoRoll {
 
     /// The lane that shows, or would if there were room.
     pub fn lane(&self) -> Lane {
-        if self.is_drums() {
+        if self.is_drums() && !self.lane.is_for_drums() {
             Lane::Loudness
         } else {
             self.lane
@@ -1001,6 +1002,18 @@ impl PianoRoll {
             self.lane_place = None;
             self.lane = lane;
         }
+    }
+
+    /// The lanes to choose from. Most keyboards do not send pressure, so that only joins them
+    /// once the clip has some, or someone asked for it by name.
+    pub fn lanes(&self) -> Vec<Lane> {
+        let mut lanes = Lane::ALL.to_vec();
+        lanes.retain(|lane| match lane {
+            _ if self.is_drums() => lane.is_for_drums(),
+            Lane::Pressure => self.is_in_use(*lane) || self.lane == *lane,
+            _ => true,
+        });
+        lanes
     }
 
     /// The lane that Louder and Quieter work on, which is loudness while none shows.

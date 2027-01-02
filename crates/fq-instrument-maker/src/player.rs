@@ -381,7 +381,7 @@ fn follow(held: &mut Vec<(LiveKey, u8, u8)>, played: Played) {
                 held.push((note.key, pitch, velocity));
             }
             LiveAction::End => held.retain(|(key, _, _)| *key != note.key),
-            LiveAction::Move(_) => {}
+            LiveAction::Press(_) | LiveAction::Move(_) => {}
         },
         Played::Note { .. } => {}
         Played::Stopped { .. } => held.clear(),

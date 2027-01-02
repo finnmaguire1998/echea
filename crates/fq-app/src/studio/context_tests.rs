@@ -44,7 +44,12 @@ impl Test {
         self.key(Key::Enter);
     }
 
-    fn act_on(&mut self, action: ActionId) {
+    /// Does this to the chosen track, as its row's menu does.
+    pub(super) fn act_on_track(&mut self, choice: Choice) {
+        self.act_on(ActionId::Track(choice));
+    }
+
+    pub(super) fn act_on(&mut self, action: ActionId) {
         self.studio.run(action, false, &mut self.text);
         self.studio.refresh();
         self.studio.layout(self.size, &mut self.text);
@@ -369,7 +374,9 @@ fn the_menu_of_a_track_leaves_the_chosen_track() {
             "Move up",
             "(Move down)",
             "-",
-            "Delete"
+            "Delete",
+            "-",
+            "Played by…"
         ]
     );
     assert_eq!(t.studio.tracks.chosen, chosen);

@@ -2165,7 +2165,7 @@ pub(crate) mod tests {
                 Command::SetInstrument(id, new, Box::new(instrument))
             }
             40..=42 => {
-                let kind = MoveKind::ALL[below(3) as usize];
+                let kind = MoveKind::ALL[below(5) as usize];
                 let start = below(8) as i64;
                 // Some are refused.
                 let moves = (0..below(4))
@@ -2175,7 +2175,7 @@ pub(crate) mod tests {
             }
             46 => Command::SwitchNote(some, below(2) == 0),
             43..=45 => {
-                let kind = NoteMoveKind::ALL[below(3) as usize];
+                let kind = NoteMoveKind::ALL[below(4) as usize];
                 // Some are refused.
                 let points = (0..below(4) as i64).map(|i| (i, below(103) as i16 - 1));
                 Command::SetNoteMoves(some, kind, points.collect())

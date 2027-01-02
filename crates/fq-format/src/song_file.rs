@@ -74,8 +74,8 @@ struct SongData {
     keys: Vec<String>,
     /// It is there from version 19 on. One that is straight is written too.
     swing: SwingData,
-    /// The rows of the live grid. Always empty for now.
-    scenes: [(); 0],
+    /// The rows of the live grid. There are none yet, so for now this has only [`marks`].
+    scenes: Vec<&'static str>,
     tracks: Vec<TrackData>,
 }
 
@@ -355,6 +355,8 @@ pub enum ControlData {
     Pedal,
     Bend,
     Wheel,
+    Pressure,
+    Swell,
 }
 
 impl From<MoveKind> for ControlData {
@@ -363,6 +365,8 @@ impl From<MoveKind> for ControlData {
             MoveKind::Pedal => Self::Pedal,
             MoveKind::Bend => Self::Bend,
             MoveKind::Wheel => Self::Wheel,
+            MoveKind::Pressure => Self::Pressure,
+            MoveKind::Swell => Self::Swell,
         }
     }
 }
@@ -373,15 +377,19 @@ impl From<ControlData> for MoveKind {
             ControlData::Pedal => Self::Pedal,
             ControlData::Bend => Self::Bend,
             ControlData::Wheel => Self::Wheel,
+            ControlData::Pressure => Self::Pressure,
+            ControlData::Swell => Self::Swell,
         }
     }
 }
 
 /// The names of the lists of movements in a clip, and what the user reads about each.
-const MOVES: [(MoveKind, &str, &str); 3] = [
+const MOVES: [(MoveKind, &str, &str); 5] = [
     (MoveKind::Pedal, "pedal", "sustain pedal"),
     (MoveKind::Bend, "bend", "pitch wheel"),
     (MoveKind::Wheel, "wheel", "modulation wheel"),
+    (MoveKind::Pressure, "pressure", "pressure"),
+    (MoveKind::Swell, "swell", "swell"),
 ];
 
 /// A key as it is written: "5 major" is F major, and "none" is no key.
@@ -424,6 +432,11 @@ pub struct ClipData {
     bend: MovesData,
     #[serde(default, skip_serializing_if = "MovesData::is_empty")]
     wheel: MovesData,
+    /// An older version leaves this and the next out. See [`marks`].
+    #[serde(default, skip_serializing_if = "MovesData::is_empty")]
+    pressure: MovesData,
+    #[serde(default, skip_serializing_if = "MovesData::is_empty")]
+    swell: MovesData,
     /// It is `null` if the clip is heard as it was played. It is there from version 13 on.
     #[serde(default)]
     timing: Option<TimingData>,
@@ -507,13 +520,17 @@ pub struct MovingNoteData {
     brightness_moves: PointsData,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     loudness_moves: PointsData,
+    /// An older version leaves this out. See [`marks`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pressure_moves: PointsData,
 }
 
 /// The names of those lists.
-const NOTE_MOVES: [(NoteMoveKind, &str); 3] = [
+const NOTE_MOVES: [(NoteMoveKind, &str); 4] = [
     (NoteMoveKind::Pitch, "pitch_moves"),
     (NoteMoveKind::Brightness, "brightness_moves"),
     (NoteMoveKind::Loudness, "loudness_moves"),
+    (NoteMoveKind::Pressure, "pressure_moves"),
 ];
 
 impl MovingNoteData {
@@ -525,6 +542,7 @@ impl MovingNoteData {
             pitch_moves: points(NoteMoveKind::Pitch),
             brightness_moves: points(NoteMoveKind::Brightness),
             loudness_moves: points(NoteMoveKind::Loudness),
+            pressure_moves: points(NoteMoveKind::Pressure),
         }
     }
 
@@ -535,6 +553,7 @@ impl MovingNoteData {
             .with(NoteMoveKind::Pitch, self.pitch_moves)
             .with(NoteMoveKind::Brightness, self.brightness_moves)
             .with(NoteMoveKind::Loudness, self.loudness_moves)
+            .with(NoteMoveKind::Pressure, self.pressure_moves)
             .with_on(!self.off);
         Some((id, note, moves))
     }
@@ -547,6 +566,7 @@ pub enum NoteControlData {
     Pitch,
     Brightness,
     Loudness,
+    Pressure,
 }
 
 impl From<NoteMoveKind> for NoteControlData {
@@ -555,6 +575,7 @@ impl From<NoteMoveKind> for NoteControlData {
             NoteMoveKind::Pitch => Self::Pitch,
             NoteMoveKind::Brightness => Self::Brightness,
             NoteMoveKind::Loudness => Self::Loudness,
+            NoteMoveKind::Pressure => Self::Pressure,
         }
     }
 }
@@ -565,6 +586,7 @@ impl From<NoteControlData> for NoteMoveKind {
             NoteControlData::Pitch => Self::Pitch,
             NoteControlData::Brightness => Self::Brightness,
             NoteControlData::Loudness => Self::Loudness,
+            NoteControlData::Pressure => Self::Pressure,
         }
     }
 }
@@ -872,6 +894,8 @@ impl ClipData {
             pedal: MovesData::new(clip.moves(MoveKind::Pedal)),
             bend: MovesData::new(clip.moves(MoveKind::Bend)),
             wheel: MovesData::new(clip.moves(MoveKind::Wheel)),
+            pressure: MovesData::new(clip.moves(MoveKind::Pressure)),
+            swell: MovesData::new(clip.moves(MoveKind::Swell)),
             timing: clip.timing().map(TimingData::new),
             key: clip.own_key().map(key_text),
             notes: (clip.notes())
@@ -905,6 +929,8 @@ impl ClipData {
             .with_moves(MoveKind::Pedal, self.pedal.points()?)
             .with_moves(MoveKind::Bend, self.bend.points()?)
             .with_moves(MoveKind::Wheel, self.wheel.points()?)
+            .with_moves(MoveKind::Pressure, self.pressure.points()?)
+            .with_moves(MoveKind::Swell, self.swell.points()?)
             .with_timing(timing)
             .with_key(own_key)
             .with_notes(notes);
@@ -1003,7 +1029,7 @@ pub fn write(song: &Song, identity: &Identity) -> String {
             .into_iter()
             .collect(),
         swing: SwingData::new(song.swing()),
-        scenes: [],
+        scenes: marks(song),
         tracks: song
             .tracks()
             .map(|(id, track)| TrackData::new(id, track))
@@ -1012,6 +1038,33 @@ pub fn write(song: &Song, identity: &Identity) -> String {
     let mut text = layout::to_string(&data).expect("plain data always has a JSON form");
     text.push('\n');
     text
+}
+
+/// These are in the list of scenes when the song has what they name. Older versions of the app
+/// open such a file without it, and say that some of the song was left out, as they do whenever
+/// that list is not empty. So the version number stays as it was.
+const PRESSURE: &str = "pressure";
+const SWELLS: &str = "swells";
+
+fn marks(song: &Song) -> Vec<&'static str> {
+    let clips = || song.tracks().flat_map(|(_, track)| track.clips());
+    let has = |kind| clips().any(|(_, clip)| clip.moves(kind).next().is_some());
+    let presses_a_note = || {
+        let mut notes = clips().flat_map(|(_, clip)| clip.moving_notes());
+        notes.any(|(_, moves)| !moves.points(NoteMoveKind::Pressure).is_empty())
+    };
+    let pressure = has(MoveKind::Pressure) || presses_a_note();
+    let pressure = pressure.then_some(PRESSURE);
+    let swells = has(MoveKind::Swell).then_some(SWELLS);
+    pressure.into_iter().chain(swells).collect()
+}
+
+/// Whether this version knows everything in the list of scenes.
+fn knows(scenes: Option<&Value>) -> bool {
+    let is_known = |scene: &Value| [PRESSURE, SWELLS].iter().any(|mark| scene == mark);
+    scenes
+        .and_then(Value::as_array)
+        .is_some_and(|scenes| scenes.iter().all(is_known))
 }
 
 #[derive(Debug)]
@@ -1050,7 +1103,7 @@ pub fn read(bytes: &[u8]) -> Result<Loaded, Unreadable> {
             if tracks.is_empty() {
                 reader.problems.push("The list of tracks is empty.".into());
             }
-            if value.get("scenes") != Some(&json!([])) {
+            if !knows(value.get("scenes")) {
                 let unknown = "Some of the song is not known to this version of Echea, so \
                                it was left out.";
                 reader.problems.push(unknown.into());

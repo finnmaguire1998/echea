@@ -7,7 +7,6 @@ use std::sync::{
 };
 
 use fq_engine::{
-    live::LiveSender,
     player::{LiveAction, LiveNote},
     spsc::Producer,
 };
@@ -18,7 +17,8 @@ use fq_platform::{
 };
 
 use crate::{
-    knobs::{self, Turned},
+    knobs::{self, Button, Heard, Taken},
+    routing::Router,
     touch::Touch,
 };
 
@@ -43,6 +43,8 @@ const MOST_HELD: usize = 256;
 pub struct Translator {
     shared: Arc<Shared>,
     player: Player,
+    /// What is played now goes to a track whose notes are its own, such as drums.
+    pub plain: bool,
     /// The first key and the number of voices of each note that is held, on any keyboard.
     /// A place with no voices is free.
     held: Box<[(u64, u8); MOST_HELD]>,
@@ -53,6 +55,7 @@ impl Translator {
         Self {
             shared,
             player: Player::default(),
+            plain: false,
             held: Box::new([(0, 0); MOST_HELD]),
         }
     }
@@ -65,6 +68,21 @@ impl Translator {
         let (channel, pressed) = match event.message {
             MidiMessage::NoteOn { channel, note, .. } | MidiMessage::NoteOff { channel, note } => {
                 (channel & 0x0F, note & 0x7F)
+            }
+            // Every note of a chord feels the pressure on its key.
+            MidiMessage::KeyPressure {
+                channel, note: key, ..
+            } => {
+                let of = |voice| voice_key(event.source, channel & 0x0F, key & 0x7F, voice);
+                let mut held = self.held.iter();
+                let voices = held.find(|(first, voices)| *first == of(0).0 && *voices > 0);
+                for voice in 0..voices.map_or(1, |(_, voices)| *voices) {
+                    send(LiveNote {
+                        key: of(voice),
+                        ..note
+                    });
+                }
+                return;
             }
             _ => return send(note),
         };
@@ -91,6 +109,7 @@ impl Translator {
             return;
         };
         let play = Play::unpack(self.shared.plays.load(Ordering::Relaxed));
+        let play = play.filter(|_| !self.plain);
         let voicing = self.player.press(play, pressed);
         if let Some((_, degree)) = play.and_then(|play| play.chord(pressed)) {
             let last = degree as u32 + 1;
@@ -113,25 +132,51 @@ impl Translator {
 
 /// What to give to `MidiInput::start`. It is real-time safe. Notes are played as `shared`
 /// says, and go to the engine with the loudness that `touch` gives them, which is a place in
-/// [`Touch::ALL`]. Knobs go to `turns`.
+/// [`Touch::ALL`]. Knobs and buttons go to `heard`, and what is in `taken` goes nowhere else.
 pub fn receiver(
-    mut sender: LiveSender,
+    mut router: Router,
     shared: Arc<Shared>,
     touch: Arc<AtomicU8>,
-    mut turns: Producer<Turned>,
+    mut heard: Producer<Heard>,
+    taken: Arc<Taken>,
 ) -> MidiFn {
     let mut translator = Translator::new(shared);
     Box::new(move |event| {
+        // If there is no room, the window is far behind, and a later turn will tell it.
         if let Some(turned) = knobs::turned(event) {
-            // If there is no room, the window is far behind, and a later turn will tell it.
-            let _ = turns.push(turned);
+            let _ = heard.push(Heard::Turned(turned));
+            if taken.holds(turned.knob.button()) {
+                return;
+            }
+        }
+        // Letting go of a key still ends a note that was held before it became a button.
+        if let MidiMessage::NoteOn {
+            channel,
+            note,
+            velocity,
+        } = event.message
+        {
+            let button = Button {
+                source: event.source,
+                channel,
+                number: note,
+                note: true,
+            };
+            if taken.is_waiting() || taken.holds(button) {
+                let _ = heard.push(Heard::Key(button, velocity));
+                return;
+            }
+        }
+        // Drums keep their own notes, whichever track the window has chosen.
+        if let MidiMessage::NoteOn { channel, .. } = event.message {
+            translator.plain = router.plays_plain(event.source, channel);
         }
         translator.translate(event, |mut note| {
             if let LiveAction::Start { velocity, .. } = &mut note.action {
                 let touch = Touch::ALL.get(usize::from(touch.load(Ordering::Relaxed)));
                 *velocity = touch.copied().unwrap_or_default().velocity(*velocity);
             }
-            sender.send(LiveNote {
+            router.send(LiveNote {
                 // Another program can send any time it likes.
                 time_nanos: clock::recent(note.time_nanos),
                 ..note
@@ -145,13 +190,13 @@ mod tests {
     use std::collections::HashSet;
 
     use fq_engine::{
-        live::live_queue,
         player::{LiveAction, LiveKey, Movement},
         spsc,
     };
-    use fq_platform::midi::{MidiEvent, MidiInput, MidiMessage, MidiSourceId};
+    use fq_platform::midi::{MidiEvent, MidiInput, MidiSourceId};
 
     use super::*;
+    use crate::routing;
 
     const SOURCES: [i32; 7] = [0, 1, -1, 1_271_519_959, -5, i32::MAX, i32::MIN];
 
@@ -200,7 +245,7 @@ mod tests {
     }
 
     #[test]
-    fn notes_the_pedal_and_both_wheels_are_played() {
+    fn notes_pedals_wheels_and_pressure_are_played() {
         for velocity in 1..=127 {
             let note = live_note(on(7, 5, velocity)).unwrap();
             let pitch = 60;
@@ -237,8 +282,23 @@ mod tests {
             assert_eq!(control(64, value), Some(pedal));
             let wheel = LiveAction::Move(Movement::Wheel(value));
             assert_eq!(control(1, value), Some(wheel));
+            let volume = LiveAction::Move(Movement::Volume(value));
+            assert_eq!(control(7, value), Some(volume));
+            let expression = LiveAction::Move(Movement::Expression(value));
+            assert_eq!(control(11, value), Some(expression));
+            let pressed = LiveAction::Move(Movement::Pressure(value));
+            let message = MidiMessage::ChannelPressure { channel, value };
+            assert_eq!(moved(message), Some(pressed));
+            let message = MidiMessage::KeyPressure {
+                channel,
+                note,
+                value,
+            };
+            let one = with(message).unwrap();
+            assert_eq!(one.action, LiveAction::Press(value));
+            assert_eq!(one.key, off.key, "it is for this note");
         }
-        for controller in (0..=127).filter(|c| ![1, 64].contains(c)) {
+        for controller in (0..=127).filter(|c| ![1, 7, 11, 64].contains(c)) {
             assert_eq!(control(controller, 127), None, "{controller}");
         }
         for value in [-8_192, -1, 0, 1, 8_191] {
@@ -295,11 +355,21 @@ mod tests {
     fn the_receiver_uses_no_memory() {
         let counted = heap_calls(|| drop(std::hint::black_box(Box::new([1_u8; 100]))));
         assert_eq!(counted, 2, "the counter works");
-        let (sender, mut keeper) = live_queue();
+        let (sender, mut keepers, _table) = routing::queues();
+        let keeper = &mut keepers[0];
         // Every curve, and knobs that fill their queue.
         let touch = Arc::new(AtomicU8::new(0));
         let (turns, mut turned) = spsc::channel(8);
-        let mut receive = receiver(sender, Default::default(), Arc::clone(&touch), turns);
+        // One key is a button, so its notes go to the window.
+        let taken = Arc::new(knobs::Taken::default());
+        let button = knobs::Button {
+            source: on(0, 0, 1).source,
+            channel: 0,
+            number: 61,
+            note: true,
+        };
+        taken.set([button.code()].into_iter(), false);
+        let mut receive = receiver(sender, Default::default(), Arc::clone(&touch), turns, taken);
         let now = clock::now_nanos();
         let calls = heap_calls(|| {
             // More than fit, with every kind of message and time.
@@ -308,6 +378,11 @@ mod tests {
                 receive(on(i, [now, 0, u64::MAX][i as usize % 3], 100));
                 let channel = 0;
                 for message in [
+                    MidiMessage::NoteOn {
+                        channel,
+                        note: 61,
+                        velocity: 100,
+                    },
                     MidiMessage::NoteOff { channel, note: 60 },
                     MidiMessage::PitchBend { channel, value: 1 },
                     MidiMessage::ControlChange {
@@ -324,6 +399,17 @@ mod tests {
                         channel,
                         controller: 74,
                         value: 1,
+                    },
+                    MidiMessage::ControlChange {
+                        channel,
+                        controller: 11,
+                        value: 3,
+                    },
+                    MidiMessage::ChannelPressure { channel, value: 9 },
+                    MidiMessage::KeyPressure {
+                        channel,
+                        note: 60,
+                        value: 9,
                     },
                 ] {
                     receive(MidiEvent {
@@ -351,9 +437,15 @@ mod tests {
 
         use fq_platform::midi::SystemMidi;
 
-        let (sender, _keeper) = live_queue();
+        let (sender, _keepers, _table) = routing::queues();
         let (turns, _turned) = spsc::channel(8);
-        let mut receive = receiver(sender, Arc::default(), Arc::default(), turns);
+        let mut receive = receiver(
+            sender,
+            Arc::default(),
+            Arc::default(),
+            turns,
+            Arc::default(),
+        );
         let (tell, times) = channel();
         let mut input = SystemMidi::new();
         let started = input.start(Box::new(move |event| {

@@ -277,6 +277,8 @@ fn check_every_button(t: &mut Test) {
     left_out.push(instruments.keep_button());
     // The window of packs is about what is installed, not about the song.
     left_out.extend(t.studio.pack_window.buttons());
+    // The list of knobs and buttons is about the links that it shows.
+    left_out.extend(t.studio.links_window.all());
     let ornaments = &panel.ornaments;
     left_out.extend([ornaments.pitch, ornaments.each, ornaments.what]);
     left_out.extend([ornaments.shuffle, ornaments.mirror]);
@@ -312,6 +314,8 @@ fn check_every_button(t: &mut Test) {
                 .flat_map(|id| [0, 2, 7].map(|title| (*id, title))),
         );
     }
+    // The heading in the menu beside the metronome.
+    titles.push((t.studio.ids.click_menu, 5));
     for id in every_widget(&t.studio.tree) {
         let is_button = t.studio.tree.get::<Button>(id).is_some();
         let actions = if is_button || wrapped.contains(&id) {

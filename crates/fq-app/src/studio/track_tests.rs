@@ -12,12 +12,13 @@ use super::{
 use crate::track_list::{Choice, FULL, INSTRUMENTS};
 
 const SOUND: usize = NOTES + 1;
-const CHOICES: [Choice; 5] = [
+const CHOICES: [Choice; 6] = [
     Choice::Rename,
     Choice::Duplicate,
     Choice::Up,
     Choice::Down,
     Choice::Delete,
+    Choice::PlayedBy,
 ];
 
 impl Test {

@@ -1,4 +1,4 @@
-//! What the pedal and both wheels do in a clip.
+//! What the pedals, both wheels and pressure do in a clip.
 
 use std::ops::{Range, RangeInclusive};
 
@@ -13,23 +13,45 @@ pub enum MoveKind {
     Bend,
     /// The modulation wheel, from 0 to 127.
     Wheel,
+    /// How hard the whole keyboard is pressed after its keys are down, from 0 to 127.
+    Pressure,
+    /// How much the volume and expression pedals let through: one times the other, each from 0
+    /// to 127. At rest, that is everything.
+    Swell,
 }
 
 impl MoveKind {
-    pub const ALL: [Self; 3] = [Self::Pedal, Self::Bend, Self::Wheel];
+    pub const ALL: [Self; 5] = [
+        Self::Pedal,
+        Self::Bend,
+        Self::Wheel,
+        Self::Pressure,
+        Self::Swell,
+    ];
+    /// The swell at full level.
+    pub const FULL_SWELL: i16 = 127 * 127;
+
+    /// Where the control is before its first movement.
+    pub fn rest(self) -> i16 {
+        match self {
+            Self::Pedal | Self::Bend | Self::Wheel | Self::Pressure => 0,
+            Self::Swell => Self::FULL_SWELL,
+        }
+    }
 
     /// The values that it can have.
     pub fn values(self) -> RangeInclusive<i16> {
         match self {
             Self::Pedal => 0..=1,
             Self::Bend => -8192..=8191,
-            Self::Wheel => 0..=127,
+            Self::Wheel | Self::Pressure => 0..=127,
+            Self::Swell => 0..=Self::FULL_SWELL,
         }
     }
 }
 
 /// Where a control goes to each new value. In order of time, and each value differs from the
-/// one before it. The first differs from 0, because every control starts at rest.
+/// one before it. The first differs from rest, because every control starts there.
 type Points = Vec<(i64, i16)>;
 
 /// What each control does in the content of a clip.
@@ -38,6 +60,8 @@ pub(crate) struct Moves {
     pedal: Points,
     bend: Points,
     wheel: Points,
+    pressure: Points,
+    swell: Points,
 }
 
 impl Moves {
@@ -46,6 +70,8 @@ impl Moves {
             MoveKind::Pedal => &self.pedal,
             MoveKind::Bend => &self.bend,
             MoveKind::Wheel => &self.wheel,
+            MoveKind::Pressure => &self.pressure,
+            MoveKind::Swell => &self.swell,
         }
     }
 
@@ -54,6 +80,8 @@ impl Moves {
             MoveKind::Pedal => &mut self.pedal,
             MoveKind::Bend => &mut self.bend,
             MoveKind::Wheel => &mut self.wheel,
+            MoveKind::Pressure => &mut self.pressure,
+            MoveKind::Swell => &mut self.swell,
         }
     }
 
@@ -85,21 +113,21 @@ fn check_each(kind: MoveKind, range: &Range<i64>, points: &[(i64, i16)]) -> Resu
 }
 
 /// The value that these leave the control at, just before a place in the list.
-fn value_before(points: &[(i64, i16)], place: usize) -> i16 {
+fn value_before(kind: MoveKind, points: &[(i64, i16)], place: usize) -> i16 {
     let last = place.checked_sub(1).and_then(|last| points.get(last));
-    last.map_or(0, |(_, value)| *value)
+    last.map_or(kind.rest(), |(_, value)| *value)
 }
 
 /// Adds a point, unless the control has that value already.
-fn push(points: &mut Points, (tick, value): (i64, i16)) {
-    if value_before(points, points.len()) != value {
+fn push(kind: MoveKind, points: &mut Points, (tick, value): (i64, i16)) {
+    if value_before(kind, points, points.len()) != value {
         points.push((tick, value));
     }
 }
 
 impl Clip {
     /// Where a control goes to a new value, and stays there until the next. In order of time,
-    /// in ticks from the start of the content. Before the first, it is at rest, which is 0.
+    /// in ticks from the start of the content. Before the first, it is at [`MoveKind::rest`].
     pub fn moves(&self, kind: MoveKind) -> impl Iterator<Item = (i64, i16)> + '_ {
         self.moves.of(kind).iter().copied()
     }
@@ -107,7 +135,7 @@ impl Clip {
     /// The value that a control has at a place in the content.
     pub fn move_at(&self, kind: MoveKind, tick: i64) -> i16 {
         let points = self.moves.of(kind);
-        value_before(points, points.partition_point(|(at, _)| *at <= tick))
+        value_before(kind, points, points.partition_point(|(at, _)| *at <= tick))
     }
 
     /// Replaces everything that a control does. A value that repeats the one before it is left
@@ -124,7 +152,7 @@ impl Clip {
             if last.is_some_and(|last| tick <= last) {
                 points.push((tick, value));
             } else {
-                push(&mut points, (tick, value));
+                push(kind, &mut points, (tick, value));
             }
             last = Some(tick);
         }
@@ -159,11 +187,15 @@ impl Clip {
         let to = old.partition_point(|(tick, _)| *tick <= range.end);
         let mut points = old[..from].to_vec();
         for point in new {
-            push(&mut points, point);
+            push(kind, &mut points, point);
         }
         // Nothing in a song comes after the longest time.
         if range.end < Song::LONGEST {
-            push(&mut points, (range.end, self.move_at(kind, range.end)));
+            push(
+                kind,
+                &mut points,
+                (range.end, self.move_at(kind, range.end)),
+            );
         }
         points.extend_from_slice(&old[to..]);
         Ok(points)
@@ -227,7 +259,7 @@ mod tests {
     use super::*;
     use crate::tests::{CLIP, random_numbers};
     use crate::{ClipTimes, Placed, TrackId, What};
-    use MoveKind::{Bend, Pedal, Wheel};
+    use MoveKind::{Bend, Pedal, Pressure, Swell, Wheel};
 
     fn set(kind: MoveKind, range: Range<i64>, moves: &[(i64, i16)]) -> Command {
         Command::SetMoves(CLIP, kind, range, moves.to_vec())
@@ -256,6 +288,27 @@ mod tests {
             assert_eq!(clip.move_at(Bend, tick), value, "{tick}");
         }
         assert_eq!(clip.moves(Pedal).count() + clip.moves(Wheel).count(), 0);
+    }
+
+    #[test]
+    fn the_swell_rests_at_full_level() {
+        let mut song = Song::default();
+        let full = MoveKind::FULL_SWELL;
+        assert_eq!(full, 127 * 127);
+        assert_eq!(song.clip(CLIP).unwrap().move_at(Swell, 50), full);
+        let before = song.clone();
+        let undo = song.apply(set(Swell, 0..100, &[(0, full), (10, 0), (20, 9_000)]));
+        assert_eq!(
+            moves(&song, CLIP, Swell),
+            [(10, 0), (20, 9_000), (100, full)]
+        );
+        assert_eq!(song.clip(CLIP).unwrap().move_at(Swell, 9), full);
+        song.apply(undo.unwrap()).unwrap();
+        assert_eq!(song, before);
+        for bad in [-1, full + 1] {
+            let refused = song.apply(set(Swell, 0..100, &[(10, bad)]));
+            assert_eq!(refused, Err(EditError::BadMoves));
+        }
     }
 
     #[test]
@@ -324,6 +377,8 @@ mod tests {
             (Pedal, 10..20, vec![(12, -1)]),
             (Wheel, 10..20, vec![(12, 128)]),
             (Wheel, 10..20, vec![(12, -1)]),
+            (Pressure, 10..20, vec![(12, 128)]),
+            (Pressure, 10..20, vec![(12, -1)]),
             (Bend, -1..20, vec![]),
             (Bend, 0..Song::LONGEST + 1, vec![]),
             (Bend, i64::MIN..i64::MAX, vec![]),
@@ -418,7 +473,13 @@ mod tests {
         let bar = fq_time::bar_start(1);
         let mut song = Song::default();
         let track = TrackId::new(0);
-        for (kind, value) in [(Pedal, 1), (Bend, -300), (Wheel, 90)] {
+        for (kind, value) in [
+            (Pedal, 1),
+            (Bend, -300),
+            (Wheel, 90),
+            (Pressure, 70),
+            (Swell, 0),
+        ] {
             song.apply(set(kind, 0..2 * bar, &[(STEP, value)])).unwrap();
         }
         let long = ClipTimes::new(0, 2 * bar).with_edges(0, 8 * bar).unwrap();

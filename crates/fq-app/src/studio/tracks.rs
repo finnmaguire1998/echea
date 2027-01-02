@@ -285,6 +285,9 @@ impl<O: Output> Studio<O> {
         if choice == Choice::Rename {
             return self.start_renaming(place, text);
         }
+        if choice == Choice::PlayedBy {
+            return self.open_played_by(self.tracks.chosen);
+        }
         if !self.change_order(self.tracks.chosen, place, choice, text) {
             return;
         }
@@ -306,7 +309,7 @@ impl<O: Output> Studio<O> {
         text: &mut TextSystem,
     ) -> bool {
         let command = match choice {
-            Choice::Rename => return false,
+            Choice::Rename | Choice::PlayedBy => return false,
             Choice::Duplicate => {
                 let song = self.song();
                 let Some(track) = song.track(id) else {
@@ -597,11 +600,16 @@ impl<O: Output> Studio<O> {
     }
 
     /// Moves the cursor, and the song with it while that plays. If nothing would play from
-    /// there, the song carries on where it is. A count-in starts again, wherever that is.
+    /// there, the song carries on where it is. A count-in starts again, wherever that is,
+    /// and so does a recording that waits for its first note.
     pub(super) fn move_cursor(&mut self, at: i64) {
         self.tracks.list.timeline().set_cursor(at);
         if self.holds_sound() {
             self.show_wave();
+        }
+        if self.sound.is_waiting() {
+            self.toggle_playing();
+            return self.toggle_recording();
         }
         let counts = self.sound.count_left().is_some();
         if self.is_playing() && (counts || self.plays_from(at)) {

@@ -14,8 +14,9 @@ impl Widget for PianoRoll {
         }
         if self.lane_names.is_empty() {
             let names = Lane::ALL.map(|lane| match lane {
-                // The whole word does not fit.
+                // The whole words do not fit.
                 Lane::Loudness => "Loud",
+                Lane::Pressure => "Press",
                 _ => lane.name(),
             });
             let names = names.map(|name| ctx.text.layout(name, look::TINY_TEXT, None));

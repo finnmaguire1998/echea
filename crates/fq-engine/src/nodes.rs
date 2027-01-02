@@ -325,6 +325,7 @@ impl Device for Synth {
                     DeviceEvent::SetParameter { .. }
                     | DeviceEvent::Bend { .. }
                     | DeviceEvent::Wheel { .. }
+                    | DeviceEvent::Pressure { .. }
                     | DeviceEvent::MoveNote { .. } => {}
                     DeviceEvent::Cut => self.cut(),
                 }

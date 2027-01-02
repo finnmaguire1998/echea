@@ -900,6 +900,7 @@ mod tests {
                     DeviceEvent::SetParameter { .. }
                     | DeviceEvent::Bend { .. }
                     | DeviceEvent::Wheel { .. }
+                    | DeviceEvent::Pressure { .. }
                     | DeviceEvent::MoveNote { .. } => {}
                 }
             }

@@ -17,6 +17,7 @@ use super::in_key::{KeyPlaying, PlayMode};
 use crate::effect_row::ON_NOTES;
 
 use super::*;
+use crate::knobs::Does;
 use crate::touch::Touch;
 use crate::{
     actions::{Entry, Keys, RECENT, all, find},
@@ -313,6 +314,31 @@ pub fn touch_items(chosen: Touch, shortcuts: &Shortcuts) -> Vec<MenuItem> {
     items.into()
 }
 
+/// What is listed after the touches, to connect buttons and see what is connected.
+const LINKS: [ActionId; 4] = [
+    ActionId::ConnectButton(Does::Play),
+    ActionId::ConnectButton(Does::Record),
+    ActionId::ConnectButton(Does::Loop),
+    ActionId::ConnectedList,
+];
+
+/// What the menu beside the notes has about a keyboard's knobs and buttons.
+pub fn link_items(shortcuts: &Shortcuts) -> Vec<MenuItem> {
+    let mut items =
+        LINKS.map(|action| with_keys(MenuItem::new(link_name(action)), action, shortcuts));
+    items[0] = items[0].clone().line_above();
+    items.into()
+}
+
+fn link_name(action: ActionId) -> &'static str {
+    match action {
+        ActionId::ConnectButton(Does::Play) => "Connect a button for Play",
+        ActionId::ConnectButton(Does::Record) => "Connect a button for Record",
+        ActionId::ConnectButton(Does::Loop) => "Connect a button for Loop",
+        _ => "Connected knobs and buttons",
+    }
+}
+
 fn timing_name(strength: Option<u8>) -> String {
     match strength {
         None => "Timing: as played".into(),
@@ -334,6 +360,51 @@ pub(super) fn record_for_name(bars: u8) -> String {
         0 => "Record until I stop".into(),
         1 => "Record 1 bar".into(),
         bars => format!("Record {bars} bars"),
+    }
+}
+
+/// The choices in the menu beside the tempo.
+pub(super) const SPEEDS: [u8; 4] = [100, 90, 75, 50];
+
+/// What an item of the menu beside the metronome does. [`click_items`] has the same order.
+fn click_choice(item: usize) -> Option<ActionId> {
+    let bars = usize::from(Clicks::MOST_BARS);
+    // A heading comes before the parts of a beat.
+    match item.checked_sub(bars + 1) {
+        None => u8::try_from(item).ok().map(ActionId::CountIn),
+        Some(0) => Some(ActionId::StartOnNote),
+        Some(1) => Some(ActionId::ClickOnlyRecording),
+        Some(2) => None,
+        Some(after) if after <= 2 + usize::from(MOST_PARTS) => {
+            u8::try_from(after - 2).ok().map(ActionId::ClickParts)
+        }
+        // The swings of the song come last.
+        Some(after) => {
+            let place = after - 3 - usize::from(MOST_PARTS);
+            swing::Choice::all().nth(place).map(ActionId::Swing)
+        }
+    }
+}
+
+pub(super) const START_ON_NOTE: &str = "Start when I play";
+
+/// What the menu beside the metronome calls each choice of clicks between the beats.
+pub(super) fn click_parts_name(parts: u8) -> &'static str {
+    match parts {
+        2 => "Halves",
+        3 => "Thirds",
+        4 => "Quarters",
+        _ => "Nothing",
+    }
+}
+
+/// The same for the menu beside the tempo.
+pub(super) fn speed_name(percent: u8) -> &'static str {
+    match percent {
+        90 => "90%",
+        75 => "75%",
+        50 => "50%",
+        _ => "Full",
     }
 }
 
@@ -469,6 +540,15 @@ impl<O: Output> Studio<O> {
                     "Click only while recording",
                 );
             }
+            ActionId::StartOnNote => START_ON_NOTE,
+            ActionId::ClickParts(1) => "No clicks between the beats",
+            ActionId::ClickParts(2) => "Click on halves of a beat",
+            ActionId::ClickParts(3) => "Click on thirds of a beat",
+            ActionId::ClickParts(_) => "Click on quarters of a beat",
+            ActionId::Speed(100) => "Play at full speed",
+            ActionId::Speed(90) => "Play at 90% speed",
+            ActionId::Speed(75) => "Play at 75% speed",
+            ActionId::Speed(_) => "Play at half speed",
             ActionId::GoToBar => "Go to a bar",
             ActionId::Loop => {
                 let on = self.song().loop_range().on;
@@ -521,6 +601,7 @@ impl<O: Output> Studio<O> {
                 let expanded = self.shell().is_expanded();
                 return either(expanded, "Shrink the panel", "Expand the panel");
             }
+            ActionId::ClickLoudness => "Loudness from where I click",
             ActionId::ShowKeys => {
                 let panel = self.tree.get::<NotesPanel>(self.ids.notes);
                 let shown = panel.is_some_and(|panel| panel.show_keys);
@@ -545,12 +626,16 @@ impl<O: Output> Studio<O> {
                 Lane::Pedal => "Hold the pedal",
                 Lane::Bend => "Bend up",
                 Lane::Wheel => "More wheel",
+                Lane::Pressure => "More pressure",
+                Lane::Swell => "Swell up",
             },
             ActionId::Quieter => match self.roll().lane_for_keys() {
                 Lane::Loudness => "Quieter",
                 Lane::Pedal => "Lift the pedal",
                 Lane::Bend => "Bend down",
                 Lane::Wheel => "Less wheel",
+                Lane::Pressure => "Less pressure",
+                Lane::Swell => "Swell down",
             },
             ActionId::ShowLane(lane) => return format!("Show {}", lane.name().to_lowercase()),
             ActionId::Steps => {
@@ -568,6 +653,7 @@ impl<O: Output> Studio<O> {
             ActionId::Touch(touch) => touch.name(),
             ActionId::ConnectKnob => "Connect a knob",
             ActionId::DisconnectKnob => "Disconnect knob",
+            ActionId::ConnectButton(_) | ActionId::ConnectedList => link_name(action),
             ActionId::Grid(size) => return format!("Grid: {}", size.name()),
             ActionId::AutoGrid(auto) => return format!("Grid: {}", auto.name()),
             ActionId::FinerGrid => "Finer grid",
@@ -596,6 +682,7 @@ impl<O: Output> Studio<O> {
                 Choice::Up => "Move the track up",
                 Choice::Down => "Move the track down",
                 Choice::Delete => "Delete the track",
+                Choice::PlayedBy => "Choose the keyboard that plays the track",
             },
             ActionId::Height(height) => match height {
                 Height::Folded => "Fold the track",
@@ -835,10 +922,13 @@ impl<O: Output> Studio<O> {
                 (roll.has_target() || roll.lane_place().is_some(), CHOOSE)
             }
             ActionId::ShowLane(lane) => {
-                if lane != Lane::Loudness && self.roll().is_drums() {
-                    (false, "Drum tracks only have loudness.")
+                if !lane.is_for_drums() && self.roll().is_drums() {
+                    (false, "Drums have only loudness and swells.")
                 } else {
-                    (self.shell().can_expand(), "The window is too small.")
+                    // A window that is too low to expand the notes gives them all its room
+                    // already. That is enough, unless the piano keys take some of it.
+                    let has_room = self.shell().can_expand() || !self.has_keys_below();
+                    (has_room, "Hide the piano keys first.")
                 }
             }
             ActionId::Note(note) if self.effect_with_keys(action).is_some() => {
@@ -943,6 +1033,10 @@ impl<O: Output> Studio<O> {
                     Choice::Up => (place > 0, "This is the first track."),
                     Choice::Down => (place + 1 < count, "This is the last track."),
                     Choice::Delete => (count > 1, "A song needs at least one track."),
+                    Choice::PlayedBy => (
+                        self.tracks.list.is_shown(&self.tree),
+                        "The list of tracks is hidden.",
+                    ),
                 }
             }
             ActionId::AddEffect(kind) if kind == ON_NOTES.1 && !self.sound_panel.is_synth() => {
@@ -1059,6 +1153,7 @@ impl<O: Output> Studio<O> {
             Action::Pressed => {
                 let buttons = [
                     (ids.play, ActionId::Play),
+                    (ids.slow, ActionId::Speed(100)),
                     (ids.record, ActionId::Record),
                     (ids.rub, ActionId::RubOut),
                     (ids.keep, ActionId::Keep),
@@ -1114,29 +1209,32 @@ impl<O: Output> Studio<O> {
                     .get(item)
                     .copied()
                     .map(ActionId::RecordFor);
-                // The menu has Rub out after the lengths, where the bar has no room for it.
-                Some(bars.unwrap_or(ActionId::RubOut))
+                // Where the bar has no room for them, the menu has Rub out after the lengths,
+                // and then the speeds.
+                let folded = || {
+                    let after = item.checked_sub(record_file::BARS.len())?;
+                    match after.checked_sub(1) {
+                        None => Some(ActionId::RubOut),
+                        Some(speed) => SPEEDS.get(speed).copied().map(ActionId::Speed),
+                    }
+                };
+                bars.or_else(folded)
             }
-            Action::Chosen(item) if id == ids.click_menu => match u8::try_from(item) {
-                Ok(bars @ 0..=Clicks::MOST_BARS) => Some(ActionId::CountIn(bars)),
-                _ => {
-                    let first = usize::from(Clicks::MOST_BARS) + 2;
-                    let swing = item.checked_sub(first);
-                    let swing = swing.map(|place| swing::Choice::all().nth(place));
-                    swing.map_or(Some(ActionId::ClickOnlyRecording), |choice| {
-                        choice.map(ActionId::Swing)
-                    })
-                }
-            },
+            Action::Chosen(item) if id == ids.click_menu => click_choice(item),
+            Action::Chosen(item) if id == ids.speed_menu => {
+                SPEEDS.get(item).copied().map(ActionId::Speed)
+            }
             Action::Chosen(item) if id == ids.lane => {
-                Lane::ALL.get(item).copied().map(ActionId::ShowLane)
+                let lanes = self.roll().lanes();
+                lanes.get(item).copied().map(ActionId::ShowLane)
             }
             Action::Chosen(item) if id == ids.note_menu => {
                 let folded = self.folded_tools();
                 let actions = note_actions(folded).into_iter().map(ActionId::Note);
                 let mut actions = actions
                     .chain(TIMINGS.map(ActionId::Timing))
-                    .chain(Touch::ALL.map(ActionId::Touch));
+                    .chain(Touch::ALL.map(ActionId::Touch))
+                    .chain(LINKS);
                 actions.nth(item)
             }
             Action::Chosen(item) if id == self.reshape.tools => {
@@ -1386,8 +1484,22 @@ impl<O: Output> Studio<O> {
             ActionId::Metronome => self.toggle_metronome(),
             ActionId::CountIn(bars) => self.change_clicks(Clicks {
                 count_in: bars,
+                start_on_note: false,
                 ..self.sound.clicks()
             }),
+            ActionId::StartOnNote => {
+                let clicks = self.sound.clicks();
+                self.change_clicks(Clicks {
+                    start_on_note: !clicks.start_on_note,
+                    ..clicks
+                });
+            }
+            ActionId::ClickParts(parts) => {
+                let mut clicks = self.sound.clicks();
+                clicks.pattern.parts = parts;
+                self.change_clicks(clicks);
+            }
+            ActionId::Speed(percent) => self.choose_speed(percent),
             ActionId::ClickOnlyRecording => {
                 let clicks = self.sound.clicks();
                 self.change_clicks(Clicks {
@@ -1441,6 +1553,7 @@ impl<O: Output> Studio<O> {
                 self.set_expanded(!expanded);
             }
             ActionId::ShowKeys => self.toggle_keys(),
+            ActionId::ClickLoudness => self.toggle_click_loudness(),
             ActionId::Instruments => self.toggle_instruments(),
             ActionId::ShowFiles => self.show_your_files(),
             ActionId::SearchPanel => self.search_panel(),
@@ -1512,6 +1625,8 @@ impl<O: Output> Studio<O> {
             ActionId::Touch(touch) => self.choose_touch(touch),
             ActionId::ConnectKnob => self.knob_action(false),
             ActionId::DisconnectKnob => self.knob_action(true),
+            ActionId::ConnectButton(does) => self.connect_button(does),
+            ActionId::ConnectedList => self.open_links(text),
             ActionId::Timing(strength) => {
                 self.cancel_drag(text);
                 self.set_timing(strength);
