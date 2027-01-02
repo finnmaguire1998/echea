@@ -303,6 +303,7 @@ impl History {
                 clip.is_some_and(|clip| clip.own_key() == *key)
             }
             Command::SetTempo(tempo) => self.song.tempo() == *tempo,
+            Command::SetSwing(swing) => self.song.swing() == *swing,
             Command::SetMainVolume(volume_db) => self.song.main_volume_db() == *volume_db,
             Command::SetLoop(range) => self.song.loop_range() == *range,
             Command::SetControl(device, id, value) => {
@@ -438,6 +439,7 @@ fn covers(earlier: &Command, later: &Command) -> bool {
         }
         (Command::ChangePad(a, _) | Command::RemovePad(a), Command::ChangePad(b, _)) => a == b,
         (Command::SetTempo(_), Command::SetTempo(_))
+        | (Command::SetSwing(_), Command::SetSwing(_))
         | (Command::SetMainVolume(_), Command::SetMainVolume(_))
         | (Command::SetLoop(_), Command::SetLoop(_)) => true,
         _ => false,

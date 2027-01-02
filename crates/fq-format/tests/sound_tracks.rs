@@ -122,7 +122,7 @@ fn edits_come_back_from_the_journal() {
 #[test]
 fn a_song_from_before_sound_tracks_still_opens() {
     let text = text_of(&Song::default());
-    let older = text.replacen("\"version\": 18", "\"version\": 17", 1);
+    let older = text.replacen("\"version\": 19", "\"version\": 17", 1);
     assert_ne!(text, older);
     let opened = open_text(&older).unwrap();
     assert_eq!((opened.song, opened.problems.len()), (Song::default(), 0));
@@ -249,6 +249,6 @@ fn a_file_with_far_too_much_sound_opens_with_some_of_it() {
 
 #[test]
 fn a_song_made_by_a_newer_version_is_refused() {
-    let text = text_of(&song().0).replacen("\"version\": 18", "\"version\": 20", 1);
+    let text = text_of(&song().0).replacen("\"version\": 19", "\"version\": 21", 1);
     assert!(matches!(open_text(&text), Err(OpenError::Newer)));
 }

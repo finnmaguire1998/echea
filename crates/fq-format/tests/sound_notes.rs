@@ -49,14 +49,14 @@ fn notes_are_where_an_older_version_says_that_it_left_something_out() {
 #[test]
 fn only_song_details_give_the_file_a_number_that_older_versions_refuse() {
     let mut song = song();
-    assert!(text_of(&song).contains("\"version\": 18,"));
-    assert!(text_of(&Song::default()).contains("\"version\": 18,"));
+    assert!(text_of(&song).contains("\"version\": 19,"));
+    assert!(text_of(&Song::default()).contains("\"version\": 19,"));
     let details = Details {
         artist: "Someone".into(),
         ..Details::default()
     };
     song.apply(Command::SetDetails(Box::new(details))).unwrap();
-    assert!(text_of(&song).contains("\"version\": 19,"));
+    assert!(text_of(&song).contains("\"version\": 20,"));
     assert_eq!(open_text(&text_of(&song)).unwrap().song, song);
 }
 
