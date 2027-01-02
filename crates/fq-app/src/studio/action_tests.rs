@@ -311,6 +311,8 @@ fn check_every_button(t: &mut Test) {
                 .flat_map(|id| [0, 2, 7].map(|title| (*id, title))),
         );
     }
+    // The heading in the menu beside the metronome.
+    titles.push((t.studio.ids.click_menu, 5));
     for id in every_widget(&t.studio.tree) {
         let is_button = t.studio.tree.get::<Button>(id).is_some();
         let actions = if is_button || wrapped.contains(&id) {

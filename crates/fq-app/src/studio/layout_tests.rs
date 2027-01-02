@@ -184,8 +184,10 @@ fn nothing_overlaps_or_leaves_the_window() {
 fn bar(t: &Test) -> Vec<WidgetId> {
     let parts = t.studio.ids.parts();
     let items = parts.middle.iter().chain(&parts.right);
-    // In a narrow window, Record's menu has Rub out.
-    let items = items.filter(|item| t.is_visible(item.id) || item.id != parts.bar_gives_way);
+    // In a narrow window, Record's menu has Rub out and the speeds. The speed itself only
+    // shows when the song plays slower.
+    let folds = [parts.bar_gives_way, parts.speed_menu, parts.slow];
+    let items = items.filter(|item| t.is_visible(item.id) || !folds.contains(&item.id));
     items.map(|item| item.id).collect()
 }
 
@@ -211,7 +213,14 @@ fn playback_is_in_the_middle_of_the_window() {
         for size in [SMALLEST, (1000.0, 700.0), (1280.0, 800.0), (1728.0, 1117.0)] {
             t.resize(size);
             let rect = |id| t.studio.tree.rect(id);
-            let (left, right) = (rect(play).x, rect(tempo).x + rect(tempo).w);
+            // The menu of speeds ends the middle, where the bar has room for it.
+            let speed = t.studio.ids.speed_menu;
+            let last = if t.is_visible(speed) {
+                speed
+            } else {
+                tempo
+            };
+            let (left, right) = (rect(play).x, rect(last).x + rect(last).w);
             let off = (left + right - size.0) / 2.0;
             // In the smallest window, the buttons beside Record and the key's icon leave too
             // little room to centre.
@@ -557,14 +566,15 @@ fn the_empty_parts_of_the_top_bar_move_the_window() {
         t.resize((w, h));
         let rects = bar_rects(&t);
         let [name, play] = [rects[0], rects[1]];
-        let [tempo, click] = [rects[7], rects[8]];
+        let [tempo, speed, click] = [rects[7], rects[8], rects[9]];
         let key = t.studio.tree.rect(t.studio.ids.key);
-        assert!(key.x >= tempo.x + tempo.w, "the key follows the tempo");
+        assert!(speed.x >= tempo.x + tempo.w);
+        assert!(key.x >= speed.x + speed.w, "the key follows the tempo");
         for (left, right) in [(name.x + name.w, play.x), (key.x + key.w, click.x)] {
-            // In a window of 1000 points, the menu beside Record leaves less room after the key.
-            // The rest of the bar's empty room is as it was.
+            // In a window of 1000 points, the menus beside Record and the tempo leave less room
+            // after the key. The rest of the bar's empty room is as it was.
             let after_key = right == click.x && w == 1000.0;
-            let least = if after_key { 16.0 } else { 40.0 };
+            let least = if after_key { 8.0 } else { 40.0 };
             assert!(right - left > least, "{left} to {right}");
             for x in [left + 1.0, (left + right) / 2.0, right - 1.0] {
                 assert!(t.studio.moves_window([x, 26.0]), "{x}");
@@ -1007,13 +1017,13 @@ fn hints_and_messages_fit_the_smallest_window() {
     .map(&mut width);
     let empty = width(t.studio.status());
     t.studio.toggle_recording();
-    let recording = width(&t.studio.live.hint(false, false, (48, 71), false).unwrap());
+    let recording = width(&t.studio.live.hint(false, false, (48, 71), false, false).unwrap());
     t.studio.toggle_playing();
     t.show_keys(true);
     // In every octave.
     let hints = (0..=108).step_by(12).map(|first: u8| {
         let range = (first, (first + 23).min(127));
-        width(&t.studio.live.hint(false, false, range, false).unwrap())
+        width(&t.studio.live.hint(false, false, range, false, false).unwrap())
     });
     let keys = hints.fold(0.0, f32::max);
     t.show_keys(false);
@@ -1294,6 +1304,7 @@ fn tab_visits_everything_in_order() {
     t.click(60, 0);
     let [name, mute, volume, menu, block] = t.row(0);
     let add = t.studio.tracks.list.add();
+    let speed_menu = t.studio.ids.speed_menu;
     let arrow = t.studio.tracks.list.arrow(0);
     let [strip_menu, strip_block] = t.studio.tracks.list.strip();
     let length = t.studio.ids.length;
@@ -1310,6 +1321,7 @@ fn tab_visits_everything_in_order() {
         record_menu,
         position,
         tempo,
+        speed_menu,
         key,
         click,
         click_menu,

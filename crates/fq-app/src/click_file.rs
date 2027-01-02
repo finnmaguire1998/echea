@@ -3,10 +3,23 @@
 
 use std::{fs, path::Path};
 
-/// Holds the bars of the count-in, the level in percent, and one of the words below.
+use fq_compiler::ClickPattern;
+use fq_devices::click::{Kind, MOST_PARTS};
+
+/// Holds the bars of the count-in, the level in percent, and one of the words below. Then the
+/// parts of a beat, a letter for each beat of a bar, and one of the last two words. A file of
+/// only the first three is from before there were more.
 const FILE: &str = "click.txt";
 const ALWAYS: &str = "always";
 const RECORDING: &str = "recording";
+const ON_NOTE: &str = "on-note";
+const AT_ONCE: &str = "count";
+/// For [`Kind::Strong`], [`Kind::Ordinary`] and [`Kind::Silent`].
+const LETTERS: [(Kind, char); 3] = [
+    (Kind::Strong, 's'),
+    (Kind::Ordinary, 'o'),
+    (Kind::Silent, 'x'),
+];
 
 /// How the metronome clicks, apart from whether it is on.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -17,6 +30,10 @@ pub struct Clicks {
     pub level: f32,
     /// The metronome is silent unless something records. The count-in is always heard.
     pub only_recording: bool,
+    /// What it clicks, in the metronome and in the count-in.
+    pub pattern: ClickPattern,
+    /// A recording waits for the first note, with no count-in.
+    pub start_on_note: bool,
 }
 
 impl Clicks {
@@ -30,6 +47,8 @@ impl Default for Clicks {
             count_in: 1,
             level: 1.0,
             only_recording: false,
+            pattern: ClickPattern::default(),
+            start_on_note: false,
         }
     }
 }
@@ -50,12 +69,32 @@ fn parse(text: &str) -> Option<Clicks> {
         RECORDING => true,
         _ => return None,
     };
+    let mut pattern = ClickPattern::default();
+    let mut start_on_note = false;
+    if let Some(parts) = words.next() {
+        pattern.parts = parts.parse().ok().filter(|n| (1..=MOST_PARTS).contains(n))?;
+        let mut letters = words.next()?.chars();
+        for beat in &mut pattern.beats {
+            let letter = letters.next()?;
+            *beat = LETTERS.iter().find(|(_, other)| *other == letter)?.0;
+        }
+        if letters.next().is_some() {
+            return None;
+        }
+        start_on_note = match words.next()? {
+            ON_NOTE => true,
+            AT_ONCE => false,
+            _ => return None,
+        };
+    }
     let is_right =
         words.next().is_none() && count_in <= Clicks::MOST_BARS && level <= Clicks::MOST_LEVEL;
     is_right.then_some(Clicks {
         count_in,
         level,
         only_recording,
+        pattern,
+        start_on_note,
     })
 }
 
@@ -73,7 +112,17 @@ pub fn save(folder: Option<&Path>, clicks: Clicks) {
                 ALWAYS
             };
             let percent = (clicks.level * 100.0).round();
-            fs::write(&new, format!("{} {percent} {word}", clicks.count_in))
+            let letter = |beat: &Kind| LETTERS.iter().find(|(kind, _)| kind == beat);
+            let beats = clicks.pattern.beats.iter();
+            let beats: String = beats.filter_map(letter).map(|(_, letter)| letter).collect();
+            let starts = if clicks.start_on_note {
+                ON_NOTE
+            } else {
+                AT_ONCE
+            };
+            let (count_in, parts) = (clicks.count_in, clicks.pattern.parts);
+            let text = format!("{count_in} {percent} {word} {parts} {beats} {starts}");
+            fs::write(&new, text)
         })
         .and_then(|()| fs::rename(&new, &file));
 }
@@ -106,10 +155,28 @@ mod tests {
                 count_in,
                 level,
                 only_recording,
+                ..Clicks::default()
             };
             save(Some(&folder), left);
             assert_eq!(load(Some(&folder)), left);
         }
+        let left = Clicks {
+            pattern: ClickPattern {
+                parts: 3,
+                beats: [Kind::Silent, Kind::Strong, Kind::Ordinary, Kind::Strong],
+            },
+            start_on_note: true,
+            ..Clicks::default()
+        };
+        save(Some(&folder), left);
+        assert_eq!(load(Some(&folder)), left);
+        fs::write(folder.join(FILE), "2 50 recording").unwrap();
+        let old = load(Some(&folder));
+        assert_eq!((old.count_in, old.only_recording), (2, true));
+        assert_eq!(
+            (old.pattern, old.start_on_note),
+            (ClickPattern::default(), false)
+        );
         let files = fs::read_dir(&folder).unwrap();
         let names: Vec<_> = files.map(|file| file.unwrap().file_name()).collect();
         assert_eq!(names, [FILE], "nothing else is left behind");
@@ -122,7 +189,13 @@ mod tests {
         assert_eq!(load(None), Clicks::default());
         let folder = folder("damaged");
         fs::create_dir_all(&folder).unwrap();
-        let damaged: [&[u8]; 8] = [
+        let damaged: [&[u8]; 14] = [
+            b"1 100 always 5 sooo count",
+            b"1 100 always 0 sooo count",
+            b"1 100 always 2 soo count",
+            b"1 100 always 2 soooo count",
+            b"1 100 always 2 sooo",
+            b"1 100 always 2 sooz count",
             b"",
             b"\xFF\xFE2 50 always",
             b"3 100 always",

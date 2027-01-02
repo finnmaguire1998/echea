@@ -18,8 +18,8 @@ struct Player {
     next_key: u64,
 }
 
-fn tempo() -> Tempo {
-    Tempo::new(120.0).unwrap()
+fn tempo() -> fq_time::Tempo {
+    fq_time::Tempo::new(120.0).unwrap()
 }
 
 fn nanos(ticks: i64) -> u64 {
@@ -88,7 +88,7 @@ impl Player {
     fn keep_from(&mut self, at: i64, from: i64) -> Vec<(u8, i64, i64)> {
         let kept = self
             .memory
-            .take(nanos(at), from, self.repeat.clone(), tempo());
+            .take(nanos(at), from, self.repeat.clone(), tempo().samples_per_tick(1e9));
         let recorded = kept.map_or_else(Vec::new, |kept| kept.recorded);
         let notes = recorded.iter().filter_map(|item| match item {
             Recorded::Note(note) => Some((note.pitch, note.start / STEP, note.length / STEP)),
@@ -212,7 +212,7 @@ fn playing_while_stopped_goes_round_the_loop_that_play_would_start_in() {
 #[test]
 fn slow_and_fast_tempos_measure_silence_in_bars() {
     for bpm in [20.0, 300.0] {
-        let tempo = Tempo::new(bpm).unwrap();
+        let tempo = fq_time::Tempo::new(bpm).unwrap();
         let at = |ticks: i64| (ticks as f64 * tempo.samples_per_tick(1e9)) as u64;
         let mut memory = Memory::default();
         for (key, start) in [(1, 0), (2, 3 * BAR), (3, 3 * BAR + STEP)] {
@@ -234,7 +234,7 @@ fn slow_and_fast_tempos_measure_silence_in_bars() {
                 memory.played(track(), Played::Note { note, place: None }, None);
             }
         }
-        let kept = memory.take(at(5 * BAR), 0, None, tempo).unwrap();
+        let kept = memory.take(at(5 * BAR), 0, None, tempo.samples_per_tick(1e9)).unwrap();
         assert_eq!(kept.recorded.len(), 2, "{bpm}");
     }
 }
@@ -280,7 +280,7 @@ fn another_track_starts_a_new_stretch_and_a_late_end_finds_its_note() {
     };
     p.memory.played(other, played, p.repeat.clone());
     p.send(held, LiveAction::End, 4 * STEP);
-    let kept = p.memory.take(nanos(5 * STEP), 0, p.repeat.clone(), tempo());
+    let kept = p.memory.take(nanos(5 * STEP), 0, p.repeat.clone(), tempo().samples_per_tick(1e9));
     assert_eq!(kept.unwrap().track, other);
     assert_eq!(p.keep(5 * STEP), [(48, 1, 3)]);
 }
@@ -309,7 +309,7 @@ fn the_pedal_and_the_wheels_come_with_the_notes() {
     p.note(50, 9 * STEP, STEP);
     let kept = p
         .memory
-        .take(nanos(12 * STEP), 0, p.repeat.clone(), tempo());
+        .take(nanos(12 * STEP), 0, p.repeat.clone(), tempo().samples_per_tick(1e9));
     let moves: Vec<_> = kept
         .unwrap()
         .recorded
@@ -370,7 +370,7 @@ fn a_thousand_performances_come_out_as_if_record_had_been_on() {
         let now = events.last().unwrap().0;
         let kept = p
             .memory
-            .take(nanos(now), 0, p.repeat.clone(), tempo())
+            .take(nanos(now), 0, p.repeat.clone(), tempo().samples_per_tick(1e9))
             .unwrap();
 
         let limit = notes.last().unwrap().0 - length;

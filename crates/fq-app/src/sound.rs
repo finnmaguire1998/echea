@@ -23,7 +23,7 @@ use fq_platform::audio::{AudioError, AudioEvent, RateChange, StreamConfig, Strea
 use fq_platform::clock::now_nanos;
 use fq_platform::control::{ControlEvent, MakeRender, OutputControl};
 use fq_platform::outputs::OutputId;
-use fq_time::bar_start;
+use fq_time::{TICKS_PER_QUARTER, bar_start};
 
 use crate::{click_file::Clicks, midi::MIDI_KEYS};
 
@@ -201,6 +201,13 @@ pub struct Sound<O> {
     /// How many ticks to count before the song starts, or 0 once that is over. See
     /// [`count_left`](Self::count_left).
     count: i64,
+    /// The song starts with the first live note, which may have come since. See
+    /// [`is_waiting`](Self::is_waiting).
+    waits: bool,
+    /// The share of its tempo that the song plays at, in percent.
+    speed: u8,
+    /// A speed that takes over on the next beat, and where the song was when it was chosen.
+    next_speed: Option<(u8, i64)>,
     /// The track whose instrument and effects are measured.
     watched: Option<TrackId>,
     /// What is listened to, and its track. It is no part of the song.
@@ -352,6 +359,9 @@ impl<O: Output> Sound<O> {
             metronome: false,
             clicks: Clicks::default(),
             count: 0,
+            waits: false,
+            speed: 100,
+            next_speed: None,
             watched: None,
             listen: None,
             open_ended: false,
@@ -475,14 +485,71 @@ impl<O: Output> Sound<O> {
     /// If this moves the song during a count-in, that starts again.
     pub fn set_playing(&mut self, from: Option<i64>, song: &Song) {
         let count = self.count_left().map_or(0, |_| self.count);
-        self.play(from, count, song);
+        let waits = self.is_waiting();
+        self.play(from, count, waits, song);
     }
 
     /// Plays the song from this tick after the count-in, if there is to be one. The song must
     /// be stopped.
     pub fn count_in(&mut self, from: i64, song: &Song) {
         let count = bar_start(self.clicks.count_in.into());
-        self.play(Some(from), count, song);
+        self.play(Some(from), count, false, song);
+    }
+
+    /// Plays the song from this tick as soon as a live note starts. The song must be stopped.
+    pub fn wait_for_note(&mut self, from: i64, song: &Song) {
+        self.play(Some(from), 0, true, song);
+    }
+
+    /// Whether the song is to play, but still waits for its first note.
+    pub fn is_waiting(&self) -> bool {
+        let engine_waits = |link: &Link| link.band.is_waiting();
+        self.playing && self.waits && self.link.as_ref().is_none_or(engine_waits)
+    }
+
+    /// The speed that was chosen, in percent.
+    pub fn speed(&self) -> u8 {
+        self.next_speed.map_or(self.speed, |(speed, _)| speed)
+    }
+
+    /// The speed that the song has now, which follows [`speed`](Self::speed) on the next beat.
+    pub fn applied_speed(&self) -> u8 {
+        self.speed
+    }
+
+    /// Plays the song at this share of its tempo, in percent. While it plays, this takes over
+    /// on the next beat.
+    pub fn set_speed(&mut self, percent: u8, song: &Song) {
+        let at = self.position().filter(|_| self.count_left().is_none());
+        match at {
+            Some(at) if percent != self.speed => self.next_speed = Some((percent, at)),
+            _ => self.take_speed(percent, song),
+        }
+    }
+
+    /// Takes over a chosen speed once the song has reached another beat.
+    fn follow_speed(&mut self, song: &Song) {
+        let Some((percent, from)) = self.next_speed else {
+            return;
+        };
+        let beat = |tick: i64| tick.div_euclid(TICKS_PER_QUARTER);
+        let passed = |at| at < from || beat(at) != beat(from);
+        if self.position().is_none_or(passed) {
+            self.take_speed(percent, song);
+        }
+    }
+
+    fn take_speed(&mut self, percent: u8, song: &Song) {
+        self.next_speed = None;
+        if std::mem::replace(&mut self.speed, percent) == percent {
+            return;
+        }
+        if let Some(link) = &mut self.link {
+            link.band.set_speed(f64::from(percent) / 100.0);
+            link.unsent = true;
+        }
+        self.send(song);
+        self.explain_fault(self.fault(), song);
     }
 
     /// How many ticks of the count-in are left, or `None` if there is none now.
@@ -496,7 +563,7 @@ impl<O: Output> Sound<O> {
         }
     }
 
-    fn play(&mut self, from: Option<i64>, count: i64, song: &Song) {
+    fn play(&mut self, from: Option<i64>, count: i64, waits: bool, song: &Song) {
         if from.is_some() && !self.playing {
             self.close_after_fault();
         }
@@ -504,7 +571,7 @@ impl<O: Output> Sound<O> {
             self.forget_phrase();
         }
         // The song has not moved if it stops during the count-in.
-        if from.is_none() && self.count_left().is_none() {
+        if from.is_none() && self.count_left().is_none() && !self.is_waiting() {
             self.stopped_at = self.reached().or(self.stopped_at);
         }
         if from.is_none() && self.playing {
@@ -512,10 +579,15 @@ impl<O: Output> Sound<O> {
         }
         self.playing = from.is_some() && !self.quitting;
         self.count = if self.playing { count } else { 0 };
+        self.waits = self.playing && waits;
         if let Some(link) = &mut self.link {
             if let Some(from) = from.filter(|_| self.playing) {
                 link.left = link.band.position();
-                link.band.count_in(from, count);
+                if self.waits {
+                    link.band.start_on_note(from);
+                } else {
+                    link.band.count_in(from, count);
+                }
                 link.from = from;
             } else {
                 link.band.stop();
@@ -688,6 +760,7 @@ impl<O: Output> Sound<O> {
         if let Some(link) = &mut self.link {
             link.band.set_metronome(on);
             link.band.set_click_gain(self.clicks.level);
+            link.band.set_click_pattern(self.clicks.pattern);
             link.unsent = true;
         }
         self.send(song);
@@ -1441,6 +1514,7 @@ impl<O: Output> Sound<O> {
     /// Deals with news from the sound device. Call this regularly while the
     /// device is open.
     pub fn update(&mut self, song: &Song) {
+        self.follow_speed(song);
         self.send_rubbing();
         self.stop_at_end(song);
         self.follow_output(song);
@@ -1469,6 +1543,8 @@ impl<O: Output> Sound<O> {
         if let Some(link) = &mut self.link {
             link.band.collect_garbage();
             link.unsent |= link.band.end_count();
+            // Once it has begun, a new engine plays on, and does not wait again.
+            self.waits &= !self.playing || link.band.is_waiting();
         }
         self.remove_failed();
         self.follow_file();
@@ -1578,6 +1654,9 @@ impl<O: Output> Sound<O> {
         self.problem = None;
         band.set_metronome(self.clicks_with_song());
         band.set_click_gain(self.clicks.level);
+        band.set_click_pattern(self.clicks.pattern);
+        band.set_speed(f64::from(self.speed) / 100.0);
+        band.hear(self.midi.starts());
         band.set_solo_pads(self.solo_pads.clone());
         band.watch_levels(self.watched);
         band.set_file_volume(self.file_volume);
@@ -1588,7 +1667,9 @@ impl<O: Output> Sound<O> {
         if let Some((id, track, pitch, velocity)) = self.unsent_audition.take() {
             band.audition(id, track, pitch, velocity);
         }
-        if self.playing {
+        if self.playing && self.waits {
+            band.start_on_note(opening.from);
+        } else if self.playing {
             band.count_in(opening.from, self.count);
         }
         self.link = Some(Link {
