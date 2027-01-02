@@ -413,3 +413,26 @@ fn the_list_scrolls_under_a_track_dragged_to_its_edge() {
     }
     assert!(top(&t) < before, "it has scrolled down");
 }
+
+#[test]
+fn option_shift_and_down_copies_the_chosen_parts_to_a_new_track() {
+    let mut t = Test::with_three();
+    let before = t.studio.song().clone();
+    t.click_clip(0);
+    let modifiers = Modifiers {
+        shift: true,
+        ..OPTION
+    };
+    key(&mut t, Key::Down, modifiers);
+    assert_eq!(t.ids().len(), 4);
+    assert_eq!((t.pitches(0), t.pitches(3)), (vec![60], vec![60]));
+    // A held key makes no more.
+    t.send(Event::KeyDown {
+        key: Key::Down,
+        modifiers,
+        repeat: true,
+    });
+    assert_eq!(t.ids().len(), 4);
+    assert!(t.undo());
+    assert_eq!(*t.studio.song(), before);
+}

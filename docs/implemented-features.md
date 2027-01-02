@@ -61,7 +61,7 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - Fold a track's row, or make it tall enough to follow the tune in its clips, with the small arrow in the row. Hold Option to do it to every track. The heights are remembered with each song on this Mac, and are not an edit.
 - Rename, duplicate, move up, move down or delete a track. A duplicate has the same instrument, settings, effects, volume, pan and clips.
 - Drag a track by its name to move it. Tab while renaming goes on to the next track, and Shift and Tab goes back.
-- Drag clips below the last track to move them to a new track with the same sound and effects, or hold Option to copy them. Option and Down does the same for one clip on the last track.
+- Drag clips below the last track to move them to a new track with the same sound and effects, or hold Option to copy them. By keyboard, Option and Down from the last track moves the chosen clips to a new one, and Option, Shift and Down copies them to a new one.
 - Mute a track.
 - Set each track's volume. Double-click the slider to go back to 0 dB.
 - See every sound in the Instruments panel. Click one to put it on the chosen track, or drag it below the tracks to make a new track.

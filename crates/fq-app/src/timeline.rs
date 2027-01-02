@@ -857,14 +857,13 @@ impl Timeline {
         let Some((id, old)) = self.acted_on() else {
             return;
         };
-        if !edge && !self.others.is_empty() {
-            self.nudge_group(key, id, old);
+        // Down from the last track makes a new one.
+        if !edge && key == Key::Down && self.is_on_last() {
+            self.ask_new_track(false);
             return;
         }
-        // Down from the last track makes a new one for a clip on its own. A group stops.
-        if !edge && key == Key::Down && self.row + 1 >= self.rows.len() {
-            let moves = vec![(id, old)];
-            self.asked.push(Asked::NewTrack { moves, copy: false });
+        if !edge && !self.others.is_empty() {
+            self.nudge_group(key, id, old);
             return;
         }
         let grid = self.grid();
@@ -894,6 +893,40 @@ impl Timeline {
             track: self.rows[row].track,
             times,
         });
+    }
+
+    /// The clips that the keys act on, with their rows, the highest track first.
+    fn keyed(&self) -> Vec<(ClipId, usize, ClipTimes)> {
+        let Some((id, _)) = self.acted_on() else {
+            return Vec::new();
+        };
+        let mut ids = self.selection();
+        if !ids.contains(&id) {
+            ids = vec![id];
+        }
+        let found = ids.into_iter().filter_map(|id| {
+            let (row, times) = self.find(id)?;
+            Some((id, row, times))
+        });
+        let mut all: Vec<_> = found.collect();
+        all.sort_by_key(|(_, row, times)| (*row, times.start));
+        all
+    }
+
+    /// Whether one of them is on the last track.
+    fn is_on_last(&self) -> bool {
+        self.keyed()
+            .iter()
+            .any(|(_, row, _)| row + 1 >= self.rows.len())
+    }
+
+    /// Asks to move them to a new track, or with `copy` to put copies on one.
+    fn ask_new_track(&mut self, copy: bool) {
+        let all = self.keyed().into_iter();
+        let moves: Vec<_> = all.map(|(id, _, times)| (id, times)).collect();
+        if !moves.is_empty() {
+            self.asked.push(Asked::NewTrack { moves, copy });
+        }
     }
 
     /// Moves every chosen clip together.
@@ -972,7 +1005,11 @@ impl Timeline {
         let option = modifiers.word && !modifiers.command && !modifiers.control;
         if option && matches!(key, Key::Left | Key::Right | Key::Up | Key::Down) {
             // A held key would leave a trail of new tracks.
-            if !(repeat && key == Key::Down && self.row + 1 >= self.rows.len()) {
+            if key == Key::Down && modifiers.shift {
+                if !repeat {
+                    self.ask_new_track(true);
+                }
+            } else if !(repeat && key == Key::Down && self.is_on_last()) {
                 self.nudge(key, modifiers.shift);
             }
             return true;

@@ -257,8 +257,13 @@ fn option_and_arrows_move_them_all() {
     assert_eq!(start(&t, ids[1]), bar_start(2) + grid);
     undoes(&mut t, &before);
     key(&mut t, Key::Left, OPTION);
-    key(&mut t, Key::Down, OPTION);
     assert_eq!(*t.studio.song(), before);
+    // Down from the last track takes them all to a new one.
+    key(&mut t, Key::Down, OPTION);
+    assert_eq!(t.studio.song().tracks().count(), 3);
+    assert_eq!(places(&t, 2), [(0, 2), (2, 4)]);
+    assert_eq!(chosen(&t), ids);
+    undoes(&mut t, &before);
 }
 
 #[test]
@@ -559,9 +564,13 @@ fn groups_move_over_each_other_and_onto_their_own_old_places() {
     assert_eq!(places(&t, 0), []);
     assert_eq!(places(&t, 1), [(0, 2), (2, 3), (3, 5)]);
     undoes(&mut t, &before);
-    // Past the last track, the group stops.
+    // A held key stops at the last track, and makes no new one.
     key(&mut t, Key::Down, OPTION);
     let moved = t.studio.song().clone();
-    key(&mut t, Key::Down, OPTION);
+    t.send(Event::KeyDown {
+        key: Key::Down,
+        modifiers: OPTION,
+        repeat: true,
+    });
     assert_eq!(*t.studio.song(), moved);
 }
