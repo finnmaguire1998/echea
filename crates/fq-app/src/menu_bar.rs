@@ -58,6 +58,12 @@ const ZOOM: [&[ActionId]; 1] = [&[
     ActionId::WindowZoomOut,
     ActionId::WindowZoomReset,
 ]];
+const TRACKS: [&[ActionId]; 1] = [&[
+    ActionId::ShowOnlyChosen,
+    ActionId::ShowByName,
+    ActionId::ShowOnlyPlaying,
+    ActionId::ShowAllTracks,
+]];
 const HELP: [&[ActionId]; 1] = [&[ActionId::Find, ActionId::SendFeedback]];
 
 /// Every choice in the menus. The id of each is its place here.
@@ -67,6 +73,7 @@ pub fn choices() -> impl Iterator<Item = ActionId> {
         .chain(&EDIT)
         .chain(&THEMES)
         .chain(&ZOOM)
+        .chain(&TRACKS)
         .chain(&HELP)
         .chain(&RECENT);
     groups.flat_map(|group| group.iter().copied())
@@ -152,6 +159,8 @@ pub fn menus(now: &Now, mut can: impl FnMut(ActionId) -> bool) -> Vec<Menu> {
     let mut view = groups(&THEMES);
     view.push(Item::Line);
     view.extend(groups(&ZOOM));
+    view.push(Item::Line);
+    view.extend(groups(&TRACKS));
     view.extend([
         Item::Line,
         Item::System(SystemItem::FullScreen {
@@ -216,6 +225,10 @@ fn name(action: ActionId, exporting: bool) -> String {
         ActionId::WindowZoomIn => "Zoom in",
         ActionId::WindowZoomOut => "Zoom out",
         ActionId::WindowZoomReset => "Actual size",
+        ActionId::ShowOnlyChosen => "Show only these tracks",
+        ActionId::ShowByName => "Show tracks by name…",
+        ActionId::ShowOnlyPlaying => "Show only tracks that play here",
+        ActionId::ShowAllTracks => "Show all tracks",
         ActionId::Find => "Find anything…",
         ActionId::SendFeedback => "Send feedback…",
         _ => unreachable!("no menu has this"),
@@ -376,6 +389,11 @@ mod tests {
                     "Zoom out ⌘-",
                     "Actual size ⌘0",
                     "-",
+                    "Show only these tracks",
+                    "Show tracks by name…",
+                    "Show only tracks that play here",
+                    "Show all tracks",
+                    "-",
                     "FullScreen { on: false, enabled: true }",
                 ],
             ),
@@ -505,7 +523,7 @@ mod tests {
             _ => None,
         });
         let ids: Vec<_> = ids.collect();
-        assert_eq!(ids.len(), 26);
+        assert_eq!(ids.len(), 30);
         for id in ids {
             assert!(asked.contains(&chosen(id).unwrap()));
         }

@@ -265,6 +265,13 @@ pub enum ActionId {
     /// Choose another file for the sampler on the chosen track, or for the chosen pad.
     ReplaceSound,
     MuteTrack,
+    /// Leaves every track out of the list but the chosen or picked ones.
+    ShowOnlyChosen,
+    /// Shows the tracks whose names have what is typed.
+    ShowByName,
+    /// Shows the tracks with a part where the song is.
+    ShowOnlyPlaying,
+    ShowAllTracks,
     /// Hear only the tracks that have this on. It is the chosen track here.
     Solo,
     /// Forget the highest level in the Mixer.
@@ -463,6 +470,10 @@ pub fn all() -> Vec<ActionId> {
         Track(Choice::Down),
         Track(Choice::Swing),
         Track(Choice::Delete),
+        ShowOnlyChosen,
+        ShowByName,
+        ShowOnlyPlaying,
+        ShowAllTracks,
         Height(Row::Folded),
         Height(Row::Normal),
         Height(Row::Tall),
@@ -638,6 +649,10 @@ impl ActionId {
             Self::AddPlayed => "track.add_played_sound",
             Self::ReplaceSound => "track.replace_sound",
             Self::MuteTrack => "track.mute",
+            Self::ShowOnlyChosen => "track.show_only",
+            Self::ShowByName => "track.show_by_name",
+            Self::ShowOnlyPlaying => "track.show_playing",
+            Self::ShowAllTracks => "track.show_all",
             Self::Solo => "track.solo",
             Self::Track(choice) => match choice {
                 Choice::Rename => "track.rename",
@@ -814,6 +829,10 @@ impl ActionId {
             | Self::AddPlayed
             | Self::ReplaceSound
             | Self::MuteTrack
+            | Self::ShowOnlyChosen
+            | Self::ShowByName
+            | Self::ShowOnlyPlaying
+            | Self::ShowAllTracks
             | Self::Solo
             | Self::Track(_)
             | Self::Height(_)
@@ -871,7 +890,7 @@ impl ActionId {
             Self::Swing(_) => "shuffle groove feel triplet late",
             Self::Loop => "repeat cycle",
             Self::LoopClip => "repeat cycle around",
-            Self::AddBars => "insert space time section measures",
+            Self::AddBars => "insert time section measures",
             Self::RemoveBars => "delete cut time section measures",
             Self::LoopEdit(edit) => match edit {
                 LoopEdit::Later => "repeat cycle forward next later",
@@ -973,6 +992,10 @@ impl ActionId {
             Self::AddPlayed => "import sample audio wav load new sampler keys",
             Self::ReplaceSound => "change swap sample audio wav load",
             Self::MuteTrack => "silence quiet",
+            Self::ShowOnlyChosen => "hide others focus filter view",
+            Self::ShowByName => "find search filter hide view",
+            Self::ShowOnlyPlaying => "hide silent empty focus filter view",
+            Self::ShowAllTracks => "unhide hidden view",
             Self::Solo => "hear only alone",
             Self::Track(choice) => match choice {
                 Choice::Rename => "name",
@@ -1781,6 +1804,10 @@ mod tests {
             "track.down",
             "track.swing",
             "track.delete",
+            "track.show_only",
+            "track.show_by_name",
+            "track.show_playing",
+            "track.show_all",
             "track.fold",
             "track.normal_height",
             "track.tall",

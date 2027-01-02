@@ -593,6 +593,10 @@ impl<O: Output> Studio<O> {
             ActionId::AddSound => "Add a sound file",
             ActionId::AddPlayed => "Add a sound file played by notes",
             ActionId::ReplaceSound => "Replace the sound",
+            ActionId::ShowOnlyChosen => "Show only these tracks",
+            ActionId::ShowByName => "Show tracks by name",
+            ActionId::ShowOnlyPlaying => "Show only tracks that play here",
+            ActionId::ShowAllTracks => "Show all tracks",
             ActionId::MuteTrack => {
                 let track = self.song().track(self.tracks.chosen);
                 let muted = track.is_some_and(|track| track.info().muted);
@@ -746,6 +750,7 @@ impl<O: Output> Studio<O> {
                 (notes.is_some(), CHOOSE_CLIP)
             }
             ActionId::AddBars | ActionId::RemoveBars => self.marks_bars(),
+            ActionId::ShowAllTracks => (self.tracks.focus.is_hiding(), "No tracks are hidden."),
             ActionId::LoopClip | ActionId::DeleteClip => (self.tracks.clip.is_some(), CHOOSE_CLIP),
             ActionId::FindSound => {
                 let lost = self.tracks.clip.is_some_and(|clip| self.is_lost(clip));
@@ -1038,6 +1043,7 @@ impl<O: Output> Studio<O> {
                 Asked::Add(kind) => Some(ActionId::AddTrack(kind)),
                 Asked::AddSound => Some(ActionId::AddSound),
                 Asked::AddPlayed => Some(ActionId::AddPlayed),
+                Asked::ShowAll => Some(ActionId::ShowAllTracks),
                 _ => None,
             };
         }
@@ -1608,6 +1614,10 @@ impl<O: Output> Studio<O> {
             ActionId::MuteTrack => {
                 self.change_tracks(Asked::Mute(self.chosen_place()), None, text);
             }
+            ActionId::ShowOnlyChosen => self.show_only_chosen(text),
+            ActionId::ShowByName => self.search_tracks(text),
+            ActionId::ShowOnlyPlaying => self.show_only_playing(text),
+            ActionId::ShowAllTracks => self.show_all_tracks(),
             ActionId::Track(choice) => {
                 self.change_tracks(Asked::Menu(self.chosen_place(), choice), None, text);
             }

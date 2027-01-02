@@ -18,6 +18,10 @@ use crate::{
     track_list::{DIVIDE, LEFT, LINE, shorten},
 };
 
+/// The width of "Show all", which says how many tracks are left out.
+pub const BACK_WIDTH: f32 = 150.0;
+/// Between what is in the corner.
+const CORNER_GAP: f32 = 4.0;
 /// Space above and below the clips in a strip.
 pub const STRIP_INSET: f32 = 6.0;
 /// The opacity of a muted track's clips.
@@ -34,6 +38,10 @@ const MENU_WIDTH: f32 = LEFT - GAP - MARGIN;
 pub struct Parts {
     /// In the corner above the list.
     pub turn_loop: WidgetId,
+    /// Shows every track again, while some are left out.
+    pub back: WidgetId,
+    /// Where part of a name is typed, to show only the tracks that have it.
+    pub search: WidgetId,
     pub ruler: WidgetId,
     /// The list of tracks.
     pub list: WidgetId,
@@ -46,6 +54,10 @@ pub struct Parts {
 pub struct SongArea {
     timeline: Shared,
     pub parts: Option<Parts>,
+    /// Some tracks are left out of the list.
+    pub left_out: bool,
+    /// Part of a name is being typed.
+    pub searching: bool,
 }
 
 impl SongArea {
@@ -53,6 +65,8 @@ impl SongArea {
         Self {
             timeline,
             parts: None,
+            left_out: false,
+            searching: false,
         }
     }
 }
@@ -64,9 +78,25 @@ impl Widget for SongArea {
         };
         let across = (max.w - LEFT - MARGIN).max(0.0);
         if max.h > STRIP {
-            let size = Size::new(ICON_BUTTON_WIDTH, CORNER);
-            ctx.layout_child(parts.turn_loop, size);
-            ctx.place_child(parts.turn_loop, MARGIN, (RULER - CORNER) / 2.0);
+            let top = (RULER - CORNER) / 2.0;
+            let mut left = MARGIN;
+            if !self.searching {
+                let size = Size::new(ICON_BUTTON_WIDTH, CORNER);
+                ctx.layout_child(parts.turn_loop, size);
+                ctx.place_child(parts.turn_loop, left, top);
+                left += ICON_BUTTON_WIDTH + CORNER_GAP;
+            }
+            let right = LEFT - GAP - if self.left_out { BACK_WIDTH } else { 0.0 };
+            if self.searching {
+                let width = right - CORNER_GAP - left;
+                ctx.layout_child(parts.search, Size::new(width, CORNER));
+                ctx.place_child(parts.search, left, top);
+            }
+            if self.left_out {
+                let size = Size::new(BACK_WIDTH, CORNER);
+                ctx.layout_child(parts.back, size);
+                ctx.place_child(parts.back, LEFT - GAP - BACK_WIDTH, top);
+            }
             ctx.layout_child(parts.ruler, Size::new(across, RULER));
             ctx.place_child(parts.ruler, LEFT, 0.0);
             let list = Size::new(max.w, max.h - RULER);
@@ -77,9 +107,23 @@ impl Widget for SongArea {
             return max;
         }
         let width = MENU_WIDTH.min(max.w);
-        let size = ctx.layout_child(parts.menu, Size::new(width, max.h));
-        ctx.place_child(parts.menu, MARGIN, (max.h - size.h) / 2.0);
-        ctx.layout_child(parts.clips, Size::new(across, max.h));
+        let first = if self.searching {
+            parts.search
+        } else {
+            parts.menu
+        };
+        let size = ctx.layout_child(first, Size::new(width, max.h));
+        ctx.place_child(first, MARGIN, (max.h - size.h) / 2.0);
+        // The button comes after the clips, so that names keep their room.
+        let clips = if self.left_out {
+            let back = (across - BACK_WIDTH - GAP).max(0.0);
+            let size = ctx.layout_child(parts.back, Size::new(BACK_WIDTH, max.h));
+            ctx.place_child(parts.back, LEFT + back + GAP, (max.h - size.h) / 2.0);
+            back
+        } else {
+            across
+        };
+        ctx.layout_child(parts.clips, Size::new(clips, max.h));
         ctx.place_child(parts.clips, LEFT, 0.0);
         max
     }
@@ -117,7 +161,7 @@ impl Widget for SongArea {
 pub struct TrackMenu {
     menu: MenuButton,
     names: Vec<String>,
-    chosen: usize,
+    chosen: Option<usize>,
     /// The menu does not have these names yet.
     stale: bool,
 }
@@ -130,19 +174,20 @@ impl TrackMenu {
         Self {
             menu: MenuButton::choice("Track", Vec::new(), None).width(MENU_WIDTH),
             names: Vec::new(),
-            chosen: 0,
+            chosen: Some(0),
             stale: false,
         }
     }
 
-    pub fn show(&mut self, names: Vec<String>, chosen: usize) {
+    /// Nothing is ticked if the chosen track is left out.
+    pub fn show(&mut self, names: Vec<String>, chosen: Option<usize>) {
         if self.names != names {
             self.names = names;
             self.stale = true;
         }
         self.chosen = chosen;
-        if !self.stale && self.menu.chosen() != Some(chosen) {
-            self.menu.set_chosen(Some(chosen));
+        if !self.stale && self.menu.chosen() != chosen {
+            self.menu.set_chosen(chosen);
         }
     }
 
@@ -157,7 +202,7 @@ impl TrackMenu {
             let names = self.names.iter();
             let names = names.map(|name| shorten(name, look::STRONG_TEXT, NAME_ROOM, text).0);
             self.menu.set_items(names.map(MenuItem::new).collect());
-            self.menu.set_chosen(Some(self.chosen));
+            self.menu.set_chosen(self.chosen);
         }
     }
 }

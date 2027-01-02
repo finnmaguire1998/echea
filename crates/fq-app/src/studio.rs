@@ -97,6 +97,9 @@ mod feedback;
 mod file_preview_tests;
 #[cfg(test)]
 mod fill_tests;
+mod focus;
+#[cfg(test)]
+mod focus_tests;
 mod go_to;
 #[cfg(test)]
 mod go_to_tests;
@@ -1135,6 +1138,7 @@ impl<O: Output> Studio<O> {
         self.live.note_use(event, outcome.used);
         let mut redraw = outcome.redraw;
         self.follow_renaming(event);
+        self.follow_search(event);
         self.follow_typing_length(event);
         self.follow_going();
         self.follow_naming_search(event);
@@ -2125,6 +2129,8 @@ impl<O: Output> Studio<O> {
         self.sound_panel.rest_levels(&mut self.tree);
         self.tracks.list.timeline().restart();
         self.solo.clear();
+        self.tracks.focus.restart();
+        self.tracks.list.set_searching(&mut self.tree, false);
         self.mixer.clear_peaks(&mut self.tree);
         self.over_at = None;
         self.close_check();
@@ -2211,6 +2217,7 @@ impl<O: Output> Studio<O> {
 
     /// As [`show_song`](Self::show_song), but leaves a half-typed tempo alone.
     fn show_notes(&mut self) {
+        self.follow_focus();
         let song = self.history.song().clone();
         let track = self.tracks.chosen;
         self.loader.follow(&song, || self.files.media());

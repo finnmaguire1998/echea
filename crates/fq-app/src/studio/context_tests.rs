@@ -371,7 +371,11 @@ fn the_menu_of_a_track_leaves_the_chosen_track() {
             "-",
             "Swing…",
             "-",
-            "Delete"
+            "Delete",
+            "-",
+            "Show only this track",
+            "Show tracks by name",
+            "Show only tracks that play here",
         ]
     );
     assert_eq!(t.studio.tracks.chosen, chosen);

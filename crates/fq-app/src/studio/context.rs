@@ -88,6 +88,10 @@ enum Does {
     FindFile,
     Rename,
     Mute,
+    ShowOnly,
+    ShowByName,
+    ShowPlaying,
+    ShowAll,
     Change(Choice),
     Notes(NoteAction),
     CutInTwo,
@@ -459,6 +463,23 @@ impl<O: Output> Studio<O> {
                     menu.line();
                 }
                 item(&mut menu, Choice::Delete, "Delete");
+                menu.line();
+                let only = if self.tracks.focus.is_picked(id) {
+                    "Show only these tracks"
+                } else {
+                    "Show only this track"
+                };
+                let action = Some(ActionId::ShowOnlyChosen);
+                menu.add(only, Does::ShowOnly, action, true);
+                let action = Some(ActionId::ShowByName);
+                menu.add("Show tracks by name", Does::ShowByName, action, true);
+                let action = Some(ActionId::ShowOnlyPlaying);
+                let name = "Show only tracks that play here";
+                menu.add(name, Does::ShowPlaying, action, true);
+                if self.tracks.focus.is_hiding() {
+                    let action = Some(ActionId::ShowAllTracks);
+                    menu.add("Show all tracks", Does::ShowAll, action, true);
+                }
             }
             Subject::Bars => {
                 let can = self.marks_bars().0;
@@ -646,7 +667,10 @@ impl<O: Output> Studio<O> {
             self.focus(self.ids.roll, text);
         } else if matches!(subject, Subject::Sound(_)) && self.context.by_key {
             self.focus(self.instruments.sound_list(), text);
-        } else if !matches!(chosen, Some(Does::Rename | Does::Change(Choice::Swing))) {
+        } else if !matches!(
+            chosen,
+            Some(Does::Rename | Does::ShowByName | Does::Change(Choice::Swing))
+        ) {
             // Rename gives the keyboard to the name instead.
             self.tracks.focus_timeline = true;
         }
@@ -709,6 +733,10 @@ impl<O: Output> Studio<O> {
                 };
                 match does {
                     Does::Rename => self.rename_in_place(place, text),
+                    Does::ShowOnly => self.show_only_of(id, text),
+                    Does::ShowByName => self.search_tracks(text),
+                    Does::ShowPlaying => self.show_only_playing(text),
+                    Does::ShowAll => self.show_all_tracks(),
                     Does::Mute => {
                         self.change_tracks(track_list::Request::Mute(place), None, text);
                     }

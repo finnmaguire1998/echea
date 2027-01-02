@@ -183,9 +183,11 @@ pub struct Timeline {
     pointed_empty: bool,
     /// When the view last scrolled during a drag.
     scrolled_at: Option<Instant>,
-    /// Clips that are chosen besides the one whose notes show.
     /// The tracks that are soloed.
     solo: BTreeSet<TrackId>,
+    /// The tracks that are left out of the list.
+    hidden: BTreeSet<TrackId>,
+    /// Clips that are chosen besides the one whose notes show.
     others: BTreeSet<ClipId>,
     /// Where Shift and the arrows started, and where they are now, as a place and a row.
     range: Option<[(i64, usize); 2]>,
@@ -338,6 +340,7 @@ impl Timeline {
             scrolled_at: None,
             others: BTreeSet::new(),
             solo: BTreeSet::new(),
+            hidden: BTreeSet::new(),
             range: None,
             box_drag: None,
             asked: Vec::new(),
@@ -359,6 +362,41 @@ impl Timeline {
         self.solo.clone_from(solo);
     }
 
+    /// The tracks whose rows are left out. Their height is nothing.
+    pub fn set_hidden(&mut self, hidden: &BTreeSet<TrackId>) {
+        if self.hidden == *hidden {
+            return;
+        }
+        self.hidden.clone_from(hidden);
+        (self.above, self.below) = (0.0, 0.0);
+        let heights = std::mem::take(&mut self.heights);
+        self.set_heights(heights);
+    }
+
+    /// The places of the rows that are not left out, from the top.
+    fn shown(&self) -> Vec<usize> {
+        let rows = self.rows.iter().enumerate();
+        let shown = rows.filter(|(_, row)| row.height > 0.0);
+        shown.map(|(place, _)| place).collect()
+    }
+
+    /// How many rows below `from` the row `to` is, counting only those that show.
+    fn rows_between(&self, from: usize, to: usize) -> isize {
+        let shown = self.shown();
+        let rank = |place: usize| shown.partition_point(|other| *other < place) as isize;
+        rank(to) - rank(from)
+    }
+
+    /// The row this many shown rows below one, or the furthest that there is that way.
+    fn row_from(&self, place: usize, by: isize) -> usize {
+        let shown = self.shown();
+        let rank = shown.partition_point(|other| *other < place);
+        let rank = rank
+            .saturating_add_signed(by)
+            .min(shown.len().saturating_sub(1));
+        shown.get(rank).copied().unwrap_or(place)
+    }
+
     pub fn heights(&self) -> &Heights {
         &self.heights
     }
@@ -369,6 +407,9 @@ impl Timeline {
         for row in &mut self.rows {
             let height = self.heights.get(&row.track).copied();
             row.height = height.unwrap_or_default().points();
+            if self.hidden.contains(&row.track) {
+                row.height = 0.0;
+            }
         }
     }
 
@@ -413,7 +454,7 @@ impl Timeline {
         let mut bottom = self.above;
         let place = self.rows.iter().position(|row| {
             bottom += row.height;
-            y < bottom
+            row.height > 0.0 && y < bottom
         });
         place.unwrap_or(self.rows.len())
     }
@@ -446,8 +487,10 @@ impl Timeline {
         }
         self.chosen = clip;
         let rows = &self.rows;
-        self.others
-            .retain(|id| Some(*id) != clip && rows.iter().any(|row| row.ids.contains(id)));
+        self.others.retain(|id| {
+            let mut shown = rows.iter().filter(|row| row.height > 0.0);
+            Some(*id) != clip && shown.any(|row| row.ids.contains(id))
+        });
         if self
             .clip_drag
             .as_ref()
@@ -770,7 +813,7 @@ impl Timeline {
             .rows
             .iter()
             .enumerate()
-            .filter(|(place, _)| rows.contains(place));
+            .filter(|(place, row)| rows.contains(place) && row.height > 0.0);
         rows.flat_map(|(_, row)| {
             let clips = row.ids.iter().zip(&row.times);
             clips
@@ -786,23 +829,24 @@ impl Timeline {
         let last = all.iter().map(|(_, t)| t.end()).max().unwrap_or(0);
         let top = all.iter().map(|(row, _)| *row).min().unwrap_or(0);
         let bottom = all.iter().map(|(row, _)| *row).max().unwrap_or(0);
-        let rows = self.rows.len().saturating_sub(1);
+        let rows = self.shown();
+        let lowest = rows.last().copied().unwrap_or(0);
         (
             -first,
             Song::LONGEST - last,
-            -(top as isize),
-            rows.saturating_sub(bottom) as isize,
+            -self.rows_between(rows.first().copied().unwrap_or(0), top),
+            self.rows_between(bottom, lowest),
         )
     }
 
     /// Where everything that is dragged would land: each clip, its new row and times.
     fn landings(&self, drag: &ClipDrag) -> Vec<(Option<ClipId>, usize, ClipTimes)> {
         let shift = drag.now.start - drag.old.start;
-        let down = drag.row as isize - drag.from as isize;
+        let down = self.rows_between(drag.from, drag.row);
         let held = std::iter::once((drag.id, drag.row, drag.now));
         let others = drag.with.iter().map(|(id, row, times)| {
             let start = times.start + shift;
-            let row = row.saturating_add_signed(down);
+            let row = self.row_from(*row, down);
             (Some(*id), row, ClipTimes { start, ..*times })
         });
         held.chain(others).collect()
@@ -967,7 +1011,7 @@ impl Timeline {
     /// The clip on the chosen track that keys act on, with its place in the row.
     fn acted_on(&self) -> Option<(ClipId, ClipTimes)> {
         let id = self.chosen.filter(|_| !self.pointed_empty)?;
-        let row = self.rows.get(self.row)?;
+        let row = self.rows.get(self.row).filter(|row| row.height > 0.0)?;
         let place = row.ids.iter().position(|other| *other == id)?;
         Some((id, row.times[place]))
     }
@@ -1021,8 +1065,9 @@ impl Timeline {
             _ => {
                 // The next track that holds the same kind of thing.
                 let mut rows = self.rows.iter().enumerate();
-                let same =
-                    |(place, row): (usize, &Row)| (row.is_sound == is_sound).then_some(place);
+                let same = |(place, row): (usize, &Row)| {
+                    (row.is_sound == is_sound && row.height > 0.0).then_some(place)
+                };
                 let next = if later {
                     rows.skip(self.row + 1).find_map(same)
                 } else {
@@ -1065,7 +1110,7 @@ impl Timeline {
         let holds = |row: usize| self.rows.get(row).map(|row| row.is_sound);
         if places
             .iter()
-            .any(|(row, _)| holds(row.saturating_add_signed(rows)) != holds(*row))
+            .any(|(row, _)| holds(self.row_from(*row, rows)) != holds(*row))
         {
             rows = 0;
         }
@@ -1074,7 +1119,7 @@ impl Timeline {
         }
         let moves = all.iter().map(|(other, (row, times))| {
             let start = times.start + shift;
-            let row = row.saturating_add_signed(rows);
+            let row = self.row_from(*row, rows);
             (*other, self.rows[row].track, ClipTimes { start, ..*times })
         });
         let moves = moves.collect();
@@ -1093,8 +1138,8 @@ impl Timeline {
         match key {
             Key::Left => to.0 = grid.before(to.0 - 1).max(0),
             Key::Right => to.0 = (grid.before(to.0) + grid.ticks()).min(self.content()),
-            Key::Up => to.1 = to.1.saturating_sub(1),
-            _ => to.1 = (to.1 + 1).min(self.rows.len().saturating_sub(1)),
+            Key::Up => to.1 = self.row_from(to.1, -1),
+            _ => to.1 = self.row_from(to.1, 1),
         }
         self.range = Some([from, to]);
         let at = to.0 as f64;
@@ -1305,7 +1350,7 @@ impl Timeline {
     fn drag_clip_to(&mut self, point: [f32; 2], in_strip: bool) {
         let grid = self.grid();
         let at = self.across.at(point[0]);
-        let last = self.rows.len().saturating_sub(1);
+        let last = self.shown().last().copied().unwrap_or(0);
         // The pointer is measured from the top of the row that was pressed.
         let from = self.clip_drag.as_ref().map_or(0, |drag| drag.from);
         let under = self.place_at(self.span(from).0 + point[1]).min(last);
@@ -1342,28 +1387,30 @@ impl Timeline {
                 drag.row = under;
             }
         }
-        if !drag.with.is_empty() {
+        let (from, row) = (drag.from, drag.row);
+        let down = self.rows_between(from, row);
+        if let Some(drag) = self.clip_drag.as_ref().filter(|drag| !drag.with.is_empty()) {
             // The whole group stops where one of them would leave.
             let held = (drag.from, drag.old);
             let all = drag.with.iter().map(|(_, row, times)| (*row, *times));
             let all: Vec<_> = all.chain([held]).collect();
             let shift = drag.now.start - drag.old.start;
-            let down = drag.row as isize - drag.from as isize;
             let from = drag.from;
             let old = drag.old;
             let (back, on, up, under) = self.group_limits(&all);
+            let row = self.row_from(from, down.clamp(up, under));
             if let Some(drag) = &mut self.clip_drag {
                 drag.now.start = old.start + shift.clamp(back, on);
-                drag.row = from.saturating_add_signed(down.clamp(up, under));
+                drag.row = row;
             }
             // If one of them would land on the other kind of track, none changes tracks.
             let fits = self.clip_drag.as_ref().is_some_and(|drag| {
-                let down = drag.row as isize - drag.from as isize;
+                let down = self.rows_between(drag.from, drag.row);
                 let held = std::iter::once(drag.from);
                 let mut rows = held.chain(drag.with.iter().map(|(_, row, _)| *row));
                 rows.all(|row| {
                     let holds = |row: usize| self.rows.get(row).map(|row| row.is_sound);
-                    holds(row.saturating_add_signed(down)) == holds(row)
+                    holds(self.row_from(row, down)) == holds(row)
                 })
             });
             if let Some(drag) = self.clip_drag.as_mut().filter(|_| !fits) {

@@ -10,7 +10,7 @@ use fq_model::{
 };
 use fq_time::{bar_at, bar_start};
 
-use super::*;
+use super::{focus, *};
 use crate::{
     rack,
     row_height::{self, Height},
@@ -36,6 +36,8 @@ pub struct Tracks {
     volume_changed: bool,
     /// The song whose row heights show, which Save As can change.
     pub(super) heights_song: SongId,
+    /// Which tracks are left out of view.
+    pub focus: focus::Focus,
 }
 
 struct Renaming {
@@ -56,6 +58,7 @@ impl Tracks {
             to_focus: None,
             focus_timeline: false,
             volume_changed: false,
+            focus: focus::Focus::default(),
         }
     }
 
@@ -110,7 +113,7 @@ pub(super) fn free_name(song: &Song, name: &str) -> String {
 }
 
 /// The clip of a track that plays at this tick.
-fn clip_at(song: &Song, track: TrackId, tick: i64) -> Option<ClipId> {
+pub(super) fn clip_at(song: &Song, track: TrackId, tick: i64) -> Option<ClipId> {
     let mut clips = places(song, track).into_iter();
     let plays = |times: ClipTimes| (times.start..times.end()).contains(&tick);
     clips.find(|(_, times)| plays(*times)).map(|(id, _)| id)
@@ -231,7 +234,9 @@ impl<O: Output> Studio<O> {
                 self.set_height(place, next, all, text);
             }
             Asked::Open(place) => {
+                self.tracks.focus.let_go();
                 self.choose_place(place, text);
+                self.show_song();
                 self.tracks.reveal = false;
                 let track = self.song().track(self.tracks.chosen);
                 let has_notes = track.is_some_and(|track| {
@@ -243,10 +248,19 @@ impl<O: Output> Studio<O> {
                 }
             }
             Asked::Choose(place) => self.choose_place(place, text),
+            Asked::Pick(place) => self.pick_track(place, text),
+            Asked::PickTo(place) => self.pick_to(place),
+            Asked::PickStep(by) => self.pick_step(by),
+            Asked::ShowAll => self.show_all_tracks(),
+            Asked::Filter => self.filter_tracks(text),
+            Asked::Filtered { keep } => self.searched_tracks(keep),
+            Asked::Back => self.back_from_focus(),
             Asked::Step(by) => {
-                let last = self.song().tracks().count() - 1;
-                let place = self.chosen_place().saturating_add_signed(by).min(last);
+                let chosen = self.chosen_place();
+                let place = self.shown_from(chosen, by).unwrap_or(chosen);
+                self.tracks.focus.let_go();
                 self.choose_place(place, text);
+                self.show_song();
                 let focused = self.tree.focused();
                 let next = focused.and_then(|id| self.tracks.list.counterpart(id, place));
                 self.tracks.to_focus = next;
@@ -952,6 +966,7 @@ impl<O: Output> Studio<O> {
         if let Some(renaming) = &mut self.tracks.renaming {
             renaming.focused = true;
         }
+        self.tracks.focus.settle_search();
         if reveal {
             self.tracks.list.reveal(&mut self.tree, &mut services);
         }

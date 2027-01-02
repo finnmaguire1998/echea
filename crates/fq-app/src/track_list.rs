@@ -32,7 +32,7 @@ use crate::{
     mixer::is_heard,
     row_height::{Height, Heights},
     shell::{MARGIN, STRIP},
-    song_area::{Parts, STRIP_INSET, SongArea, TrackMenu, draw_text},
+    song_area::{BACK_WIDTH, Parts, STRIP_INSET, SongArea, TrackMenu, draw_text},
     sound_panel::sound_name,
     swing,
     timeline::{RULER, RowView, Ruler, Shared, Timeline},
@@ -114,6 +114,22 @@ pub enum Choice {
 pub enum Request {
     /// The name was clicked.
     Open(usize),
+    /// The name was clicked with Command, to pick it besides, or stop.
+    Pick(usize),
+    /// The name was clicked with Shift, to pick every track up to it.
+    PickTo(usize),
+    /// Shift and an arrow, to pick the next track up or down.
+    PickStep(isize),
+    /// Every track is wanted back.
+    ShowAll,
+    /// Part of a name was typed.
+    Filter,
+    /// The name has been typed. `keep` is false after Escape.
+    Filtered {
+        keep: bool,
+    },
+    /// Escape, which shows every track again or lets go of what is picked.
+    Back,
     /// The strip's menu.
     Choose(usize),
     /// Choose the track above or below.
@@ -180,7 +196,16 @@ pub struct TrackList {
     strip_menu: WidgetId,
     strip_clips: WidgetId,
     turn_loop: WidgetId,
+    back: WidgetId,
+    search: WidgetId,
+    search_field: WidgetId,
     timeline: Shared,
+    /// The tracks that are left out of the list.
+    hidden: BTreeSet<TrackId>,
+    /// The tracks that are picked, besides the chosen one.
+    picked: BTreeSet<TrackId>,
+    /// The place of each track in the strip's menu.
+    in_menu: Vec<usize>,
     /// What is shown.
     infos: Vec<TrackInfo>,
     /// The tracks that are heard instead of all, if there are any.
@@ -195,6 +220,12 @@ impl TrackList {
         let timeline = Shared::new(Timeline::new().into());
         let song = tree.add(parent, SongArea::new(timeline.clone()));
         let turn_loop = tree.add(song, turn_loop);
+        let search = tree.add(song, Rename);
+        let search_field = tree.add(
+            search,
+            TextField::new("Show tracks by name", "Name").bare().snug(),
+        );
+        let back = tree.add(song, Button::new("Show all").width(BACK_WIDTH));
         let ruler = tree.add(song, Ruler(timeline.clone()));
         let scroll = tree.add(song, ScrollArea::new("Tracks"));
         let rows_area = tree.add(scroll, Rows::new(timeline.clone()));
@@ -220,6 +251,8 @@ impl TrackList {
         let area = tree.get_mut::<SongArea>(song);
         area.expect("this widget is the song area").parts = Some(Parts {
             turn_loop,
+            back,
+            search,
             ruler,
             list: scroll,
             menu: strip_menu,
@@ -237,7 +270,13 @@ impl TrackList {
             strip_menu,
             strip_clips,
             turn_loop,
+            back,
+            search,
+            search_field,
             timeline,
+            hidden: BTreeSet::new(),
+            picked: BTreeSet::new(),
+            in_menu: Vec::new(),
             infos: Vec::new(),
             solo: BTreeSet::new(),
             chosen: 0,
@@ -315,6 +354,45 @@ impl TrackList {
         self.timeline.borrow_mut().set_solo(solo);
     }
 
+    /// The field for part of a name.
+    pub fn search_field(&self) -> WidgetId {
+        self.search_field
+    }
+
+    /// The button that shows every track again.
+    #[cfg(test)]
+    pub fn back(&self) -> WidgetId {
+        self.back
+    }
+
+    /// What is typed in the field for part of a name.
+    pub fn searched(&self, tree: &Tree) -> String {
+        let field = tree.get::<TextField>(self.search_field);
+        field.expect("this widget is a field").text().to_owned()
+    }
+
+    /// Opens the field for part of a name, empty. It can take the keyboard after the next
+    /// layout.
+    pub fn open_search(&self, tree: &mut Tree, services: &mut Services) {
+        tree.change::<TextField>(self.search_field, services, |field, ctx| {
+            field.set_text("", ctx);
+        });
+        self.set_searching(tree, true);
+    }
+
+    pub fn set_searching(&self, tree: &mut Tree, searching: bool) {
+        let area = tree.get_mut::<SongArea>(self.song);
+        area.expect("this widget is the song area").searching = searching;
+    }
+
+    /// Which tracks are left out, and which are picked. It takes effect when the song is
+    /// next shown.
+    pub fn set_focus(&mut self, hidden: &BTreeSet<TrackId>, picked: &BTreeSet<TrackId>) {
+        self.hidden.clone_from(hidden);
+        self.picked.clone_from(picked);
+        self.timeline.borrow_mut().set_hidden(hidden);
+    }
+
     /// Folds rows or makes them tall. The top of the row at `anchor` stays where it is
     /// in the window, if the list can scroll that far. Lay out afterwards.
     pub fn set_heights(&self, tree: &mut Tree, heights: Heights, anchor: usize) {
@@ -389,12 +467,35 @@ impl TrackList {
             let add = add.expect("this widget adds tracks");
             add.is_full = count >= Song::MOST_TRACKS;
         }
-        let names = self.infos.iter().map(|info| info.name.clone()).collect();
+        let left_out: Vec<_> = song
+            .tracks()
+            .map(|(id, _)| self.hidden.contains(&id))
+            .collect();
+        self.in_menu = (0..count).filter(|place| !left_out[*place]).collect();
+        let names = self
+            .in_menu
+            .iter()
+            .map(|place| self.infos[*place].name.clone());
+        let chosen = self.in_menu.iter().position(|place| *place == self.chosen);
         let menu = tree.get_mut::<TrackMenu>(self.strip_menu);
         let menu = menu.expect("this widget is a menu");
-        menu.show(names, self.chosen);
+        menu.show(names.collect(), chosen);
+        let hidden = count - self.in_menu.len();
+        if hidden > 0 {
+            let button = tree.get_mut::<Button>(self.back);
+            let label = format!("Show all ({hidden} hidden)");
+            *button.expect("this widget is a button") = Button::new(label).width(BACK_WIDTH);
+        }
+        let area = tree.get_mut::<SongArea>(self.song);
+        area.expect("this widget is the song area").left_out = hidden > 0;
         let rows = tree.get_mut::<Rows>(self.rows_area);
         let rows = rows.expect("this widget holds the rows");
+        rows.picked = song
+            .tracks()
+            .map(|(id, _)| self.picked.contains(&id))
+            .collect();
+        rows.escapes = hidden > 0 || !self.picked.is_empty();
+        rows.left_out = left_out;
         rows.colors = self.infos.iter().map(|info| info.color).collect();
         rows.chosen = self.chosen;
         self.show_arrows(tree);
@@ -418,14 +519,33 @@ impl TrackList {
             Action::ValueChanged(by) if id == self.rows_area => {
                 return Some(Request::Step(*by as isize));
             }
-            Action::Chosen(place) if id == self.strip_menu => {
-                return Some(Request::Choose(*place));
+            Action::Chosen(way) if id == self.rows_area => {
+                return Some(match way {
+                    0 => Request::PickStep(-1),
+                    1 => Request::PickStep(1),
+                    _ => Request::Back,
+                });
             }
+            Action::Chosen(item) if id == self.strip_menu => {
+                return self.in_menu.get(*item).copied().map(Request::Choose);
+            }
+            Action::Pressed if id == self.back => return Some(Request::ShowAll),
+            Action::Pressed if id == self.search => {
+                return Some(Request::Filtered { keep: false });
+            }
+            Action::Submitted if id == self.search || id == self.search_field => {
+                return Some(Request::Filtered { keep: true });
+            }
+            Action::TextChanged if id == self.search_field => return Some(Request::Filter),
             _ => {}
         }
         let (place, row) = self.row_of(id)?;
         match action {
-            Action::Selected(_) if id == row.name => Some(Request::Open(place)),
+            Action::Selected(how) if id == row.name => Some(match how {
+                1 => Request::Pick(place),
+                2 => Request::PickTo(place),
+                _ => Request::Open(place),
+            }),
             Action::Submitted if id == row.name => Some(Request::Rename(place)),
             Action::Pressed if id == row.mute => Some(Request::Mute(place)),
             Action::Pressed if id == row.arrow => Some(Request::NextHeight(place)),
@@ -782,6 +902,12 @@ struct Rows {
     chosen: usize,
     /// The row whose name is being typed.
     renaming: Option<usize>,
+    /// Which rows are left out.
+    left_out: Vec<bool>,
+    /// Which tracks are picked.
+    picked: Vec<bool>,
+    /// Escape has something to undo.
+    escapes: bool,
     /// See [`TrackList::show_drop`].
     drop: Option<Landing>,
 }
@@ -794,6 +920,9 @@ impl Rows {
             colors: Vec::new(),
             chosen: 0,
             renaming: None,
+            left_out: Vec::new(),
+            picked: Vec::new(),
+            escapes: false,
             drop: None,
         }
     }
@@ -822,6 +951,9 @@ impl Widget for Rows {
         let least = timeline.height - 2.0 * look::RING_REACH + timeline.below();
         drop(timeline);
         for (place, (row, clips)) in rows {
+            if self.left_out.get(place) == Some(&true) {
+                continue;
+            }
             let (top, height) = spans[place];
             // A tall row keeps its controls where a normal one has them.
             let middle = top + (height.min(ROW) - SQUARE) / 2.0;
@@ -868,13 +1000,21 @@ impl Widget for Rows {
             let mut timeline = self.timeline.borrow_mut();
             return timeline.use_empty(event, LEFT - SHIFT, ctx);
         };
-        let by = match key {
+        let shift_only = Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        };
+        let action = match key {
+            Key::Up | Key::Down if *modifiers == shift_only => {
+                Action::Chosen(usize::from(*key == Key::Down))
+            }
             _ if *modifiers != Modifiers::default() => return Handled::No,
-            Key::Up => -1.0,
-            Key::Down => 1.0,
+            Key::Up => Action::ValueChanged(-1.0),
+            Key::Down => Action::ValueChanged(1.0),
+            Key::Escape if self.escapes => Action::Chosen(2),
             _ => return Handled::No,
         };
-        ctx.emit(Action::ValueChanged(by));
+        ctx.emit(action);
         Handled::Yes
     }
 
@@ -889,13 +1029,19 @@ impl Widget for Rows {
             let (top, height) = timeline.span(place);
             (y + top, height)
         };
-        let (top, height) = span(self.chosen);
-        let row = Rect::new(x, top, w, height);
-        scene.fill(row, 0.0, theme.chosen_row());
+        let picked = self.picked.iter().enumerate();
+        let picked = picked.filter_map(|(place, picked)| picked.then_some(place));
+        for place in picked.chain([self.chosen]) {
+            let (top, height) = span(place);
+            scene.fill(Rect::new(x, top, w, height), 0.0, theme.chosen_row());
+        }
         let across = Rect::new(x + LEFT, y, (w - LEFT).max(0.0), h);
         let leaving = timeline.playhead_strength(ctx);
         timeline.paint_empty(across, theme, leaving, scene);
         for (place, color) in self.colors.iter().enumerate() {
+            if self.left_out.get(place) == Some(&true) {
+                continue;
+            }
             let (top, height) = span(place);
             let under = Rect::new(x, top + height - LINE, w, LINE);
             scene.fill(under, 0.0, theme.beat_line());
@@ -1025,9 +1171,15 @@ impl Widget for Name {
 
     fn event(&mut self, ctx: &mut EventCtx, event: &Event) -> Handled {
         match *event {
-            Event::PointerDown { clicks, .. } => {
+            Event::PointerDown {
+                clicks, modifiers, ..
+            } => {
                 ctx.request_focus();
-                ctx.emit(if clicks == 2 {
+                ctx.emit(if modifiers.command {
+                    Action::Selected(1)
+                } else if modifiers.shift {
+                    Action::Selected(2)
+                } else if clicks == 2 {
                     Action::Submitted
                 } else {
                     Action::Selected(0)
