@@ -440,6 +440,7 @@ fn each_drum_track_keeps_its_own_choice() {
     ] {
         t.act(ActionId::ChooseTrack(track));
         assert_eq!(t.shows_steps(), steps);
+        // A synth has them too, but in this window they are in More.
         assert_eq!(t.is_visible(button), is_drums);
         assert!(t.is_visible(draw));
     }
@@ -471,9 +472,10 @@ fn draw_and_snap_wait_while_steps_show() {
     t.click_on(snap);
     t.click_on(draw);
     assert_eq!(switches(&mut t), (!before.0, !before.1));
+    // A synth has steps too, and starts with notes.
     t.act(ActionId::ChooseTrack(TrackId::new(0)));
-    let refusal = t.studio.refusal(ActionId::Steps);
-    assert_eq!(refusal, Some("Only drum tracks have steps."));
+    assert_eq!(t.studio.refusal(ActionId::Steps), None);
+    assert!(!t.shows_steps());
 }
 
 #[test]

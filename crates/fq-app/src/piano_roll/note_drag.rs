@@ -83,6 +83,10 @@ impl PianoRoll {
             }
             return;
         }
+        // A copy leaves the note where it was.
+        if !drag.copy {
+            self.say_moved(drag.note.pitch, drag.now.pitch);
+        }
         // A click means only this one, even if others were chosen with it.
         self.choose(drag.id, drag.now);
         if drag.changed {
@@ -371,7 +375,7 @@ impl PianoRoll {
     pub(super) fn touched(&self, rows: RangeInclusive<usize>, time: Range<f64>) -> Vec<NoteId> {
         let fills = |note: &Note| {
             let start = self.grid.before(note.start);
-            if self.shows_steps() {
+            if self.shows_steps() && !self.is_long(note) {
                 start..start + self.grid.ticks()
             } else {
                 note.start..note.end()

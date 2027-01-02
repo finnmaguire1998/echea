@@ -37,6 +37,7 @@ The first version. It runs on macOS.
 - Stretch a phrase by its ends, keeping the spacing of its notes.
 - Move and change the pedal and the wheels from the keyboard.
 - Switch notes off without deleting them.
+- Write a melody by clicking steps, and show only the note rows a part uses.
 - Change a song's key and move its notes with it.
 - Spread hits evenly over a drum row, or make another version of a beat.
 - Add a fill to the last beat or bar of a drum part.

@@ -113,10 +113,12 @@ impl Test {
             |action| self.roll().can(action),
             &Shortcuts::default(),
         );
-        let (notes, timing) = menu.unwrap().items().split_at(expected.len());
+        let (notes, rest) = menu.unwrap().items().split_at(expected.len());
         assert_eq!(notes, expected);
-        // The four for Timing, then the four for a MIDI keyboard's touch.
-        assert_eq!(timing.len(), 4 + Touch::ALL.len());
+        // A small window has Steps and the rows here too, before the four for Timing and
+        // the four for a MIDI keyboard's touch.
+        let always = 4 + Touch::ALL.len();
+        assert!([always, always + 5].contains(&rest.len()), "{rest:?}");
         let mut actions = note_actions(folded);
         actions.retain(|action| self.roll().can(*action));
         actions
