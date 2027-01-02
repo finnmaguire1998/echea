@@ -275,7 +275,7 @@ impl Device for Synth {
             done = frame;
             let place = transport
                 .playing
-                .then(|| transport.position + frame as f64 * quarters_per_frame);
+                .then_some(transport.position + frame as f64 * quarters_per_frame);
             self.handle(*event, place);
         }
         if let Some(sound) = &mut self.sound {
