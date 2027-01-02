@@ -26,6 +26,7 @@ The first version. It runs on macOS.
 - Choose which part of a sound plays, and which part repeats, on a picture of it.
 - Open packs of recorded instruments from a pack file.
 - Echo, filter, tone, reverb and utility effects.
+- Hear only what an effect changes, and turn a track's waveform upside down.
 - Crush and Drive effects, for crunch and grit.
 - An arpeggiator for synth tracks, which plays a held chord one note at a time.
 - Hold an echo, give each side its own time, and make the repeats waver.
@@ -61,6 +62,7 @@ The first version. It runs on macOS.
 - A Mac app with its own icon, in a file you open and drag to Applications. It needs a Mac with Apple silicon.
 - Charcoal, Black and Light themes, or the one that matches your Mac, zoom from 75% to 200%, and shortcuts you can change.
 - Choose how steady the sound is, and be told when it breaks up.
+- Take a short tour of the window the first time the app opens, or from Help.
 - See which version you have in About Echea, with links to the website, the source code and the licences.
 
 ### Instrument maker
