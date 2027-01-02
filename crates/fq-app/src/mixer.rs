@@ -19,8 +19,10 @@ use fq_ui::{
         Action, Event, EventCtx, Handled, Key, LayoutCtx, PaintCtx, PointerShape, Pointing, Size,
         Tree, Widget, WidgetId,
     },
+    turn::Turn,
 };
 
+use crate::knobs::Target;
 use crate::{
     clears::{self, Clears},
     control,
@@ -274,6 +276,18 @@ impl Mixer {
     #[cfg(test)]
     pub fn main(&self) -> MainIds {
         self.main
+    }
+
+    /// The volume and pan of every strip, with its place, and the main volume.
+    pub fn knob_controls(&self) -> impl Iterator<Item = (WidgetId, Target, Option<usize>)> {
+        let strips = self.strips.iter().take(self.ids.len()).enumerate();
+        let strips = strips.flat_map(|(place, strip)| {
+            [
+                (strip.fader, Target::TrackVolume, Some(place)),
+                (strip.pan, Target::TrackPan, Some(place)),
+            ]
+        });
+        strips.chain([(self.main.fader, Target::MainVolume, None)])
     }
 
     /// Shows the song's tracks as they are now.
@@ -903,6 +917,10 @@ impl Widget for Pan {
 
     fn access(&self, node: &mut accesskit::Node) {
         self.0.access(node);
+    }
+
+    fn turn(&mut self) -> Option<&mut dyn Turn> {
+        self.0.turn()
     }
 }
 

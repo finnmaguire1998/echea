@@ -1,5 +1,7 @@
 //! The Echea desktop app.
 
+#[cfg(any(target_os = "macos", test))]
+mod about;
 mod actions;
 mod auto_grid;
 mod card;
@@ -8,6 +10,7 @@ mod chain;
 mod clears;
 mod click_file;
 mod clip_drag;
+mod compressor_panel;
 mod control;
 mod crowded;
 mod drop;
@@ -29,6 +32,7 @@ mod instruments;
 mod kept_file;
 mod kept_list;
 mod keys;
+mod knobs;
 mod label;
 mod level;
 mod loader;
@@ -57,6 +61,7 @@ mod playing;
 mod rack;
 mod rail;
 mod recent_file;
+mod record_file;
 mod recorder;
 mod reshape;
 mod reshape_panel;
@@ -65,6 +70,7 @@ mod row_height;
 mod shell;
 mod song_area;
 mod sound;
+mod sound_history;
 mod sound_panel;
 mod starter;
 mod steps;
@@ -73,6 +79,7 @@ mod synth_cards;
 mod synth_panels;
 mod timeline;
 mod tool;
+mod touch;
 mod track_list;
 mod usual_names;
 mod velocity;
@@ -120,7 +127,7 @@ use files::{Reply, Request};
 use fq_shell::window::WINDOW_BUTTONS;
 use keys::Letter;
 use options::Options;
-use studio::{KeyChange, Studio, Wake};
+use studio::{KeyChange, Share, Studio, Wake};
 use windows::{Pane, Place};
 
 /// How often to follow the sound while no frames are drawn, for example because
@@ -229,7 +236,12 @@ impl App {
             // This only fails when the app is closing.
             let chosen = move |id| drop(messages.send_event(Message::Menu(id)));
             // SAFETY: The view was just taken from a live `winit` window.
-            self.menu_bar = unsafe { fq_platform::menu::MenuBar::new(view, "Echea", chosen) };
+            let bar = unsafe { fq_platform::menu::MenuBar::new(view, "Echea", chosen) };
+            self.menu_bar = bar.map(|mut bar| {
+                let version = env!("CARGO_PKG_VERSION");
+                bar.set_about(about::about(version, env!("ECHEA_COMMIT")));
+                bar
+            });
         }
         window.set_visible(true);
         self.studio.set_motion(motion());
@@ -359,6 +371,39 @@ impl App {
         };
         if self.studio.key_changed(change) {
             self.show_change();
+        }
+    }
+
+    /// Asks the Mac to do what was chosen from the Share menu.
+    #[cfg(target_os = "macos")]
+    fn share(&mut self, share: &Share) {
+        use fq_platform::share;
+        match share {
+            Share::Upload(file) => {
+                let opened = share::open_upload_page();
+                // Last, so that the file is in front, ready to drag.
+                share::show_in_finder(file);
+                self.studio.upload_opened(opened);
+            }
+            Share::Reveal(file) => share::show_in_finder(file),
+            Share::Send(file) => {
+                let point = self.studio.share_anchor();
+                if let Some(pane) = self.pane(Place::Main)
+                    && let Some(view) = fq_window::view(&pane.window)
+                {
+                    let point = point.map(|side| f64::from(zoom::to_system(side, pane.zoom)));
+                    // SAFETY: The view was just taken from a live `winit` window.
+                    unsafe { share::show_sharing_menu(view, point, file) };
+                }
+            }
+        }
+    }
+
+    /// Only the Mac can share a file yet.
+    #[cfg(not(target_os = "macos"))]
+    fn share(&mut self, share: &Share) {
+        if matches!(share, Share::Upload(_)) {
+            self.studio.upload_opened(false);
         }
     }
 
@@ -911,6 +956,10 @@ impl ApplicationHandler<Message> for App {
         }
         while let Some(request) = self.studio.next_request() {
             self.handle(request, event_loop);
+        }
+        if let Some(share) = self.studio.take_share() {
+            self.share(&share);
+            self.show_change();
         }
         if let Some(address) = self.studio.take_mail() {
             let opened = fq_platform::about_mac::open_mail(&address);

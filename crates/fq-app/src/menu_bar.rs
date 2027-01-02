@@ -35,7 +35,7 @@ const FILE: [&[ActionId]; 5] = [
         ActionId::SaveClipMidi,
         ActionId::SaveSongMidi,
     ],
-    &[ActionId::Export],
+    &[ActionId::Export, ActionId::ShareLast],
 ];
 const EDIT: [&[ActionId]; 3] = [
     &[ActionId::Undo, ActionId::Redo],
@@ -90,6 +90,8 @@ pub struct Now<'a> {
     pub recent: &'a [String],
     /// Whether there is a starting song to give up.
     pub start: bool,
+    /// Whether there is an address to send feedback to.
+    pub feedback: bool,
 }
 
 /// The whole menu bar. `can` says whether an action would do anything now.
@@ -112,7 +114,11 @@ pub fn menus(now: &Now, mut can: impl FnMut(ActionId) -> bool) -> Vec<Menu> {
             if !items.is_empty() {
                 items.push(Item::Line);
             }
-            let shown = |action: &&ActionId| now.start || **action != ActionId::StartBlank;
+            let shown = |action: &&ActionId| match **action {
+                ActionId::StartBlank => now.start,
+                ActionId::SendFeedback => now.feedback,
+                _ => true,
+            };
             items.extend(group.iter().filter(shown).map(|action| choice(*action)));
         }
         items
@@ -190,6 +196,7 @@ fn name(action: ActionId, exporting: bool) -> String {
         ActionId::SaveSongMidi => "Save song as MIDI file…",
         ActionId::Export if exporting => "Cancel export",
         ActionId::Export => "Export WAV…",
+        ActionId::ShareLast => "Share last export…",
         ActionId::Undo => "Undo",
         ActionId::Redo => "Redo",
         ActionId::Note(NoteAction::Cut) => "Cut",
@@ -269,6 +276,7 @@ mod tests {
             asks_for_keys: false,
             recent: &[],
             start: true,
+            feedback: false,
         }
     }
 
@@ -330,6 +338,7 @@ mod tests {
                     "Save song as MIDI file…",
                     "-",
                     "Export WAV… ⌘E",
+                    "Share last export…",
                 ],
             ),
             (
@@ -361,7 +370,7 @@ mod tests {
                 ],
             ),
             ("Window", &["Minimise { keys: true }", "Zoom"]),
-            ("Help", &["Find anything… ⌘K", "Send feedback…"]),
+            ("Help", &["Find anything… ⌘K"]),
         ];
         let expected = expected.map(|(title, items)| {
             let items = items.iter().map(|item| (*item).to_owned());
@@ -432,7 +441,8 @@ mod tests {
             ..now(&shortcuts)
         };
         let menus = menus(&now, |_| true);
-        assert_eq!(written(&menus)[1].1.last().unwrap(), "Cancel export ⌘E");
+        let file = &written(&menus)[1].1;
+        assert!(file.contains(&"Cancel export ⌘E".to_owned()), "{file:?}");
     }
 
     #[test]

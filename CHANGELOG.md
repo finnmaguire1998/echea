@@ -16,10 +16,11 @@ The first version. It runs on macOS.
 - After an export, see how loud the song is and how high its highest peak is.
 - Start new songs from your own starting song.
 - Drop in MIDI files, and save a clip or a whole song as one.
+- Share the last export: upload it from SoundCloud's page, send it with the Mac's own sharing menu, or show it in Finder.
 
 ### Instruments and sounds
 
-- 122 synth sounds, and a synth with two waves and panels you can add.
+- 124 synth sounds, and a synth with up to four waves and panels you can add.
 - Drum tracks with sixteen pads, six built-in drums and sixteen kits.
 - Play your own sound files from the keyboard or from drum pads, and browse your folders of sounds.
 - Open packs of recorded instruments from a pack file.
@@ -40,6 +41,7 @@ The first version. It runs on macOS.
 - Spread hits evenly over a drum row, or make another version of a beat.
 - Add a fill to the last beat or bar of a drum part.
 - Play and record from a MIDI keyboard or the computer's keys, with a metronome and count-in.
+- Choose how hard a MIDI keyboard has to be played, and move dials with its knobs.
 - Play more softly or harder from the computer's keys.
 - Move and resize the loop without the mouse.
 - Make up a melody in the song's key.
@@ -49,13 +51,15 @@ The first version. It runs on macOS.
 - A mixer with volume, pan, mute, solo and level meters.
 - Hear one track alone with Option and a click on Solo, clear every solo or mute at once, and see every effect in the song on one page.
 - Go to a bar or a time by typing it, and see minutes and seconds beside the bars.
+- Record a set number of bars, which then loop.
+- Rub out notes while the loop plays, by holding their key or pad.
 - Open the Mixer in a window of its own, beside the notes or on another screen.
 
 ### The app
 
 - A Mac app with its own icon, in a file you open and drag to Applications. It needs a Mac with Apple silicon.
 - Charcoal, Black and Light themes, zoom from 75% to 200%, and shortcuts you can change.
-- Send feedback from the app, as a ready-filled email.
+- See which version you have in About Echea, with links to the website, the source code and the licences.
 
 ### Instrument maker
 

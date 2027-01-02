@@ -54,7 +54,7 @@ impl Test {
         self.studio.history.song().effect(effect).unwrap().is_on()
     }
 
-    fn effects_of(&self, place: usize) -> Vec<DeviceId> {
+    fn effect_ids_of(&self, place: usize) -> Vec<DeviceId> {
         let (_, track) = self.studio.history.song().tracks().nth(place).unwrap();
         track.effects().map(|(id, _)| id).collect()
     }
@@ -147,11 +147,11 @@ fn dragging_an_effect_moves_it_on_the_same_track_only() {
     let (mut t, [echo, reverb, other]) = with_effects();
     let from = t.in_list(reverb, EMPTY);
     t.drag(from, t.in_list(echo, EMPTY));
-    assert_eq!(t.effects_of(0), [reverb, echo]);
+    assert_eq!(t.effect_ids_of(0), [reverb, echo]);
     let from = t.in_list(reverb, EMPTY);
     t.drag(from, t.in_list(other, EMPTY));
-    assert_eq!(t.effects_of(0), [reverb, echo]);
-    assert_eq!(t.effects_of(2), [other]);
+    assert_eq!(t.effect_ids_of(0), [reverb, echo]);
+    assert_eq!(t.effect_ids_of(2), [other]);
 }
 
 #[test]
@@ -164,11 +164,11 @@ fn several_can_be_chosen_and_deleted_in_one_step() {
     };
     t.press_row(other, EMPTY, command);
     t.key(Key::Delete);
-    assert_eq!(t.effects_of(0), [reverb]);
-    assert_eq!(t.effects_of(2), [] as [DeviceId; 0]);
+    assert_eq!(t.effect_ids_of(0), [reverb]);
+    assert_eq!(t.effect_ids_of(2), [] as [DeviceId; 0]);
     t.undo();
-    assert_eq!(t.effects_of(0), [echo, reverb]);
-    assert_eq!(t.effects_of(2), [other]);
+    assert_eq!(t.effect_ids_of(0), [echo, reverb]);
+    assert_eq!(t.effect_ids_of(2), [other]);
     assert_eq!(t.on_list(), ["A", "Echo", "Reverb", "B", "C", "Echo"]);
 }
 
@@ -187,7 +187,7 @@ fn the_keyboard_chooses_switches_moves_and_goes_back() {
         },
         repeat: false,
     });
-    assert_eq!(t.effects_of(0), [reverb, echo]);
+    assert_eq!(t.effect_ids_of(0), [reverb, echo]);
     t.key(Key::Escape);
     assert!(!t.studio.mixer.shows_effects());
 }
@@ -200,7 +200,7 @@ fn an_effect_that_is_not_known_is_not_available_and_can_be_removed() {
     assert_eq!(t.on_list(), ["A", "Not available", "B", "C"]);
     t.press_row(id, EMPTY, Modifiers::default());
     t.key(Key::Delete);
-    assert_eq!(t.effects_of(0), [] as [DeviceId; 0]);
+    assert_eq!(t.effect_ids_of(0), [] as [DeviceId; 0]);
 }
 
 #[test]
@@ -240,13 +240,13 @@ fn it_keeps_its_place_when_the_song_changes() {
     });
     let before = t.list().scroll();
     assert!(before > 0.0);
-    let last = t.effects_of(15)[7];
+    let last = t.effect_ids_of(15)[7];
     t.studio.one_step(vec![Command::SwitchEffect(last, false)]);
     assert_eq!(t.list().scroll(), before);
     // What is added above does not move what is seen.
     t.add_effect(0, reverb::ID);
     assert_eq!(t.list().scroll(), before);
-    let first = t.effects_of(0)[0];
+    let first = t.effect_ids_of(0)[0];
     t.studio.one_step(vec![Command::RemoveEffect(first)]);
     assert_eq!(t.list().scroll(), before - 28.0);
 }
@@ -358,9 +358,9 @@ fn the_arpeggiator_stays_first_as_its_card_does() {
     assert_eq!(&t.on_list()[..3], ["A", "Arpeggiator", "Echo"]);
 
     t.drag(t.in_list(echo, NAME), t.in_list(arp, EMPTY));
-    assert_eq!(t.effects_of(0), [arp, echo], "nothing goes before it");
+    assert_eq!(t.effect_ids_of(0), [arp, echo], "nothing goes before it");
     t.drag(t.in_list(arp, NAME), t.in_list(echo, EMPTY));
-    assert_eq!(t.effects_of(0), [arp, echo], "and it is not moved");
+    assert_eq!(t.effect_ids_of(0), [arp, echo], "and it is not moved");
 
     // A filtered list need not show it for the keys to respect it.
     t.click_on(t.studio.mixer.page().search);
@@ -375,5 +375,5 @@ fn the_arpeggiator_stays_first_as_its_card_does() {
         modifiers,
         repeat: false,
     });
-    assert_eq!(t.effects_of(0), [arp, echo]);
+    assert_eq!(t.effect_ids_of(0), [arp, echo]);
 }

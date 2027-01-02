@@ -675,11 +675,11 @@ fn up_and_down_skip_folded_groups() {
     // The last bass, with Keys and Organ between it and the first lead.
     t.click_group("Keys");
     t.click_group("Organ");
-    t.pick_sound("Tin Ruler");
+    t.pick_sound("Three Storeys");
     t.key(Key::Down);
     assert_eq!(t.sound_of_chosen(), "Paper Kite");
     t.key(Key::Up);
-    assert_eq!(t.sound_of_chosen(), "Tin Ruler");
+    assert_eq!(t.sound_of_chosen(), "Three Storeys");
 }
 
 #[test]

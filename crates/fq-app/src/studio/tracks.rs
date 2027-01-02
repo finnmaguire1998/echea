@@ -587,6 +587,11 @@ impl<O: Output> Studio<O> {
         self.tracks.list.timeline().set_cursor(at);
         let counts = self.sound.count_left().is_some();
         if self.is_playing() && (counts || self.plays_from(at)) {
+            // A take of set length cannot count its bars over a jump.
+            if self.live.is_set_take() {
+                self.stop_recording();
+            }
+            self.let_go_of_rubbing();
             self.live.song_stops();
             self.sound.set_playing(Some(at), self.history.song());
         }
@@ -731,7 +736,7 @@ impl<O: Output> Studio<O> {
         self.apply(Command::ChangeTrack(id, info));
     }
 
-    fn set_volume(&mut self, place: usize, volume_db: f32) {
+    pub(super) fn set_volume(&mut self, place: usize, volume_db: f32) {
         self.change_info(place, |info| info.volume_db = volume_db);
         self.tracks.volume_changed = true;
         let track = self.song().tracks().nth(place);

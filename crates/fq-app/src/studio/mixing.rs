@@ -61,13 +61,7 @@ impl<O: Output> Studio<O> {
                 self.change_tracks(Asked::Volume(place, volume_db), Some(event), text);
             }
             Request::Pan(place, pan) => self.set_pan(place, pan),
-            Request::MainVolume(volume_db) => {
-                self.apply(Command::SetMainVolume(volume_db));
-                // A double click joins the step of the click before it.
-                self.tracks.volume_changed();
-                let shown = control::shown(volume_db.into(), "dB", true);
-                self.note_message = Some(format!("Main: {shown}"));
-            }
+            Request::MainVolume(volume_db) => self.set_main_volume(volume_db),
             Request::ClearPeak => {
                 self.mixer.clear_peak(&mut self.tree);
                 self.free_space(event, text);
@@ -77,7 +71,15 @@ impl<O: Output> Studio<O> {
         }
     }
 
-    fn set_pan(&mut self, place: usize, pan: f32) {
+    pub(super) fn set_main_volume(&mut self, volume_db: f32) {
+        self.apply(Command::SetMainVolume(volume_db));
+        // A double click joins the step of the click before it.
+        self.tracks.volume_changed();
+        let shown = control::shown(volume_db.into(), "dB", true);
+        self.note_message = Some(format!("Main: {shown}"));
+    }
+
+    pub(super) fn set_pan(&mut self, place: usize, pan: f32) {
         self.change_info(place, |info| info.pan = pan);
         self.tracks.volume_changed();
         let track = self.song().tracks().nth(place);

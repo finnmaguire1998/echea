@@ -176,7 +176,7 @@ impl Test {
         project.join("media").join(&self.file().file)
     }
 
-    fn do_it(&mut self, action: ActionId) {
+    pub fn do_it(&mut self, action: ActionId) {
         self.studio.run(action, false, &mut self.text);
         self.studio.refresh();
         self.studio.layout(self.size, &mut self.text);
@@ -898,7 +898,7 @@ fn an_export_says_what_it_leaves_out() {
     };
     check(
         &mut t,
-        "Exported, but “Kick 04” is silent because its sound is missing.",
+        "Exported, but “Kick 04” is silent: its sound is missing.",
     );
     // A copy of the track.
     let copy = t.last_track().clone();
@@ -917,7 +917,7 @@ fn an_export_says_what_it_leaves_out() {
     t.studio.apply(add);
     check(
         &mut t,
-        "Exported, but 2 tracks are silent because their sounds are missing.",
+        "Exported, but 2 tracks are silent: sounds are missing.",
     );
     // Nobody would hear a muted one.
     for place in [1, 2] {
@@ -1879,7 +1879,7 @@ fn an_export_says_which_pad_it_leaves_out() {
     };
     check(
         &mut t,
-        "Exported, but “Crack” is silent because its sound is missing.",
+        "Exported, but “Crack” is silent: its sound is missing.",
     );
     // Nobody would hear it when it is muted, or has no notes.
     t.studio.choose_place(1, &mut t.text);

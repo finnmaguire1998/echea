@@ -9,12 +9,13 @@ use fq_ui::text_field::TextField;
 use super::*;
 use crate::{
     drop::Over,
-    effect_row::{self, EFFECTS, Request as Asked},
+    effect_row,
     keys::RackKeys,
     pad_card::pad_name,
     pads::{Asked as PadAsked, Choice, DrumPad, Fill, Way, fill_at, place_beside},
     piano_roll,
     rack::{self, BANK, move_pad, step_bank},
+    sound_panel::added_from_menu,
     studio::tracks::free_name,
     track_list::{FULL, typed_name},
 };
@@ -61,7 +62,8 @@ impl<O: Output> Studio<O> {
     }
 
     fn hear_pad_at(&mut self, velocity: u8) {
-        if let Some((_, info)) = self.chosen_pad() {
+        // While rubbing out, a pad that is pressed makes no sound.
+        if let Some((_, info)) = self.chosen_pad().filter(|_| !self.live.rub.is_on()) {
             self.sound.preview(info.note, velocity, self.history.song());
         }
     }
@@ -95,7 +97,7 @@ impl<O: Output> Studio<O> {
         {
             self.sound_panel.choose_pad(None);
             self.show_sound();
-            self.change_effects(Asked::Add(EFFECTS[item].1), Some(event), text);
+            self.change_effects(added_from_menu(item), Some(event), text);
             return true;
         } else if (id == board.before || id == board.after) && *action == Action::Pressed {
             let bank = step_bank(self.sound_panel.bank(), id == board.after);
@@ -365,10 +367,11 @@ impl<O: Output> Studio<O> {
                 }
                 self.free_space(event, text);
             }
-            PadAsked::Play => {
+            PadAsked::Play if !self.live.rub.is_on() => {
                 let velocity = self.keys().velocity();
                 self.sound.preview(note, velocity, self.history.song());
             }
+            PadAsked::Play => {}
             PadAsked::Step(way) => {
                 if let Some(next) = place_beside(place, way.steps()) {
                     self.tracks.to_focus = Some(self.sound_panel.board.pads[next]);

@@ -33,7 +33,7 @@ use fq_engine::player::{
     BlockClock, Clicks, LiveAction, LiveNote, Pattern, PatternError, PatternMove, PatternNote,
     PatternSlide, Place, Played, Player, PlayerBusy, PlayerControls, Sounding,
 };
-use fq_engine::sample::{Recordings, Sample};
+use fq_engine::sample::{Recordings, Run, Runs, Sample};
 use fq_model::{DeviceId, Effect, PadId, Song, Track, TrackId, TrackInfo};
 use fq_time::{TICKS_PER_QUARTER, TICKS_PER_SIXTEENTH, bar_at, bar_start};
 
@@ -43,6 +43,7 @@ use crate::moves::{held_notes, track_moves, uses_pedal};
 use crate::note_moves::{Heard, add_slides};
 use crate::rack::{MakeInstrument, Rack};
 use crate::row::{Controls, MakeEffect, Row, Tools, new_controls, send_controls};
+use crate::runs::runs;
 use crate::sounds::{self, Sounds};
 
 const CONDUCTOR: NodeId = NodeId(0);
@@ -155,6 +156,7 @@ pub(crate) fn playback_with(
         samples_per_tick: None,
         part: None,
         open_ended: false,
+        rubbing: false,
         least_end: 0,
         old_news: VecDeque::new(),
         failed: Vec::new(),
@@ -226,6 +228,8 @@ pub struct Band {
     part: Option<Part>,
     /// See [`set_open_ended`](Self::set_open_ended).
     open_ended: bool,
+    /// See [`set_rubbing`](Self::set_rubbing).
+    rubbing: bool,
     /// The song does not end before this, so that it can stop at a bar line after being
     /// open-ended.
     least_end: i64,
@@ -335,6 +339,8 @@ struct Notes {
     moves: Vec<PatternMove>,
     /// The pedal may have made some of the notes longer.
     has_pedal: bool,
+    /// What a track of sound has instead of all that.
+    runs: Vec<Run>,
     part: Part,
     samples_per_tick: f64,
 }
@@ -393,13 +399,20 @@ pub(crate) fn heard_notes(song: &Song, track: TrackId) -> (Vec<PatternNote>, Vec
 }
 
 impl Notes {
-    fn new(track: TrackId, song: &Song, part: &Part, samples_per_tick: f64) -> Self {
+    fn new(
+        track: TrackId,
+        song: &Song,
+        part: &Part,
+        samples_per_tick: f64,
+        runs: Vec<Run>,
+    ) -> Self {
         let (notes, slides) = heard_notes(song, track);
         Self {
             notes,
             slides,
             moves: track_moves(song, track),
             has_pedal: song.track(track).is_some_and(uses_pedal),
+            runs,
             part: part.clone(),
             samples_per_tick,
         }
@@ -427,6 +440,7 @@ impl Notes {
             slides: Vec::new(),
             moves: Vec::new(),
             has_pedal: false,
+            runs: Vec::new(),
             part: part.clone(),
             samples_per_tick,
         }
@@ -447,6 +461,8 @@ impl Notes {
                 .copied()
                 .collect(),
             has_pedal: self.has_pedal,
+            // A track with any has no notes, so nothing ever goes wrong with it.
+            runs: self.runs.clone(),
             part: part.clone(),
             samples_per_tick,
         }
@@ -461,7 +477,11 @@ impl Notes {
             TICKS_PER_QUARTER,
         )?;
         let pattern = pattern.with_moves(&self.moves)?;
-        let pattern = pattern.with_slides(&self.slides)?;
+        let mut pattern = pattern.with_slides(&self.slides)?;
+        if !self.runs.is_empty() {
+            let runs = Runs::new(self.runs.clone()).ok_or(PatternError::BadTiming)?;
+            pattern = pattern.with_runs(runs);
+        }
         Ok(if self.has_pedal {
             pattern.ending_oldest_first()
         } else {
@@ -696,7 +716,8 @@ impl Band {
                 controlled &= row.controlled;
                 rows_done &= row.done;
                 self.plan_unsent |= row.changed;
-                Notes::new(id, song, &part, samples_per_tick)
+                let runs = runs(track, song.tempo(), sounds, self.sample_rate);
+                Notes::new(id, song, &part, samples_per_tick, runs)
             } else if member.audition {
                 let Some(audition) = &mut self.audition else {
                     continue;
@@ -1154,6 +1175,16 @@ impl Band {
         }
     }
 
+    /// While this is on, live notes make no sound and rub the pattern out instead, on every
+    /// track, also one added later. See [`PlayerControls::set_rubbing`].
+    pub fn set_rubbing(&mut self, on: bool) -> Result<(), PlayerBusy> {
+        for member in &mut self.members {
+            member.player.set_rubbing(on)?;
+        }
+        self.rubbing = on;
+        Ok(())
+    }
+
     /// Also plays the live notes from this queue on this track. If this fails, the queue goes
     /// back to its keeper. It also goes back once the engine lets go of the track.
     pub fn listen(&mut self, track: TrackId, notes: LiveReceiver) -> Result<(), PlayerBusy> {
@@ -1412,12 +1443,16 @@ impl Band {
     ) -> Member {
         let rate = self.sample_rate.into();
         let (most, conductor) = (self.max_frames, &self.conductor);
-        let (player, player_controls) = if track.is_some() && kind != Track::RACK {
+        let (player, mut player_controls) = if track.is_some() && kind != Track::RACK {
             let notes = Box::new(Arpeggiator::new());
             Player::with_note_device(rate, most, device, notes, conductor)
         } else {
             Player::with_conductor(rate, most, device, conductor)
         };
+        if self.rubbing {
+            // Its queue is new, so there is room.
+            let _ = player_controls.set_rubbing(true);
+        }
         let note_device = player_controls.note_descriptor();
         let note_controls = note_device.map(|device| new_controls(&device.parameters));
         let time = player.song_time();
@@ -1514,6 +1549,7 @@ impl Band {
                     moves: Vec::new(),
                     slides: Vec::new(),
                     has_pedal: false,
+                    runs: Vec::new(),
                     part: part.clone(),
                     samples_per_tick,
                 };
@@ -1717,7 +1753,7 @@ pub(crate) fn check(song: &Song, sample_rate: u32) -> Result<(), PatternError> {
     let samples_per_tick = song.tempo().samples_per_tick(sample_rate.into());
     let part = Part::of(song);
     song.tracks().try_for_each(|(id, _)| {
-        Notes::new(id, song, &part, samples_per_tick)
+        Notes::new(id, song, &part, samples_per_tick, Vec::new())
             .pattern()
             .map(drop)
     })
@@ -2848,7 +2884,7 @@ mod tests {
             let synth = || Box::new(fq_devices::synth::Synth::new());
             let (mut player, mut controls) = Player::new(RATE.into(), 256, synth());
             let samples_per_tick = song.tempo().samples_per_tick(RATE.into());
-            let notes = Notes::new(track, &song, &Part::of(&song), samples_per_tick);
+            let notes = Notes::new(track, &song, &Part::of(&song), samples_per_tick, Vec::new());
             controls.set_pattern(notes.pattern().unwrap()).unwrap();
             for (id, value) in preset.values {
                 controls.set_parameter(*id, *value).unwrap();
