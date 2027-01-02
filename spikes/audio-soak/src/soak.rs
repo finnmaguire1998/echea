@@ -10,8 +10,9 @@ use std::time::{Duration, Instant};
 
 use fq_engine::engine::{Controller, Engine};
 use fq_engine::plan::compile;
-use fq_engine::workers::{Returned, WorkerHandle};
+use fq_engine::workers::{Alone, Returned, WorkerHandle};
 use fq_platform::audio::{AudioEvent, AudioOutput, StreamConfig, StreamStats, SystemOutput};
+use fq_platform::clock::now_nanos;
 use fq_platform::macos::thread::{Workgroup, enter_realtime};
 
 use crate::Options;
@@ -162,7 +163,13 @@ fn play(options: Options) -> Result<Vec<String>, String> {
     let (handles, workers): (Vec<_>, Vec<_>) = (0..options.workers)
         .map(|_| start_worker(Arc::clone(&news)))
         .unzip();
-    let (engine, mut control) = Engine::with_workers(frames, handles);
+    let (mut engine, mut control) = Engine::with_workers(frames, handles);
+    if options.alone > 0.0 {
+        engine.set_alone(Alone {
+            clock: now_nanos,
+            nanos_per_frame: options.alone * 1e9 / f64::from(config.sample_rate),
+        });
+    }
     let probe = Arc::default();
     let (song, Edit { graph, added }) = Song::new(config.sample_rate, Arc::clone(&probe));
     let plan = compile(&graph, frames).map_err(|e| e.to_string())?;
@@ -188,11 +195,12 @@ fn play(options: Options) -> Result<Vec<String>, String> {
     }
     let group = output.workgroup();
     println!(
-        "{} s at {} Hz, {} samples per block, {} workers, volume {}, {}, {:?}{}",
+        "{} s at {} Hz, {} samples per block, {} workers, {} of a block alone, volume {}, {}, {:?}{}",
         options.seconds,
         config.sample_rate,
         config.buffer_frames,
         options.workers,
+        options.alone,
         options.volume,
         if group.is_some() {
             "workgroup"

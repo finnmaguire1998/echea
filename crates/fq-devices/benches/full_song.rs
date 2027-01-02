@@ -1,6 +1,6 @@
 //! Measures the budget for a full song: 64 tracks, each with the synth, the equaliser and the
-//! compressor, in blocks of 128 samples at 48 kHz. The median must be under 50% of the
-//! 2,667 µs that such a block lasts, with the workers that the app has.
+//! compressor, in blocks of 128 samples at 48 kHz. A block must take under 50% of the
+//! 2,667 µs that it lasts, with the workers that the app has.
 //!
 //! ```bash
 //! cargo bench -p fq-devices --bench full_song

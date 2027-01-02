@@ -83,6 +83,9 @@
 //! [`CALM_BLOCKS`] of them in a row took less than that time. The sound is the same
 //! either way.
 //!
+//! A large song that has stopped still runs all its instruments and effects. So silent
+//! blocks count as quick, and after one the thread may work alone for twice as long.
+//!
 //! The thread looks at the clock between tracks and not between nodes, so it calls a
 //! little late. "No wake-up is lost" does not hold for a block that no worker was called
 //! to, and does not need to, because the calling thread can finish any block by itself.
@@ -158,7 +161,8 @@ pub struct Alone {
     /// The time in nanoseconds, from any starting point. It is called on the audio
     /// thread, so it must be real-time safe.
     pub clock: fn() -> u64,
-    /// How long a block may take on one thread, for each of its samples.
+    /// How long a block may take on one thread, for each of its samples. After a silent
+    /// block it is twice this.
     pub nanos_per_frame: f64,
 }
 
@@ -316,6 +320,8 @@ pub(crate) struct Pool {
     helped: bool,
     /// How many blocks in a row had help and were quick.
     calm: u32,
+    /// Nothing could be heard in the last block.
+    silent: bool,
 }
 
 impl Pool {
@@ -342,6 +348,7 @@ impl Pool {
             alone: None,
             helped: true,
             calm: 0,
+            silent: false,
         }
     }
 
@@ -356,7 +363,7 @@ impl Pool {
         &mut self,
         plan: &mut RenderPlan,
         nodes: &mut [Option<InstalledNode>],
-        output: StereoMut<'_>,
+        mut output: StereoMut<'_>,
     ) {
         let count = plan.ids().len();
         let block = plan.share(nodes, output.len());
@@ -369,7 +376,10 @@ impl Pool {
                 Some(alone) => self.render_thriftily(block, count, output.len(), alone),
             }
         };
-        plan.copy_output(output);
+        plan.copy_output(output.reborrow());
+        if self.alone.is_some() {
+            self.silent = is_silent(output.left) && is_silent(output.right);
+        }
     }
 
     /// Renders a block, and decides whether the next one has help from the start.
@@ -389,7 +399,8 @@ impl Pool {
     ) {
         let start = clock();
         // Too large a number becomes the largest there is, and one that is not a number 0.
-        let limit = (frames as f64 * nanos_per_frame) as u64;
+        let patience = if self.silent { 2.0 } else { 1.0 };
+        let limit = (frames as f64 * nanos_per_frame * patience) as u64;
         let is_over = move || clock().saturating_sub(start) > limit;
         if !self.helped {
             // SAFETY: the caller promises the same.
@@ -399,12 +410,24 @@ impl Pool {
         }
         // SAFETY: as above.
         unsafe { self.team.render(block, count, None) };
-        self.calm = if is_over() { 0 } else { self.calm + 1 };
+        self.calm = if is_over() && !self.silent {
+            0
+        } else {
+            self.calm + 1
+        };
         if self.calm >= CALM_BLOCKS {
             self.calm = 0;
             self.helped = false;
         }
     }
+}
+
+/// Whether nobody could hear this. An echo fades for a long time after the last sound that
+/// anyone hears, so this does not wait for zero.
+fn is_silent(samples: &[f32]) -> bool {
+    /// This is -100 dB.
+    const FAINTEST: f32 = 1e-5;
+    samples.iter().all(|sample| sample.abs() < FAINTEST)
 }
 
 /// What the threads that render have in common. It never belongs to a plan, so a
@@ -1529,6 +1552,64 @@ mod tests {
             drop(engine);
             join(threads);
         });
+    }
+
+    #[test]
+    fn a_large_song_that_has_stopped_lets_the_workers_sleep() {
+        /// Takes this long on whichever thread runs it, and plays this.
+        struct Plays(Arc<AtomicU64>, Arc<AtomicBool>);
+        impl Node for Plays {
+            fn process(&mut self, _: &[Stereo<'_>], out: StereoMut<'_>) {
+                PRETEND.set(PRETEND.get() + self.0.load(Ordering::Relaxed));
+                let level = if self.1.load(Ordering::Relaxed) {
+                    0.5
+                } else {
+                    1e-6
+                };
+                out.both(|out| out.fill(level));
+            }
+        }
+        // There is no worker to take a node, so each block takes exactly as long as its one.
+        let (handle, _worker) = WorkerHandle::for_this_thread();
+        let (mut engine, mut control) = Engine::with_workers(64, vec![handle]);
+        engine.set_alone(ALONE);
+        let (time, playing) = (
+            Arc::new(AtomicU64::new(500)),
+            Arc::new(AtomicBool::new(true)),
+        );
+        fan(&mut control, 3, |_| {
+            Box::new(Plays(time.clone(), playing.clone()))
+        });
+        let mut out = [0.0; 64];
+        // Two of these take 1,000, and a block may take 640. So it calls before the third.
+        for _ in 0..2 * CALM_BLOCKS {
+            render(&mut engine, &mut out);
+            assert!(engine.pool().unwrap().helped);
+        }
+        // Once it is silent it may take 1,280.
+        playing.store(false, Ordering::Relaxed);
+        for _ in 0..=CALM_BLOCKS {
+            render(&mut engine, &mut out);
+        }
+        for _ in 0..3 {
+            assert!(!engine.pool().unwrap().helped);
+            render(&mut engine, &mut out);
+        }
+        // Heard again, it calls again after one block.
+        playing.store(true, Ordering::Relaxed);
+        for _ in 0..2 {
+            render(&mut engine, &mut out);
+        }
+        assert!(engine.pool().unwrap().helped);
+        // Silence that needs more than that has help, apart from one block now and then.
+        playing.store(false, Ordering::Relaxed);
+        time.store(700, Ordering::Relaxed);
+        let mut without = 0;
+        for _ in 0..3 * CALM_BLOCKS {
+            render(&mut engine, &mut out);
+            without += u32::from(!engine.pool().unwrap().helped);
+        }
+        assert!((1..=3).contains(&without), "{without} blocks without help");
     }
 
     #[test]
