@@ -72,6 +72,7 @@ impl<O: Output> Studio<O> {
             }
             Asked::Searched => {
                 self.instruments.filter(&mut self.tree);
+                self.show_parts();
                 self.search_files();
                 self.show_rail();
             }
@@ -85,7 +86,7 @@ impl<O: Output> Studio<O> {
                 self.open_tab(other);
             }
             // `respond` sends these on itself.
-            Asked::Files | Asked::Kept => {}
+            Asked::Files | Asked::Kept | Asked::Parts => {}
             Asked::Keep => self.keep_search(),
             // Escape empties the box, and leaves it once it is empty.
             Asked::ClearSearch => {

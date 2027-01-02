@@ -52,6 +52,9 @@ mod pad;
 mod pad_card;
 mod pads;
 mod panel_file;
+mod part_box;
+mod part_list;
+mod parts_folder;
 mod part_length;
 mod piano_roll;
 mod pictures;
@@ -1215,11 +1218,12 @@ fn own_title(place: Place, song: &str) -> String {
 fn run() -> Result<(), String> {
     let started = Instant::now();
     // Only a run that uses the user's own folder looks for it, or moves anything.
-    let mut users = None;
+    let (mut users, mut users_parts) = (None, None);
     let real = || {
         let library = dialogs::library_folder();
         let found = carry_over::folders(&dialogs::data_folder()?, library.as_deref());
         let data = found.data.clone();
+        users_parts = library.as_ref().map(|library| library.join("Parts"));
         users = Some(found);
         Some(data)
     };
@@ -1247,6 +1251,18 @@ fn run() -> Result<(), String> {
     if let Some(sounds) = sounds {
         studio.set_sounds_folder(&sounds);
     }
+    // Parts are in the library too, and in a trial run's own folder.
+    let parts = users_parts.or_else(|| {
+        let trial = options.folder.as_ref();
+        trial.map(|folder| folder.join("Parts"))
+    });
+    if let Some(parts) = parts {
+        studio.set_parts_folder(&parts);
+    }
+    let messages = event_loop.create_proxy();
+    studio.set_parts_waker(std::sync::Arc::new(move || {
+        drop(messages.send_event(Message::Files));
+    }));
     let messages = event_loop.create_proxy();
     studio.set_packs_waker(std::sync::Arc::new(move || {
         drop(messages.send_event(Message::Files));

@@ -237,7 +237,7 @@ impl<O: Output> Studio<O> {
         // Hiding the panel stops it, however it was hidden.
         let shows =
             self.shell().instruments_open() && self.instruments.tab(&self.tree) == FILES_TAB;
-        if !shows && self.is_previewing() {
+        if !shows && self.is_previewing() && !self.hears_part() {
             self.silence();
         }
         let track = self.song().track(self.tracks.chosen);

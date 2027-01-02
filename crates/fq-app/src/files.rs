@@ -767,6 +767,14 @@ impl Files {
         self.start_untitled(song, sounds);
     }
 
+    /// Copies the sounds of a song from elsewhere to where the open song's are.
+    pub fn take_sounds(&mut self, song: &Song, from: &Media) -> io::Result<()> {
+        match &mut self.project {
+            Some(project) => project.take_sounds(song, from),
+            None => Err(io::Error::other("there is nowhere to keep them yet")),
+        }
+    }
+
     /// The song's sounds, wherever they are.
     pub fn media(&self) -> Option<Media> {
         let project = self.project.as_ref().map(Project::media);

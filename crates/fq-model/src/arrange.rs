@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::{
     Clip, ClipId, ClipTimes, Command, DeviceId, EditError, Note, NoteId, PadId, PlacedSound, Song,
-    TrackId,
+    Track, TrackId,
 };
 
 /// Something to put in the song with [`Song::place`].
@@ -213,8 +213,16 @@ impl Song {
         let (Some(place), Some(track)) = (place, self.track(id)) else {
             return Err(EditError::MissingTrack);
         };
-        let mut new = track.clone();
+        let mut new = self.renumbered(track)?;
         new.info.name = name;
+        let id = self.new_track_id();
+        Ok(Command::AddTrack(id, place + 1, Box::new(new)))
+    }
+
+    /// This track, which can be from another song, with an id of this song for everything
+    /// in it.
+    pub(crate) fn renumbered(&self, track: &Track) -> Result<Track, EditError> {
+        let mut new = track.clone();
         let mut device = self.new_device_id().0;
         let mut next_device = || {
             let next = device.checked_add(1).ok_or(EditError::OutOfRange)?;
@@ -248,8 +256,7 @@ impl Song {
         for (clip_id, _) in &mut new.sound_clips {
             *clip_id = ids.next_clip()?;
         }
-        let id = self.new_track_id();
-        Ok(Command::AddTrack(id, place + 1, Box::new(new)))
+        Ok(new)
     }
 
     /// The commands that take a pad out of its drum rack into a new rack below, under this

@@ -757,6 +757,14 @@ impl Timeline {
         moved
     }
 
+    /// The tick at this place across the lanes, or 0 before them.
+    pub fn tick_at(&self, x: f32) -> i64 {
+        if x < 0.0 {
+            return 0;
+        }
+        (self.across.at(x).floor() as i64).max(0)
+    }
+
     /// The finest lines that are far enough apart.
     pub fn grid(&self) -> GridSize {
         let sizes = [GridSize::Sixteenth, GridSize::Quarter];

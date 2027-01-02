@@ -22,5 +22,6 @@ pub mod outputs;
 pub mod share;
 pub mod text_input;
 pub mod title_bar;
+pub mod trash;
 
 pub use motion::reduces_motion;

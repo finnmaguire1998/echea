@@ -16,6 +16,7 @@ mod key;
 mod moves;
 mod note_moves;
 mod pad;
+mod part;
 mod recorded;
 mod sorted;
 mod sound;

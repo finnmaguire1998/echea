@@ -63,6 +63,7 @@ enum Does {
     Clips(NoteAction),
     Split,
     Loop,
+    KeepPart,
     AddClip,
     PasteHere,
     AddTrack(&'static str),
@@ -328,6 +329,11 @@ impl<O: Output> Studio<O> {
                 menu.add("Split here", Does::Split, action, split);
                 let action = Some(ActionId::LoopClip);
                 menu.add("Loop this clip", Does::Loop, action, true);
+                if self.why_not_keep(Some(under)).is_none() {
+                    menu.line();
+                    let action = Some(ActionId::KeepPart);
+                    menu.add("Keep this part…", Does::KeepPart, action, true);
+                }
                 menu.line();
                 menu.clip("Delete", NoteAction::Delete);
             }
@@ -526,6 +532,9 @@ impl<O: Output> Studio<O> {
                         }
                     }
                     Does::Loop if primary == under => self.loop_around(under),
+                    Does::KeepPart => {
+                        self.keep_part(under, text);
+                    }
                     _ => {}
                 }
             }

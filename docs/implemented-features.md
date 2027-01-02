@@ -78,6 +78,9 @@ In the shortcuts, ⌘ is Command, ⇧ is Shift, ⌥ is Option and ⌫ is Delete.
 - With "Start in time with the song" on in the strip's menu, files start on the next bar, and a loop with its tempo in its name follows the song's tempo. The strip says how its pitch changes. The same menu plays files through the chosen track's effects.
 - Files are listed without ".wav" and the like, unless two differ only in that. Rest the pointer on one to see its full path.
 
+- Keep a part with its sound, from a clip's menu or by searching for "Keep this part…". It is kept in your library with its notes, instrument, effects, level and any sound files, and shows under "Your parts" in the Instruments panel with a picture of its notes, its length and its tempo.
+- Press ▸ on a kept part to hear it at the song's tempo. Drag it below the tracks for a new track with everything, or onto a track with the same kind of instrument to add only its notes. Its menu renames it, or moves it to the Bin. A damaged part, or one from a newer Echea, is named and left as it is.
+
 ## Mixer
 
 - Balance every track in one place, with a strip for each and one for the whole song.

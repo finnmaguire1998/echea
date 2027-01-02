@@ -578,6 +578,18 @@ fn trouble(troubles: &BTreeMap<Key, Trouble>, file: &str) -> Option<Trouble> {
     (found == file).then_some(*trouble)
 }
 
+/// Every sound of a song that can be read, now. A song that is not open has no loader of
+/// its own. This waits for the disk.
+pub(crate) fn all_sounds(song: &Song, media: &Media) -> Sounds {
+    let mut sounds = Sounds::default();
+    for ((file, form), asked) in sounds_of(song) {
+        if let Ok(ready) = load(&(file.clone(), form), asked.frames, media) {
+            ready.add_to(&mut sounds, file);
+        }
+    }
+    sounds
+}
+
 /// How long a sound is, and what to call it while it is read.
 struct Asked<'a> {
     frames: u64,

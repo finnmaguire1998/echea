@@ -203,6 +203,8 @@ pub enum ActionId {
     LoopEdit(LoopEdit),
     DeleteClip,
     SplitClips,
+    /// Keeps the chosen clip with its sound, to use in any song.
+    KeepPart,
     /// With this type of instrument.
     AddTrack(&'static str),
     /// Choose sound files, and make a track for each.
@@ -307,6 +309,7 @@ pub fn all() -> Vec<ActionId> {
         LoopClip,
         DeleteClip,
         SplitClips,
+        KeepPart,
         Export,
         ShareLast,
         StartEmpty,
@@ -470,6 +473,7 @@ impl ActionId {
             },
             Self::DeleteClip => "clip.delete",
             Self::SplitClips => "clip.split",
+            Self::KeepPart => "clip.keep_part",
             Self::Export => "song.export",
             Self::ShareLast => "song.share_last",
             Self::StartEmpty => "song.start_empty",
@@ -653,6 +657,7 @@ impl ActionId {
             | Self::LoopEdit(_)
             | Self::DeleteClip
             | Self::SplitClips
+            | Self::KeepPart
             | Self::Export
             | Self::ShareLast
             | Self::StartEmpty
@@ -767,6 +772,7 @@ impl ActionId {
             },
             Self::DeleteClip => "remove erase",
             Self::SplitClips => "cut divide",
+            Self::KeepPart => "save store reuse library beat bass line",
             Self::Export => "wav bounce render mixdown",
             Self::ShareLast => "send upload soundcloud airdrop mail finder",
             Self::StartEmpty => "clear blank",

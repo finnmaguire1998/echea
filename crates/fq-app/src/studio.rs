@@ -82,6 +82,7 @@ mod dropping;
 mod effect_drag;
 mod effects;
 mod feedback;
+mod parts;
 #[cfg(test)]
 mod file_preview_tests;
 #[cfg(test)]
@@ -253,6 +254,8 @@ struct Ids {
     feedback: WidgetId,
     /// The window of sound packs.
     packs: WidgetId,
+    /// The box that asks for a part's name, its field, the button that does it and Cancel.
+    part_box: [WidgetId; 4],
 }
 
 impl Ids {
@@ -320,6 +323,7 @@ impl Ids {
             finder: self.finder,
             feedback: self.feedback,
             packs: self.packs,
+            part_box: self.part_box[0],
         }
     }
 }
@@ -466,6 +470,8 @@ pub struct Studio<O> {
     settings: Option<SettingsFile>,
     /// What went wrong with that file, until the next key or click outside the box.
     settings_message: Option<&'static str>,
+    /// The parts that are kept.
+    parts: parts::Parts,
     /// Had the keyboard before the box of Send feedback opened.
     feedback_back: Option<WidgetId>,
     /// Whether Send feedback is offered. Tests of it turn this on.
@@ -600,6 +606,7 @@ impl<O: Output> Studio<O> {
             finder: tree.add(root, actions::finder()),
             packs: pack_window.insert(PackWindow::new(&mut tree, root)).id(),
             feedback: tree.add(root, feedback::feedback_box()),
+            part_box: parts::add_box(&mut tree, root),
         };
         let shell = tree.get_mut::<Shell>(root);
         let shell = shell.expect("the root is the shell");
@@ -695,6 +702,7 @@ impl<O: Output> Studio<O> {
             settings,
             settings_message: damaged.then_some(shortcuts::DAMAGED),
             feedback_back: None,
+            parts: parts::Parts::default(),
             has_address: crate::feedback::has_address(),
             mail: None,
             sharing: share::Sharing::default(),
@@ -1086,6 +1094,7 @@ impl<O: Output> Studio<O> {
                 match asked {
                     crate::instruments::Request::Files => self.use_files_tab(id, &action, text),
                     crate::instruments::Request::Kept => self.use_kept(id, &action, text),
+                    crate::instruments::Request::Parts => self.use_parts(id, &action, text),
                     asked => self.use_instruments(asked, text),
                 }
                 redraw = true;
@@ -1171,6 +1180,7 @@ impl<O: Output> Studio<O> {
                 }
                 _ if id == self.ids.finder => self.follow_finder(&action, text),
                 _ if id == self.ids.feedback => self.follow_feedback(&action, text),
+                _ if self.is_part_box(id) => self.follow_part_box(id, &action, text),
                 _ if id == self.ids.context => self.use_context(&action, text),
                 _ if id == self.ids.share_menu => self.use_share(&action, text),
                 _ => {
@@ -2336,6 +2346,7 @@ impl<O: Output> Studio<O> {
         let mut changed = self.show_outputs();
         self.drop_stale_try();
         changed |= self.show_phrase();
+        changed |= self.follow_parts();
         changed |= self.shows_playing != playing;
         if self.shows_playing != playing {
             self.shows_playing = playing;
@@ -3071,6 +3082,8 @@ mod output_tests;
 mod pad_key_tests;
 #[cfg(test)]
 mod pad_tests;
+#[cfg(test)]
+mod parts_tests;
 #[cfg(test)]
 mod pad_track_tests;
 #[cfg(test)]

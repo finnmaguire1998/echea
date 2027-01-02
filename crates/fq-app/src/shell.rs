@@ -137,6 +137,8 @@ pub struct Parts {
     pub finder: WidgetId,
     /// The box of Send feedback, which covers everything too.
     pub feedback: WidgetId,
+    /// The box that asks for a part's name, which does too.
+    pub part_box: WidgetId,
     /// The window of sound packs, which also covers everything.
     pub packs: WidgetId,
 }
@@ -166,6 +168,7 @@ pub struct Shell {
     finder_open: bool,
     packs_open: bool,
     feedback_open: bool,
+    part_box_open: bool,
     /// Whether people want the Instruments panel. It only shows if there is room.
     instruments_open: bool,
     /// The width the user chose for it. What is shown can be less.
@@ -199,6 +202,7 @@ impl Shell {
             finder_open: false,
             packs_open: false,
             feedback_open: false,
+            part_box_open: false,
             instruments_open: true,
             instruments_width: instruments::WIDTH,
             edge: [instruments::WIDTH, instruments::MOST_WIDTH],
@@ -244,6 +248,15 @@ impl Shell {
 
     pub fn set_finder_open(&mut self, open: bool) {
         self.finder_open = open;
+    }
+
+    /// Whether `Parts::part_box` covers everything.
+    pub fn is_part_box_open(&self) -> bool {
+        self.part_box_open
+    }
+
+    pub fn set_part_box_open(&mut self, open: bool) {
+        self.part_box_open = open;
     }
 
     /// Whether `Parts::feedback` covers everything.
@@ -684,6 +697,10 @@ impl Widget for Shell {
             if self.feedback_open {
                 ctx.layout_child(parts.feedback, max);
                 ctx.place_child(parts.feedback, 0.0, 0.0);
+            }
+            if self.part_box_open {
+                ctx.layout_child(parts.part_box, max);
+                ctx.place_child(parts.part_box, 0.0, 0.0);
             }
             self.parts = Some(parts);
         }

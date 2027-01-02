@@ -442,6 +442,7 @@ impl<O: Output> Studio<O> {
             },
             ActionId::DeleteClip => "Delete the chosen clip",
             ActionId::SplitClips => "Split at the cursor",
+            ActionId::KeepPart => "Keep this part…",
             ActionId::Export => {
                 return either(self.is_exporting(), "Cancel the export", "Export");
             }
@@ -683,6 +684,7 @@ impl<O: Output> Studio<O> {
             }
             ActionId::Key(KeyChoice::Part) => (self.tracks.clip.is_some(), CHOOSE_CLIP),
             ActionId::LoopClip | ActionId::DeleteClip => (self.tracks.clip.is_some(), CHOOSE_CLIP),
+            ActionId::KeepPart => return self.why_not_keep(self.tracks.clip),
             ActionId::LoopEdit(edit) => return self.why_not_loop(edit),
             ActionId::DoublePart => {
                 let why = match self.tracks.clip.filter(|_| self.chosen_times().is_some()) {
@@ -1150,7 +1152,7 @@ impl<O: Output> Studio<O> {
         let Some(action) = keys.and_then(|keys| self.shortcuts.action(keys)) else {
             return false;
         };
-        if self.shell().is_feedback_open() {
+        if self.shell().is_feedback_open() || self.shell().is_part_box_open() {
             return false;
         }
         if self.shell().is_finder_open() && action != ActionId::Find {
@@ -1323,6 +1325,9 @@ impl<O: Output> Studio<O> {
             ActionId::GoToBar => self.start_going(text),
             ActionId::Loop => self.toggle_loop(),
             ActionId::LoopClip => self.loop_clip(),
+            ActionId::KeepPart => {
+                return self.tracks.clip.is_some_and(|clip| self.keep_part(clip, text));
+            }
             ActionId::LoopEdit(edit) => {
                 self.cancel_drag(text);
                 self.edit_loop(edit);

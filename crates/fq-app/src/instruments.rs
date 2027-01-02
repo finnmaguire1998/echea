@@ -32,6 +32,8 @@ use crate::{
     file_strip::{self, Heard, Strip},
     kept_file::{self, Kept},
     kept_list::{KeptList, NameBox},
+    part_list::PartList,
+    parts_folder::Saved,
     song_area::draw_text,
     track_list::shorten,
 };
@@ -226,6 +228,8 @@ pub enum Request {
     Keep,
     /// Something was asked of the kept searches, their field or their menu.
     Kept,
+    /// Something was asked of the kept parts or their menu.
+    Parts,
 }
 
 /// The widgets of the panel.
@@ -241,6 +245,9 @@ pub struct Instruments {
     /// The field for a kept search's new name, and what holds it.
     kept_name: [WidgetId; 2],
     kept_menu: WidgetId,
+    /// "Your parts", and the menu of one.
+    parts: WidgetId,
+    parts_menu: WidgetId,
     list: WidgetId,
     sounds: WidgetId,
     /// Such as "3 in Files", when this tab found nothing and the other did.
@@ -273,6 +280,9 @@ impl Instruments {
         let name = TextField::new("Name of the search", "").bare();
         let name = tree.add(name_box, name);
         let kept_menu = tree.add(kept, MenuButton::at_pointer("Kept search"));
+        let parts_scroll = tree.add(panel, ScrollArea::new("Your parts"));
+        let parts = tree.add(parts_scroll, PartList::default());
+        let parts_menu = tree.add(parts, MenuButton::at_pointer("Part"));
         let sounds = tree.add(panel, ScrollArea::new("Sounds"));
         let list = tree.add(sounds, SoundList::new(search("", &[])));
         let files_scroll = tree.add(panel, ScrollArea::new("Your files"));
@@ -290,6 +300,8 @@ impl Instruments {
             kept,
             kept_name: [name_box, name],
             kept_menu,
+            parts,
+            parts_menu,
             list,
             sounds,
             other,
@@ -500,6 +512,29 @@ impl Instruments {
     }
 
     /// Replaces the words in the search box, and shows what matches them.
+    pub fn part_list(&self) -> WidgetId {
+        self.parts
+    }
+
+    pub fn part_menu(&self) -> WidgetId {
+        self.parts_menu
+    }
+
+    /// Shows the kept parts that every typed word is in.
+    pub fn show_parts(&self, tree: &mut Tree, parts: &[Saved]) {
+        let typed = plain(&self.typed(tree));
+        let found = parts.iter().filter(|part| {
+            let name = plain(&part.name);
+            typed.split_whitespace().all(|word| name.contains(word))
+        });
+        let found: Vec<_> = found.cloned().collect();
+        let count = found.len();
+        let list = tree.get_mut::<PartList>(self.parts);
+        list.expect("this widget is the parts").show(&found);
+        let panel = tree.get_mut::<Panel>(self.panel);
+        panel.expect("this widget is the panel").parts = count;
+    }
+
     pub fn set_words(&mut self, tree: &mut Tree, words: &str, services: &mut Services) {
         tree.change::<TextField>(self.field, services, |field, ctx| {
             field.set_text(words, ctx);
@@ -647,6 +682,9 @@ impl Instruments {
         if id == self.field {
             return (*action == Action::TextChanged).then_some(Request::Searched);
         }
+        if id == self.parts || id == self.parts_menu {
+            return Some(Request::Parts);
+        }
         if id == self.search_box {
             return (*action == Action::Pressed).then_some(Request::ClearSearch);
         }
@@ -776,6 +814,8 @@ struct PanelWords {
 /// The title, the search box, the list and the strip about the chosen file.
 #[derive(Default)]
 struct Panel {
+    /// How many kept parts show.
+    parts: usize,
     tab: usize,
     /// How many each tab found, while something is searched for.
     counts: [Option<usize>; 2],
@@ -843,6 +883,7 @@ impl Widget for Panel {
             search_box,
             keep,
             kept,
+            parts,
             sounds,
             files,
             strip,
@@ -874,6 +915,16 @@ impl Widget for Panel {
                 let height = rows.min(most);
                 ctx.layout_child(kept, Size::new(max.w - EDGE, height));
                 ctx.place_child(kept, 0.0, top);
+                top += height + UNDER_GROUP;
+            }
+            if self.parts > 0 && self.tab == INSTRUMENTS_TAB {
+                // As for the kept searches, with room for at least one row.
+                let room = (max.h - top - strip_height - note).max(0.0);
+                let most = (room / 2.0).max(PartList::height(1) + 2.0 * look::RING_REACH);
+                let all = PartList::height(self.parts) + 2.0 * look::RING_REACH;
+                let height = all.min(most);
+                ctx.layout_child(parts, Size::new(max.w - EDGE, height));
+                ctx.place_child(parts, 0.0, top);
                 top += height + UNDER_GROUP;
             }
             let height = (max.h - top - strip_height - note).max(0.0);

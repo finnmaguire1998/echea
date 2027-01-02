@@ -160,6 +160,7 @@ fn paint_edge(edge: Rect, color: Color, line: Option<Line>, scene: &mut Scene) {
 /// The widgets. There are always enough rows for the most tracks, and those that are not
 /// needed are hidden. A row belongs to a place in the list, not to a track.
 pub struct TrackList {
+    ruler: WidgetId,
     song: WidgetId,
     scroll: WidgetId,
     rows_area: WidgetId,
@@ -216,6 +217,7 @@ impl TrackList {
             clips: strip_clips,
         });
         Self {
+            ruler,
             song,
             scroll,
             rows_area,
@@ -543,6 +545,12 @@ impl TrackList {
         } else {
             Landing::New
         })
+    }
+
+    /// The tick at this `x` of the window. 0 left of the timeline.
+    pub fn tick_under(&self, tree: &Tree, x: f32) -> i64 {
+        let x = x - tree.rect(self.ruler).x;
+        self.timeline.borrow().tick_at(x)
     }
 
     /// The part of the window that something would change if it landed there: a row, or the
