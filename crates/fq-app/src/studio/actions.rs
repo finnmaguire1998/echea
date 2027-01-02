@@ -3,7 +3,7 @@
 use crate::actions::{KeyChoice, LoopEdit};
 use crate::auto_grid::{self, Auto};
 use fq_devices::{
-    drum_kit,
+    drum_kit, one_drum,
     presets::{KITS, PRESETS},
     sampler,
 };
@@ -558,7 +558,7 @@ impl<O: Output> Studio<O> {
             ActionId::MoreInstruments => "More instruments…",
             ActionId::ShowEffect(id) => return format!("Effect: {}", self.effect_name(id)),
             ActionId::AddDrum(drum) => {
-                let place = drum_kit::PLACES.get(usize::from(drum));
+                let place = one_drum::DRUMS.get(usize::from(drum));
                 return format!("Add a pad: {}", place.map_or("", |place| place.name));
             }
             ActionId::Pad(choice) => {
