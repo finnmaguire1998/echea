@@ -19,12 +19,12 @@ use symphonia::core::packet::Packet;
 use symphonia::core::units::{Duration, TimeBase};
 use symphonia::default::formats::{FlacReader, IsoMp4Reader, MpaReader, OggReader};
 
-use crate::{Audio, MOST_FRAMES, Refused, samples::SAMPLE_RATES};
+use crate::{LongAudio, Refused, long::Samples, samples::SAMPLE_RATES};
 
 /// Every piece of AAC that this reads has this many frames.
 const AAC_FRAMES: u64 = 1_024;
-/// The most pieces to go through. None has fewer than 16 frames, other than the last.
-const MOST_PIECES: usize = MOST_FRAMES / 16;
+/// No piece has fewer frames, other than the last.
+const FEWEST_FRAMES: usize = 16;
 /// The most pieces of anything else, such as pictures, between those of the sound.
 const MOST_OTHERS: usize = 20_000;
 /// The most lines in an MP4's lists of how long its pieces are, for all its tracks together.
@@ -62,10 +62,11 @@ enum Kind {
     Flac,
 }
 
-pub fn read(file: &[u8]) -> Result<Audio, Refused> {
+/// Each side can have `most` frames.
+pub fn read(file: &[u8], most: usize) -> Result<LongAudio, Refused> {
     let (kind, file) = kind(file).ok_or(Refused::Unknown)?;
     // `unpack` changes nothing outside itself, so a panic leaves nothing half done.
-    catch_unwind(AssertUnwindSafe(|| unpack(kind, file))).unwrap_or(Err(Refused::Damaged))
+    catch_unwind(AssertUnwindSafe(|| unpack(kind, file, most))).unwrap_or(Err(Refused::Damaged))
 }
 
 /// What kind of file this is, and the part of it to read.
@@ -99,12 +100,12 @@ fn kind(file: &[u8]) -> Option<(Kind, &[u8])> {
     }
 }
 
-fn unpack(kind: Kind, file: &[u8]) -> Result<Audio, Refused> {
+fn unpack(kind: Kind, file: &[u8], most: usize) -> Result<LongAudio, Refused> {
     if kind == Kind::Ogg && !ogg_starts_fit(file) {
         return Err(Refused::Damaged);
     }
-    let first = Pieces::new(kind, file)?.count()?;
-    let mut pieces = Pieces::new(kind, file)?;
+    let first = Pieces::new(kind, file, most)?.count()?;
+    let mut pieces = Pieces::new(kind, file, most)?;
     pieces.keep = first.keep;
     let (sample_rate, channels) = (pieces.rate, pieces.channels);
     let mut sound: Vec<Vec<f32>> = Vec::new();
@@ -119,7 +120,7 @@ fn unpack(kind: Kind, file: &[u8]) -> Result<Audio, Refused> {
             return ControlFlow::Continue(());
         };
         // `count` has checked this, unless a piece is longer than it says.
-        if sound[0].len() + keep.len() > MOST_FRAMES {
+        if sound[0].len() + keep.len() > most {
             too_long = true;
             return ControlFlow::Break(());
         }
@@ -131,7 +132,7 @@ fn unpack(kind: Kind, file: &[u8]) -> Result<Audio, Refused> {
     });
     read_all?;
     if too_long {
-        return Err(refuse_length(MOST_FRAMES as u64 + 1, sample_rate));
+        return Err(refuse_length(most as u64 + 1, sample_rate, most));
     }
 
     let read = sound[0].len() as u64;
@@ -143,10 +144,10 @@ fn unpack(kind: Kind, file: &[u8]) -> Result<Audio, Refused> {
     if read == 0 || u128::from(read) * 10 < u128::from(whole) * 9 {
         return Err(Refused::Damaged);
     }
-    let mut sound = sound.into_iter();
-    Ok(Audio {
+    let mut sound = sound.into_iter().map(Samples::from);
+    Ok(LongAudio {
         sample_rate,
-        left: sound.next().unwrap_or_default(),
+        left: sound.next().ok_or(Refused::Empty)?,
         right: sound.next(),
     })
 }
@@ -174,11 +175,11 @@ fn decode(
     Some(end.min(piece.trim_start.get() as usize)..end)
 }
 
-fn refuse_length(frames: u64, rate: u32) -> Refused {
+fn refuse_length(frames: u64, rate: u32, most: usize) -> Refused {
     Refused::TooLong {
         // Rounded so that `seconds` is always more than `most`.
         seconds: u32::try_from(frames.div_ceil(rate.into())).unwrap_or(u32::MAX),
-        most: (MOST_FRAMES / rate as usize) as u32,
+        most: (most / rate as usize) as u32,
     }
 }
 
@@ -190,6 +191,8 @@ struct Pieces<'a> {
     track: u32,
     rate: u32,
     channels: usize,
+    /// The most frames that it can have.
+    most: usize,
     /// How many frames the file says it has, without the silence at the edges.
     claimed: Option<u64>,
     /// Which frames of an MP3 or AAC file are between the silence at its edges. The library
@@ -210,7 +213,7 @@ struct Count {
 }
 
 impl<'a> Pieces<'a> {
-    fn new(kind: Kind, file: &'a [u8]) -> Result<Self, Refused> {
+    fn new(kind: Kind, file: &'a [u8], most: usize) -> Result<Self, Refused> {
         let reader = open(kind, file).map_err(|_| Refused::Damaged)?;
         let (at, track, sound) = find_sound(kind, &*reader)?;
         let in_tables = check_tables(kind, sound, 0)?;
@@ -238,6 +241,7 @@ impl<'a> Pieces<'a> {
             keep,
             most_bytes: file.len().saturating_mul(2),
             in_tables,
+            most,
             decoder,
             reader,
         })
@@ -245,7 +249,7 @@ impl<'a> Pieces<'a> {
 
     /// Adds up how long the pieces are, without unpacking any.
     fn count(mut self) -> Result<Count, Refused> {
-        const MOST: u64 = MOST_FRAMES as u64;
+        let most = self.most as u64;
         let mut keep = self.keep.clone();
         if self.kind == Kind::Mp3 {
             // To see if there is more than it says.
@@ -258,7 +262,7 @@ impl<'a> Pieces<'a> {
         self.each(|_, piece| {
             frames = frames.saturating_add(piece.dur.get());
             unpacked = unpacked.saturating_add(piece.block_dur().get());
-            if (stop && frames > MOST) || (frames <= MOST && unpacked > 2 * MOST) {
+            if (stop && frames > most) || (frames <= most && unpacked > 2 * most) {
                 ControlFlow::Break(())
             } else {
                 ControlFlow::Continue(())
@@ -275,12 +279,12 @@ impl<'a> Pieces<'a> {
                 frames = frames.min(says);
             }
         }
-        if frames > MOST {
+        if frames > most {
             let frames = frames.max(claimed.unwrap_or(0));
-            return Err(refuse_length(frames, self.rate));
+            return Err(refuse_length(frames, self.rate, self.most));
         }
         // It calls nearly all of its sound silence at the edges. Unpacking that would take long.
-        if unpacked > 2 * MOST {
+        if unpacked > 2 * most {
             return Err(Refused::Damaged);
         }
         Ok(Count {
@@ -295,10 +299,11 @@ impl<'a> Pieces<'a> {
         mut use_it: impl FnMut(&mut dyn AudioDecoder, Packet) -> ControlFlow<()>,
     ) -> Result<(), Refused> {
         let (mut pieces, mut others, mut errors, mut bytes) = (0, 0, 0, 0);
+        let most_pieces = self.most / FEWEST_FRAMES;
         // Where the next piece starts, in frames.
         let mut next = self.jump()?.unwrap_or(0);
         let mut first_heading = None;
-        while pieces < MOST_PIECES && others < MOST_OTHERS && errors < MOST_ERRORS {
+        while pieces < most_pieces && others < MOST_OTHERS && errors < MOST_ERRORS {
             let mut piece = match self.reader.next_packet() {
                 Ok(Some(piece)) => piece,
                 Ok(None) | Err(Error::IoError(_)) => break,

@@ -7,7 +7,9 @@ use std::collections::BTreeMap;
 
 use crate::auto_grid::Auto;
 use fq_devices::{
-    crush, drive, drum_kit, echo, filter,
+    arpeggiator, crush, drive,
+    drum::DrumKind,
+    drum_kit, echo, filter, one_drum,
     presets::{Category, KITS, PRESETS, PresetId},
     reverb, tone, utility,
 };
@@ -374,13 +376,14 @@ pub fn all() -> Vec<ActionId> {
         AddEffect(reverb::ID),
         AddEffect(crush::ID),
         AddEffect(drive::ID),
+        AddEffect(arpeggiator::ID),
         ShowInstrument,
         MoreInstruments,
     ]);
     all.extend(Panel::ALL.map(AddPanel));
     all.extend(effect_row::Choice::ALL.map(Effect));
     all.extend(PRESETS.iter().chain(KITS).map(|preset| Preset(preset.id)));
-    all.extend((0..drum_kit::PLACES.len() as u8).map(AddDrum));
+    all.extend((0..one_drum::DRUMS.len() as u8).map(AddDrum));
     let pad = [
         PadChoice::Color,
         PadChoice::Mute,
@@ -522,6 +525,7 @@ impl ActionId {
             Self::AddEffect(kind) if kind == crush::ID => "effects.add_crush",
             Self::AddEffect(kind) if kind == drive::ID => "effects.add_drive",
             // It needs a permanent id of its own here.
+            Self::AddEffect(kind) if kind == arpeggiator::ID => "effects.add_arpeggiator",
             Self::AddEffect(_) => return None,
             Self::AddPanel(Panel::Movement) => "sound.add_movement",
             Self::AddPanel(Panel::Filter) => "sound.add_filter",
@@ -537,7 +541,7 @@ impl ActionId {
             Self::ShowInstrument => "effects.show_instrument",
             Self::MoreInstruments => "sound.more_instruments",
             Self::AddDrum(drum) => {
-                let place = drum_kit::PLACES.get(usize::from(drum))?;
+                let place = one_drum::DRUMS.get(usize::from(drum))?;
                 let name = place.name.to_lowercase().replace(' ', "_");
                 return Some(format!("pads.add.{name}"));
             }
@@ -802,6 +806,7 @@ impl ActionId {
             Self::AddEffect(kind) if kind == drive::ID => {
                 "distortion saturation overdrive fuzz grit warm fx"
             }
+            Self::AddEffect(kind) if kind == arpeggiator::ID => "arp arpeggio chord notes synth",
             Self::AddEffect(_) => "new delay fx",
             Self::AddPanel(Panel::Movement) => "vibrato waver lfo synth",
             Self::AddPanel(Panel::Filter) => "cutoff brightness resonance sweep synth",
@@ -816,7 +821,14 @@ impl ActionId {
             Self::ShowInstrument => "synth drums envelope adsr lfo oscillator portamento",
             Self::MoreInstruments => "download packs orchestra piano guitar recorded",
             Self::ShowEffect(_) => "show fx",
-            Self::AddDrum(_) => "new pad sound",
+            Self::AddDrum(drum) => match one_drum::DRUMS.get(usize::from(drum)).map(|d| d.kind) {
+                Some(DrumKind::Rim) => "new pad sound percussion side stick",
+                Some(DrumKind::Shaker) => "new pad sound percussion maraca",
+                Some(DrumKind::Cowbell) => "new pad sound percussion",
+                Some(DrumKind::Crash | DrumKind::Ride) => "new pad sound cymbal",
+                Some(DrumKind::HandDrum) => "new pad sound percussion conga bongo",
+                _ => "new pad sound",
+            },
             Self::Pad(PadChoice::Color) => "drum color",
             Self::Pad(_) => "drum",
             Self::MovePad(_) => "drum swap rearrange reorder",
@@ -1523,6 +1535,7 @@ mod tests {
             "effects.add_reverb",
             "effects.add_crush",
             "effects.add_drive",
+            "effects.add_arpeggiator",
             "effects.show_instrument",
             "sound.more_instruments",
             "sound.add_movement",
@@ -1560,6 +1573,12 @@ mod tests {
                 "add.closed_hat",
                 "add.open_hat",
                 "add.tom",
+                "add.rim",
+                "add.shaker",
+                "add.cowbell",
+                "add.crash",
+                "add.ride",
+                "add.hand_drum",
                 "colour",
                 "mute",
                 "solo",

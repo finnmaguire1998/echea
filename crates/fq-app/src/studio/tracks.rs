@@ -586,11 +586,15 @@ impl<O: Output> Studio<O> {
     }
 
     /// Where the song starts to play, so that what is written at this tick comes first. Swing
-    /// never takes it out of the loop.
+    /// never takes it out of the loop, or past the start of a clip of sound, which has no swing.
     pub(super) fn heard_from(&self, at: i64) -> i64 {
         let LoopRange { start, length, on } = self.song().loop_range();
         let repeats = |at: i64| on && (start..start + length).contains(&at);
         let heard = self.song().swing().heard(at);
+        let sounds = self.song().tracks().flat_map(|(_, t)| t.sound_clips());
+        let starts = sounds.map(|(_, clip)| clip.times.start);
+        let first = starts.filter(|start| (at..heard).contains(start)).min();
+        let heard = first.unwrap_or(heard);
         if repeats(at) == repeats(heard) {
             heard
         } else {

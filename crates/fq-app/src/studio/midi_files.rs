@@ -178,6 +178,8 @@ fn brought_in(
         Ok::<_, String>(())
     };
     if before.notes().next().is_none()
+        // Another tempo would move the sounds on the timeline.
+        && before.timeline_files().next().is_none()
         && let Some(tempo) = midi.tempo
         && tempo != before.tempo()
     {
@@ -187,6 +189,7 @@ fn brought_in(
     // One part goes on the track that it is for, if that has room for it.
     if let [part] = &midi.parts[..]
         && let Some((id, track)) = over.and_then(|id| Some((id, before.track(id)?)))
+        && !track.is_sound()
         && is_drums(track) == part.drums
     {
         let clip = clip_of(&song, part, start)?;

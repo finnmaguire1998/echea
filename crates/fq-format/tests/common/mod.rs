@@ -19,7 +19,8 @@ use fq_format::{Identity, OpenError, Opened, Project};
 use fq_model::{
     Chain, Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, Effect, History, Instrument,
     LoopRange, MoveKind, Note, NoteMoveKind, NoteMoves, Pad, PadInfo, PresetId, Recorded,
-    Recording, Song, Sound, SoundFile, Swing, Timing, Track, TrackInfo, Zone,
+    Recording, Song, Sound, SoundClip, SoundFile, SoundTimes, Swing, Timing, Track, TrackInfo,
+    Zone,
 };
 use fq_time::{TICKS_PER_SIXTEENTH as STEP, Tempo, bar_start, grid::GridSize};
 
@@ -76,7 +77,35 @@ impl Random {
             .copied();
         let pad = pad.unwrap_or(song.new_pad_id());
         let pad_device = song.pad(pad).map(|pad| pad.instrument().0);
-        match self.below(45) {
+        let sounds: Vec<_> = track.sound_clips().collect();
+        let old = sounds.get(self.below(sounds.len() as u64 + 1) as usize);
+        match self.below(52) {
+            45 | 46 => {
+                let track = new_sound_track(song);
+                Command::AddTrack(song.new_track_id(), place, Box::new(track))
+            }
+            47 | 48 => {
+                // Names that could be taken for something else in the file.
+                const NAMES: [&str; 4] = ["Loop.wav", "\"sounds\": [{", "\\\"}", "\"samples\": 🎹"];
+                let frames = 64 + self.below(2_000_000);
+                let sound = SoundFile {
+                    file: format!("{:016x}.wav", self.below(1 << 62)),
+                    name: NAMES[self.below(4) as usize].into(),
+                    sample_rate: 1 + self.below(1 << 32).min(u64::from(u32::MAX) - 1) as u32,
+                    frames,
+                };
+                let times = self.sound_times(frames);
+                let clip = Box::new(SoundClip { sound, times });
+                Command::AddSoundClip(id, song.new_clip_id(), clip)
+            }
+            49 => Command::RemoveClip(old.map_or(song.new_clip_id(), |(id, _)| *id)),
+            50 | 51 => {
+                let (clip, frames) = old.map_or((song.new_clip_id(), 64), |(id, clip)| {
+                    (*id, clip.sound.frames)
+                });
+                let to = song.tracks().nth(self.below(count) as usize).unwrap().0;
+                Command::ChangeSoundClip(clip, to, self.sound_times(frames))
+            }
             43 | 44 => Command::SetTiming(clip, self.timing()),
             39..=41 => {
                 let kind = NoteMoveKind::ALL[self.below(3) as usize];
@@ -227,6 +256,16 @@ impl Random {
                 Command::SetSwing(Swing { grid, late })
             }
             _ => Command::AddNote(clip, song.new_note_id(), note),
+        }
+    }
+
+    /// Any part of a file with this many samples, in the first 32 bars.
+    fn sound_times(&mut self, frames: u64) -> SoundTimes {
+        let from = self.below(frames - 63);
+        SoundTimes {
+            start: self.below(32 * 16 * STEP as u64) as i64,
+            from,
+            length: 64 + self.below(frames - from - 63),
         }
     }
 
@@ -441,6 +480,11 @@ pub fn song_with_sound(file: &str) -> Song {
 pub fn new_track(song: &Song) -> Track {
     let track = Track::new(song.new_track_info(), song.new_device_id());
     track.with_clip(song.new_clip_id(), two_bars())
+}
+
+/// An empty sound track, with ids that are free.
+pub fn new_sound_track(song: &Song) -> Track {
+    Track::new(song.new_track_info(), song.new_device_id()).with_kind(Track::SOUND)
 }
 
 pub fn two_bars() -> Clip {

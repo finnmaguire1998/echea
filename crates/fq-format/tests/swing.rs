@@ -85,8 +85,8 @@ fn an_older_file_is_straight_and_nothing_is_said() {
     let text = with_swing(&text_of(&straight), "0");
     let text = text.replacen("\"swing\": 0,", "", 1);
     assert!(!text.contains("swing"), "{text}");
-    for version in 14..18 {
-        let older = text.replacen("\"version\": 18", &format!("\"version\": {version}"), 1);
+    for version in 14..19 {
+        let older = text.replacen("\"version\": 19", &format!("\"version\": {version}"), 1);
         assert_ne!(older, text);
         let opened = open_text(&older).unwrap();
         assert_eq!(opened.problems, [""; 0]);

@@ -1,7 +1,7 @@
 //! Chooses a swing as a person would, and plays, records and keeps with it.
 
 use fq_compiler::track_notes;
-use fq_model::{Clip, ClipTimes, LoopRange};
+use fq_model::{Clip, ClipTimes, LoopRange, SoundClip, SoundFile, SoundTimes};
 
 use super::{
     file_tests::Folder,
@@ -433,4 +433,31 @@ fn a_clip_saved_as_midi_keeps_the_notes_that_swing_plays_after_its_end() {
         assert_eq!(part.notes.len(), 2, "{choice:?}");
         assert_eq!(part.notes[0].start, 0, "{choice:?}");
     }
+}
+
+#[test]
+fn play_misses_nothing_of_a_sound_that_starts_at_the_cursor() {
+    let step = TICKS_PER_SIXTEENTH;
+    let mut t = Test::new();
+    let sound = SoundFile {
+        file: format!("{:016x}.wav", 1),
+        name: "Loop.wav".into(),
+        sample_rate: 48_000,
+        frames: 96_000,
+    };
+    let times = SoundTimes::whole(3 * step, &sound);
+    let song = t.studio.song();
+    let (track, clip) = (song.new_track_id(), song.new_clip_id());
+    let new = Track::new(song.new_track_info(), song.new_device_id()).with_kind(Track::SOUND);
+    for command in [
+        Command::AddTrack(track, 1, Box::new(new)),
+        Command::AddSoundClip(track, clip, Box::new(SoundClip { sound, times })),
+    ] {
+        t.studio.apply(command);
+    }
+    assert!(t.studio.song().track(track).unwrap().sound_clips().count() == 1);
+    t.choose_swing(TRIPLET);
+    // Sound files do not swing, so this starts where it is written.
+    assert_eq!(t.studio.heard_from(3 * step), 3 * step);
+    assert_eq!(t.studio.heard_from(5 * step), 5 * step + step / 3);
 }

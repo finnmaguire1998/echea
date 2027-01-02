@@ -12,6 +12,7 @@ mod moves;
 mod note_moves;
 mod rack;
 mod row;
+mod runs;
 mod sounds;
 
 use fq_engine::device::Device;
@@ -163,8 +164,14 @@ fn export(
     };
     let no_loop = song.apply(Command::SetLoop(no_loop));
     no_loop.expect("a loop can always be turned off");
-    let clips = song.tracks().flat_map(|(_, track)| track.clips());
-    let first = clips.map(|(_, clip)| clip.times().start).min().unwrap_or(0);
+    let starts = song.tracks().flat_map(|(_, track)| {
+        let sounds = track.sound_clips().map(|(_, clip)| clip.times.start);
+        track
+            .clips()
+            .map(|(_, clip)| clip.times().start)
+            .chain(sounds)
+    });
+    let first = starts.min().unwrap_or(0);
     let Playback {
         mut engine,
         mut band,

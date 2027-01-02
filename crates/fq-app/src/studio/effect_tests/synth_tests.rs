@@ -11,10 +11,10 @@ use fq_model::PadId;
 use fq_ui::graph::Graph;
 
 use super::{Mouse, *};
-use crate::{pictures::Picture, synth_panels::Panel, wave_button::WaveButton};
+use crate::{pictures::Picture, route_map::RouteMap, synth_panels::Panel, wave_button::WaveButton};
 
 /// The place of each panel in "+ Add panel", and of an effect.
-const FIRST_PANEL: usize = 1;
+const FIRST_PANEL: usize = 3;
 const SWITCH: usize = 0;
 const REMOVE: usize = 1;
 
@@ -162,7 +162,8 @@ fn a_name_on_the_map_brings_its_card_into_view() {
         let before = t.studio.song().clone();
         let map = t.studio.sound_panel.map();
         // The two waves, the four panels and the echo.
-        let names = t.studio.tree.children(map)[..7].to_vec();
+        let names = t.studio.tree.get::<RouteMap>(map).unwrap().shown();
+        let names = names[..7].to_vec();
         let synth = t.studio.sound_panel.synth();
         let core = synth.core.title;
         let mut cards = vec![core; 2];
@@ -432,7 +433,7 @@ fn a_panel_for_one_wave_is_on_its_line() {
     let map = t.studio.sound_panel.map();
     // The top and the bottom of both waves, Movement, the Filter and Spread.
     let places = |t: &Test| {
-        let names = t.studio.tree.children(map);
+        let names = t.studio.tree.get::<RouteMap>(map).unwrap().shown();
         [0, 1, 2, 3, 4].map(|i| {
             let area = t.studio.tree.rect(names[i]);
             (area.y, area.y + area.h)
