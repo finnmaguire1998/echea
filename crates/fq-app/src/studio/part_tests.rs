@@ -158,6 +158,33 @@ fn a_part_dragged_out_is_written_as_the_song_would_be_with_only_it() {
 }
 
 #[test]
+fn several_chosen_parts_make_one_file_with_what_lies_between() {
+    let folder = Folder::new();
+    let mut t = two_tracks(&folder);
+    // Clips in bars 1, 3, 5 and 7, of which those in bars 3 and 5 or so are chosen.
+    t.add_clip(0, 2, 1, 67);
+    t.add_clip(0, 6, 1, 76);
+    let track = t.studio.track_at(0).unwrap();
+    let ids: Vec<_> = t
+        .studio
+        .song()
+        .track(track)
+        .unwrap()
+        .clips()
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(ids.len(), 4);
+    let (promise, told) = promise();
+    let place = folder.join("Some.wav");
+    t.studio
+        .write_dragged(&Held::Parts(vec![ids[0], ids[2]]), place.clone(), promise);
+    t.finish();
+    assert_eq!(*told.lock().unwrap(), [true]);
+    let expected = t.whole(t.only(0, &[0, 2, 4]), &folder.join("expected.wav"));
+    assert!(sound(&place) == expected);
+}
+
+#[test]
 fn a_cancelled_drag_out_leaves_no_file_and_says_so() {
     let folder = Folder::new();
     let mut t = two_tracks(&folder);

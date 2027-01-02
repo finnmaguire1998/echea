@@ -436,7 +436,7 @@ impl Song {
         self.main_volume_db
     }
 
-    /// The part that repeats while the song plays.
+    /// What exported files say about the song.
     pub fn details(&self) -> &Details {
         &self.details
     }
@@ -451,6 +451,7 @@ impl Song {
         own.unwrap_or(self.key)
     }
 
+    /// The part that repeats while the song plays.
     pub fn loop_range(&self) -> LoopRange {
         self.loop_range
     }

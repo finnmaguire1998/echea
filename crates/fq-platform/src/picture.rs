@@ -87,6 +87,11 @@ mod macos {
     }
 
     pub fn decode(file: &[u8], short: u32, long: u32) -> Option<Picture> {
+        // The export thread has no pool of its own.
+        objc2::rc::autoreleasepool(|_| read(file, short, long))
+    }
+
+    fn read(file: &[u8], short: u32, long: u32) -> Option<Picture> {
         let data = NSData::with_bytes(file);
         let image = NSImage::initWithData(NSImage::alloc(), &data)?;
         // SAFETY: These only ask about the image that was just read.
@@ -126,6 +131,10 @@ mod macos {
     }
 
     pub fn encode_jpeg(picture: &Picture) -> Option<Vec<u8>> {
+        objc2::rc::autoreleasepool(|_| write(picture))
+    }
+
+    fn write(picture: &Picture) -> Option<Vec<u8>> {
         let length = picture.width as usize * picture.height as usize * 4;
         if length == 0 || picture.rgba.len() != length {
             return None;

@@ -365,7 +365,11 @@ impl Files {
             );
             return None;
         };
-        if let Err(error) = keep_copy(&place, song, self.media().as_ref()) {
+        // A new song is another song, so its title and cover are its own.
+        let mut song = song.clone();
+        song.apply(Command::SetDetails(Box::default()))
+            .expect("a song can always have no details");
+        if let Err(error) = keep_copy(&place, &song, self.media().as_ref()) {
             self.tell("The starting song could not be kept", &error.to_string());
             return None;
         }

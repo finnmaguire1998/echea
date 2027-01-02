@@ -13,7 +13,6 @@ use super::{
 };
 
 const HINT: &str = "Arrows move the chosen notes.";
-/// The place of Export in "More", while its button does not fit.
 /// How far down the song's menu Export is, as the arrow keys skip what is faint.
 const EXPORT: usize = 7;
 
