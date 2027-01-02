@@ -55,7 +55,7 @@ fn line(places: &[f64], times: &[f64]) -> Option<(f64, f64)> {
         .zip(times)
         .map(|(p, t)| (p - x) * (t - y))
         .sum();
-    (over > 0.0).then(|| (both / over, y - both / over * x))
+    (over > 0.0).then_some((both / over, y - both / over * x))
 }
 
 /// The likeliest places of the notes on a grid, in sixteenths, each after the one before.
@@ -155,7 +155,7 @@ pub fn guess(starts_nanos: &[u64]) -> Option<f64> {
             && fit.score >= UNLIKELY
             && fit.spread <= SPREAD
             && fit.furthest <= FURTHEST;
-        sensible.then(|| (fit.score, tempo))
+        sensible.then_some((fit.score, tempo))
     });
     fits.max_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, tempo)| tempo)
@@ -170,7 +170,10 @@ mod tests {
 
     impl Noise {
         fn next(&mut self) -> f64 {
-            self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
             (self.0 >> 40) as f64 / f64::from(1 << 23) - 1.0
         }
     }

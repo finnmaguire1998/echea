@@ -1586,7 +1586,12 @@ impl Player {
 
     /// Silences the pattern from this place on, unless it is silent already.
     fn replace_from(&mut self, place: Option<Place>, rest: &mut Rest<'_>) {
+        // One that was played long before a count ended is not recorded, so it replaces nothing.
+        let early = self.pattern.as_ref().map_or(0, |pattern| {
+            pattern.ticks_per_quarter / SIXTEENTHS_PER_QUARTER
+        });
         if let Some(place) = place
+            && place.total >= -early
             && self.replaced_from.is_none()
         {
             self.replaced_from = Some(place.total.max(0));
@@ -3263,6 +3268,20 @@ mod tests {
         assert!(!recording.notes().iter().any(|(pitch, _, _)| *pitch == 38));
         recording.block(512);
         assert!(recording.notes().contains(&(38, 812, Some(822))));
+    }
+
+    #[test]
+    fn a_key_played_well_before_the_count_ends_leaves_the_song_to_be_heard() {
+        let mut recording = Recording::playing(pattern(&[note(38, 10, 10)], 1_000));
+        recording.controls.set_replacing(true).unwrap();
+        recording
+            .controls
+            .count_in(0, Sounding::default(), 960 * TICKS, None)
+            .unwrap();
+        recording.block(64);
+        recording.act(&[(1, start(60)), (1, LiveAction::End)]);
+        recording.block(1_024);
+        assert!(recording.notes().iter().any(|(pitch, _, _)| *pitch == 38));
     }
 
     #[test]

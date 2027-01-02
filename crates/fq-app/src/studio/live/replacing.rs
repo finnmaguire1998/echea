@@ -63,12 +63,14 @@ fn cut_short(song: &Song, track: TrackId, tick: i64, old: &Replacing) -> Vec<Com
     for (_, clip) in clips {
         let times = clip.times();
         for (id, heard) in clip.heard_notes() {
-            if !old.is_old(id) || !times.passes().any(|pass| {
-                let at = pass.at + (heard.start - pass.content.start);
-                pass.content.contains(&heard.start)
-                    && at < tick - SAME_TIME
-                    && at + heard.length > tick
-            }) {
+            if !old.is_old(id)
+                || !times.passes().any(|pass| {
+                    let at = pass.at + (heard.start - pass.content.start);
+                    pass.content.contains(&heard.start)
+                        && at < tick - SAME_TIME
+                        && at + heard.length > tick
+                })
+            {
                 continue;
             }
             let Some((_, note)) = clip.notes().find(|(other, _)| *other == id) else {
@@ -153,7 +155,7 @@ impl<O: Output> Studio<O> {
                 let mut commands = cut_short(song, passing.track, passing.tick, old);
                 // One that was meant to be where the new one is goes too.
                 let just = passing.tick - SAME_TIME..passing.tick;
-                commands.extend(self.old_removals(passing.track, &[just]));
+                commands.extend(self.old_removals(passing.track, std::slice::from_ref(&just)));
                 changed |= self.replace_with(passing.pass, &commands);
             }
             let total = total.unwrap_or_else(|| {
@@ -172,7 +174,7 @@ impl<O: Output> Studio<O> {
             let (places, tick) = passed(passing.tick, ticks, repeat);
             for range in places {
                 let round = repeat.on && range.end == repeat.start + repeat.length;
-                let commands = self.old_removals(passing.track, &[range]);
+                let commands = self.old_removals(passing.track, std::slice::from_ref(&range));
                 changed |= self.replace_with(passing.pass, &commands);
                 if round && passing.end.is_none() {
                     passing.pass.pass += 1;
@@ -199,7 +201,7 @@ impl<O: Output> Studio<O> {
     /// Takes out an old note that a new one is about to be added on top of. Otherwise the new
     /// one would be taken for the old one played again, and left out.
     pub(super) fn replace_same(&mut self, pass: Pass, note: &RecordedNote) {
-        let places = [note.start - SAME_TIME + 1..note.start + SAME_TIME];
+        let near = note.start - SAME_TIME + 1..note.start + SAME_TIME;
         let old = &self.live.replacing;
         if !old.is_on() {
             return;
@@ -208,7 +210,7 @@ impl<O: Output> Studio<O> {
             self.history.song(),
             note.track,
             |id, pitch| pitch == note.pitch && old.is_old(id),
-            &places,
+            std::slice::from_ref(&near),
         );
         self.replace_with(pass, &commands);
     }

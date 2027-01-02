@@ -158,3 +158,14 @@ fn the_choice_is_in_the_menu_beside_record_and_is_remembered() {
     let t = folder.start();
     assert!(t.studio.record_replaces);
 }
+
+#[test]
+fn the_menu_beside_record_chooses_what_happens_to_old_notes() {
+    let mut t = Test::new();
+    let lengths = crate::record_file::BARS.len();
+    let menu = t.studio.ids.record_menu;
+    t.choose(menu, lengths + 1);
+    assert!(t.studio.record_replaces);
+    t.choose(menu, lengths);
+    assert!(!t.studio.record_replaces);
+}

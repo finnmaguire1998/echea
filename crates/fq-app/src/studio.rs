@@ -92,10 +92,10 @@ mod go_to_tests;
 mod instrument;
 #[cfg(test)]
 mod interval_tests;
-mod kept;
-mod knobs;
 #[cfg(test)]
 mod keep_tempo_tests;
+mod kept;
+mod knobs;
 mod live;
 mod loop_edit;
 #[cfg(any(target_os = "macos", test))]
@@ -111,9 +111,9 @@ mod packs;
 mod pads;
 mod panel;
 mod popping;
-mod reshaping;
 #[cfg(test)]
 mod replace_tests;
+mod reshaping;
 mod rubbing;
 mod shortcuts;
 #[cfg(test)]
