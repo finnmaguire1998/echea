@@ -88,6 +88,9 @@ pub(super) struct Context {
     pub clicked: Option<Subject>,
     /// What the open menu is about, and what its items do.
     open: Option<(Subject, Vec<Does>)>,
+    /// The dial or slider that was right-clicked, if the open menu is also about what it is
+    /// part of.
+    knob: Option<Subject>,
     /// The menu gets the keyboard once it has been laid out.
     to_menu: bool,
     /// The menu of a sound was opened by key, so the keyboard goes back to the list.
@@ -207,12 +210,12 @@ impl<O: Output> Studio<O> {
         if self.tree.is_dragging() {
             return false;
         }
+        let mut knob = self.clicked_knob(point);
         let subject = self
             .context
             .clicked
             .take()
             .or_else(|| self.clicked_note())
-            .or_else(|| self.clicked_knob(point))
             .or_else(|| {
                 self.instruments
                     .take_pointed(&mut self.tree)
@@ -220,11 +223,20 @@ impl<O: Output> Studio<O> {
             })
             .or_else(|| self.clicked_effect(point, used))
             .or_else(|| self.clicked_track(point, used));
-        let Some(subject) = subject else {
+        let Some(subject) = subject.or_else(|| knob.take()) else {
             return false;
         };
         self.choose_for_context(&subject, text);
-        let (items, does) = self.context_items(&subject);
+        let (mut items, mut does) = self.context_items(&subject);
+        if let Some(knob) = &knob {
+            // A volume or a pan is that of its track, which the knob then follows.
+            self.choose_for_context(knob, text);
+            let (mut more, what) = self.context_items(knob);
+            more[0] = more[0].clone().line_above();
+            items.extend(more);
+            does.extend(what);
+        }
+        self.context.knob = knob;
         if let Some(shell) = self.tree.get_mut::<Shell>(self.tree.root()) {
             shell.context_at = point;
         }
@@ -461,6 +473,11 @@ impl<O: Output> Studio<O> {
             // Something else may have taken the keyboard, which keeps it.
             _ if self.tree.focused().is_some_and(|id| id != self.ids.context) => return,
             _ => None,
+        };
+        let knob = self.context.knob.take();
+        let subject = match chosen {
+            Some(Does::ConnectKnob | Does::DisconnectKnob) => knob.unwrap_or(subject),
+            _ => subject,
         };
         if let Subject::Knob { widget, .. } = subject {
             self.focus(widget, text);

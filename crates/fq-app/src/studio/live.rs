@@ -536,10 +536,10 @@ impl<O: Output> Studio<O> {
         }
     }
 
-    /// Adds finished notes and movements to the song, unless something is being dragged. Returns
-    /// whether the song changed.
+    /// Adds finished notes and movements to the song, unless something is being dragged or a
+    /// knob is turning, whose step to undo they would split. Returns whether the song changed.
     fn add_finished(&mut self) -> bool {
-        if self.live.finished.is_empty() || self.is_dragging() {
+        if self.live.finished.is_empty() || self.is_dragging() || self.is_knob_turning() {
             return false;
         }
         let mut changed = false;

@@ -261,6 +261,13 @@ impl<O: Output> Studio<O> {
         changed
     }
 
+    /// Whether a knob is partway through a turn that changes the song.
+    pub(super) fn is_knob_turning(&self) -> bool {
+        let now = self.playing_time();
+        let turning = self.from_keyboard.turning;
+        turning.is_some_and(|turning| now.duration_since(turning.at) < TURN_GAP)
+    }
+
     fn follow_knob(&mut self, turned: Turned) -> bool {
         if let Some(target) = self.from_keyboard.waiting.take() {
             self.from_keyboard.links.connect(turned, target);
@@ -268,14 +275,14 @@ impl<O: Output> Studio<O> {
             self.note_message = Some("The knob is connected.".into());
             return true;
         }
-        // Nothing moves under a drag, or in a song that may be about to close.
-        if self.pressed || self.files.is_asking() {
-            return false;
-        }
         let Some(target) = self.from_keyboard.links.target(turned.knob).cloned() else {
             return false;
         };
-        let Some(widget) = self.knob_control(&target) else {
+        // Nothing moves under a drag, or in a song that may be about to close.
+        let busy = self.pressed || self.files.is_asking();
+        let widget = (!busy).then(|| self.knob_control(&target)).flatten();
+        let Some(widget) = widget else {
+            self.from_keyboard.links.ignored(turned);
             return false;
         };
         let Some(turn) = self.tree.turn(widget) else {
