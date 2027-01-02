@@ -3,7 +3,7 @@
 use fq_model::{DeviceId, Effect};
 
 use super::*;
-use crate::effect_row::{Choice, Request as Asked, names, place_of};
+use crate::effect_row::{Choice, ON_NOTES, Request as Asked, names, on_notes, place_of, standing};
 
 impl<O: Output> Studio<O> {
     /// The effects whose cards show, those of the chosen pad or of the whole track.
@@ -21,11 +21,22 @@ impl<O: Output> Studio<O> {
         self.row().iter().map(|(id, _)| *id).collect()
     }
 
-    /// Whether the song has room for an effect like this one.
+    /// Where the effect is that changes the notes, if there is one.
+    pub(super) fn effect_on_notes(&self) -> Option<usize> {
+        on_notes(&self.row())
+    }
+
+    /// Where an effect is among those that it can change places with, and how many those are.
+    pub(super) fn standing(&self, place: usize) -> (usize, usize) {
+        standing(&self.row(), place)
+    }
+
+    /// Whether the song has room for an effect like this one. A track has one that changes the
+    /// notes.
     pub(super) fn room_for_another(&self, id: DeviceId) -> bool {
         let effect = self.song().effect(id);
         let kind = effect.map(Effect::kind).unwrap_or_default();
-        self.room_for(kind)
+        kind != ON_NOTES.1 && self.effect_ids().len() < Track::MOST_EFFECTS && self.room_for(kind)
     }
 
     /// Whether the song has room for an effect of this type.
@@ -62,6 +73,16 @@ impl<O: Output> Studio<O> {
         match asked {
             Asked::ShowInstrument => self.show_device(None),
             Asked::Show(place) => self.show_device(self.effect_at(place)),
+            Asked::Add(kind) if kind == ON_NOTES.1 => {
+                if let Some(place) = self.effect_on_notes() {
+                    self.show_device(self.effect_at(place));
+                } else if self.sound_panel.is_synth() {
+                    let id = self.song().new_device_id();
+                    let effect = Box::new(Effect::new(kind));
+                    let add = Command::AddEffect(self.sound_panel.row_chain(), id, 0, effect);
+                    self.change_row(add, Some(id));
+                }
+            }
             Asked::Add(kind) => {
                 let id = self.song().new_device_id();
                 let effect = Box::new(Effect::new(kind));
@@ -121,6 +142,14 @@ impl<O: Output> Studio<O> {
                         }
                     }
                     Choice::Earlier | Choice::Later => {
+                        let (among, count) = self.standing(place);
+                        let can = match choice {
+                            Choice::Earlier => among > 0,
+                            _ => among + 1 < count,
+                        };
+                        if !can {
+                            return;
+                        }
                         let to = if choice == Choice::Earlier {
                             place.saturating_sub(1)
                         } else {
@@ -131,7 +160,9 @@ impl<O: Output> Studio<O> {
                         }
                     }
                     Choice::Remove => {
-                        let before = place.checked_sub(1);
+                        // The effect on notes is before the instrument.
+                        let (among, _) = self.standing(place);
+                        let before = place.checked_sub(1).filter(|_| among > 0);
                         let device = before.and_then(|place| self.effect_at(place));
                         self.change_row(Command::RemoveEffect(id), device);
                         next = Some(self.sound_panel.name(before));
