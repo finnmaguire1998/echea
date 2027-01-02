@@ -552,8 +552,7 @@ impl<O: Output> Studio<O> {
                     let rubs = match played {
                         Played::Note { note, place } => self.live.rub.played(track, note, place),
                         Played::Stopped { place } => {
-                            self.replace_passed(Some(place.total), true);
-                            self.live.replacing.interrupt();
+                            self.replacing_stopped_at(place.total);
                             self.rubbing_stopped_at(place.total);
                             false
                         }

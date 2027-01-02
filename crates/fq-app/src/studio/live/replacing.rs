@@ -51,9 +51,12 @@ impl Replacing {
         *self = Self::default();
     }
 
-    /// The song stopped or jumped, so the next note starts again.
+    /// The song stopped or jumped, so the next note starts again. A recording that has
+    /// stopped already keeps what it still has to remove.
     pub(super) fn interrupt(&mut self) {
-        self.tracks.clear();
+        if !self.ending {
+            self.tracks.clear();
+        }
     }
 
     fn is_old(&self, id: NoteId) -> bool {
@@ -142,6 +145,15 @@ impl<O: Output> Studio<O> {
             end,
             fresh: true,
         });
+    }
+
+    /// The song stopped at this place since Play. Nothing changes for a recording that stopped
+    /// before it did.
+    pub(super) fn replacing_stopped_at(&mut self, total: i64) {
+        if !self.live.replacing.ending {
+            self.replace_passed(Some(total), true);
+            self.live.replacing.interrupt();
+        }
     }
 
     /// Takes out the old notes that the playhead has passed, up to `total` ticks since Play,
