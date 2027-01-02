@@ -93,6 +93,22 @@ impl Test {
 }
 
 #[test]
+fn export_anyway_still_exports_the_chosen_part() {
+    let folder = Folder::new();
+    let mut t = start(&folder);
+    t.studio.change_info(0, |info| info.muted = true);
+    t.studio.refresh();
+    t.choose_part(THE_LOOP);
+    t.export();
+    let [export, ..] = t.studio.check_window.buttons();
+    t.click_on(export);
+    let Some(Request::ChoosePlace { name, .. }) = t.studio.next_request() else {
+        panic!("it asks where to save");
+    };
+    assert_eq!(name, "Untitled bars 1 to 2.wav");
+}
+
+#[test]
 fn the_loop_is_exported_exactly_and_rings_out_when_ticked() {
     let folder = Folder::new();
     let mut t = start(&folder);

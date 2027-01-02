@@ -21,6 +21,10 @@ impl<O: Output> Studio<O> {
             _ => return false,
         };
         let changed = std::mem::replace(&mut self.option_held, modifiers.word) != modifiers.word;
+        if changed && self.mixer_drag.is_some() {
+            self.say_where(text);
+            return true;
+        }
         match &self.effect_drag {
             Some(held) if changed => {
                 let (effect, to, place) = (held.effect, held.to, held.place);

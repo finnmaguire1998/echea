@@ -20,6 +20,7 @@ The first version. It runs on macOS.
 - The Mac stays awake while exporting, recording or downloading a sound pack.
 - Give a song a title, artist, album, year and cover picture, which exported files carry.
 - Drag a part or a whole track out of the app as a sound file, or export one from its menu.
+- Before an export, see a short list of what may be wrong, such as a forgotten solo or a muted track.
 - Start new songs from your own starting song.
 - Drop in MIDI files, and save a clip or a whole song as one.
 - See every sound that a song uses, where it came from and its licence, and copy the list.
@@ -36,6 +37,7 @@ The first version. It runs on macOS.
 - Use the tempo, key and loop points that are stored in sound files, and move a loop to the song's key.
 - Echo, filter, tone, reverb and utility effects.
 - Crush and Drive effects, for crunch and grit.
+- A limiter makes a sound louder while no peak passes a ceiling, and shows what it holds back.
 - Cloud, Halo and Smear effects, for texture: tiny pieces, a climbing reverb and a soft wash.
 - An equaliser that you draw on a picture, with a button to hear only one part.
 - Soften S, which calms sharp S and T sounds in a voice.
@@ -67,6 +69,7 @@ The first version. It runs on macOS.
 - Move or copy a drum pad to a track of its own.
 - Move, swap and colour drum pads from the keyboard.
 - A mixer with volume, pan, mute, solo and level meters.
+- See each track's effects in the Mixer, and switch, move and add them there.
 - Go to a bar or a time by typing it, and see minutes and seconds beside the bars.
 - Record a set number of bars, which then loop.
 - Rub out notes while the loop plays, by holding their key or pad.

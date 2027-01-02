@@ -61,7 +61,10 @@ impl<O: Output> Studio<O> {
     /// Whether a box that takes the keyboard covers everything.
     pub(super) fn is_box_open(&mut self) -> bool {
         let shell = self.shell();
-        shell.is_feedback_open() || shell.is_details_open() || shell.is_sounds_open()
+        shell.is_feedback_open()
+            || shell.is_details_open()
+            || shell.is_sounds_open()
+            || shell.is_check_open()
     }
 
     fn feedback_box(&mut self) -> &mut FeedbackBox {

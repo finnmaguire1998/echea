@@ -282,7 +282,7 @@ fn an_export_is_the_same_with_and_without_solo() {
     t.finish();
     // Only the new, empty track would be heard.
     t.studio.toggle_solo(1);
-    t.export();
+    t.export_anyway();
     t.export_to(folder.join("Solo.wav"));
     t.finish();
     let read = |name| std::fs::read(folder.join(name)).unwrap();
@@ -315,7 +315,8 @@ fn tab_goes_through_the_chosen_strip_and_then_main() {
     let mut t = Test::mixing();
     let strip = t.strip(1);
     let main = t.studio.mixer.main();
-    for id in [strip.pan, strip.mute, strip.solo, strip.fader, main.fader] {
+    let [add, pan, mute] = [strip.effects.add, strip.pan, strip.mute];
+    for id in [add, pan, mute, strip.solo, strip.fader, main.fader] {
         t.key(Key::Tab);
         assert_eq!(t.focused(), Some(id));
     }
@@ -332,7 +333,7 @@ fn the_keys_choose_tracks_and_change_the_controls() {
     t.key(Key::Left);
     t.key(Key::Left);
     assert_eq!(t.chosen_track(), 0);
-    for _ in 0..4 {
+    for _ in 0..5 {
         t.key(Key::Tab);
     }
     assert_eq!(t.focused(), Some(t.strip(0).fader));
