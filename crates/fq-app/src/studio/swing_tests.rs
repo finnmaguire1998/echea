@@ -309,8 +309,13 @@ fn swing_never_starts_the_song_past_its_loop() {
 /// Plays a few notes between the steps, over a loop that plays, and adds them to the song.
 /// Returns where they are heard after that.
 fn played(choice: Choice, records: bool) -> Vec<(i64, i64)> {
+    played_after(|t| t.choose_swing(choice), records)
+}
+
+/// As [`played`], with the swing chosen this way.
+fn played_after(swing: impl FnOnce(&mut Test), records: bool) -> Vec<(i64, i64)> {
     let mut t = Test::with_keys();
-    t.choose_swing(choice);
+    swing(&mut t);
     t.key(Key::Space);
     if records {
         t.shortcut('r');
@@ -348,6 +353,36 @@ fn what_is_recorded_or_kept_is_heard_back_where_it_was_played() {
             }
         }
     }
+}
+
+#[test]
+fn what_is_recorded_or_kept_on_a_track_with_its_own_swing_is_heard_where_it_was_played() {
+    let own = |t: &mut Test| {
+        let id = t.studio.tracks.chosen;
+        t.studio.choose_track_swing(id, Some(TRIPLET.swing()));
+    };
+    for records in [true, false] {
+        let straight = played(Choice::Straight, records);
+        let heard = played_after(own, records);
+        assert_eq!(heard.len(), 4);
+        for (new, old) in heard.iter().zip(&straight) {
+            let away = (new.0 - old.0).abs().max((new.1 - old.1).abs());
+            assert!(away <= 2, "{records}: {new:?} for {old:?}");
+        }
+    }
+}
+
+#[test]
+fn a_tracks_swing_changes_what_is_heard_while_the_song_plays() {
+    let mut t = Test::with_keys();
+    t.click(60, 5);
+    let id = t.studio.tracks.chosen;
+    t.key(Key::Space);
+    t.studio.choose_track_swing(id, Some(TRIPLET.swing()));
+    assert!(t.studio.sound.is_playing());
+    let written = 5 * TICKS_PER_SIXTEENTH;
+    let heard = track_notes(t.studio.song(), id);
+    assert_eq!(heard[0].start, TRIPLET.swing().heard(written));
 }
 
 #[test]
@@ -590,7 +625,7 @@ fn the_row_menu_and_find_reach_the_swings_and_a_duplicate_copies_it() {
 }
 
 #[test]
-fn what_is_played_on_a_swung_track_is_heard_where_it_was_played() {
+fn playing_starts_where_a_swung_track_is_heard() {
     let mut t = Test::new();
     t.open_track_swings(0);
     t.choose_context("1/16 triplet");
@@ -607,4 +642,32 @@ fn what_is_played_on_a_swung_track_is_heard_where_it_was_played() {
     // It is the only track, so playing from there starts where its note is heard.
     let written = 5 * fq_time::TICKS_PER_SIXTEENTH;
     assert_eq!(t.studio.heard_from(written), swing.heard(written));
+}
+
+#[test]
+fn help_on_the_name_of_a_swung_track_says_its_swing() {
+    let mut t = Test::new();
+    t.open_track_swings(0);
+    t.choose_context("1/16 triplet");
+    let [name, ..] = t.studio.tracks.list.controls(0);
+    t.move_to(t.middle(name));
+    t.rest();
+    let help = t.help().expect("it has something to say");
+    assert!(
+        help.ends_with("Swing of this track: 1/16 triplet"),
+        "{help}"
+    );
+}
+
+#[test]
+fn a_tracks_swing_can_be_chosen_from_find_in_the_smallest_window() {
+    let mut t = Test::new();
+    t.resize(super::action_tests::SMALLEST);
+    // There is no list of tracks at this size, so this goes by Find.
+    let swing = ActionId::Track(crate::track_list::Choice::Swing);
+    t.studio.run(swing, false, &mut t.text);
+    t.studio.refresh();
+    t.studio.layout(t.size, &mut t.text);
+    t.choose_context("1/16 triplet");
+    assert_eq!(t.own_swing(0), Some(TRIPLET.swing()));
 }

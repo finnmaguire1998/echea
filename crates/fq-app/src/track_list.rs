@@ -866,10 +866,10 @@ pub enum TrackPointed {
     Below,
 }
 
-/// One for each of [`CHOICES`]. Those that cannot be used now are faint.
 /// Where [`Choice::Swing`] is in a row's menu.
 const SWING_ITEM: usize = 5;
 
+/// One for each of [`CHOICES`]. Those that cannot be used now are faint.
 fn menu_items(place: usize, count: usize, can_copy: bool) -> Vec<MenuItem> {
     let items = CHOICES.map(|choice| {
         let name = match choice {
