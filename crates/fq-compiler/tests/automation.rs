@@ -399,3 +399,65 @@ fn a_stopped_song_has_the_values_of_the_place_to_play_from() {
     assert!(loud > 0.01 && (loud / quiet - 100.0).abs() < 5.0);
     assert!((note(0) - loud).abs() < 0.05 * loud);
 }
+
+/// A song whose reverb is held by a line from the second quarter note to the fifth.
+fn with_a_held_tail() -> (Song, TrackId) {
+    let (mut song, track) = song(synth::ID);
+    let reverb = add_effect(&mut song, Chain::Track(track), reverb::ID);
+    let hold = Target::device(reverb, ControlId(reverb::HOLD.0));
+    let at = |quarter| quarter * TICKS_PER_QUARTER;
+    draw(
+        &mut song,
+        hold,
+        &[
+            Point::new(0, 0.0),
+            Point::new(at(1), 1.0),
+            Point::new(at(5), 0.0),
+        ],
+    );
+    song.apply(Command::SetControl(
+        reverb,
+        ControlId(reverb::AMOUNT.0),
+        Some(100.0),
+    ))
+    .unwrap();
+    (song, track)
+}
+
+#[test]
+fn a_tail_can_be_held_by_a_line() {
+    let (song, _) = with_a_held_tail();
+    let out = render(&song, 256, 5 * QUARTER).0;
+    // The notes go on, but nothing new comes in, so each quarter sounds as loud as the last.
+    let levels: Vec<f32> = (2..5)
+        .map(|quarter| {
+            let part = &out[quarter * QUARTER..(quarter + 1) * QUARTER];
+            part.iter().map(|sample| sample * sample).sum::<f32>()
+        })
+        .collect();
+    assert!(levels[0] > 0.01, "{levels:?}");
+    assert!((levels[2] / levels[0] - 1.0).abs() < 0.3, "{levels:?}");
+}
+
+/// Otherwise it would sound for ever, with nothing left to turn off.
+#[test]
+fn a_held_tail_ends_with_its_track() {
+    let (mut song, track) = with_a_held_tail();
+    let mut playback = playback(RATE, 256, make);
+    playback.band.play_from(0);
+    settle(&mut playback, &song);
+    step(&mut playback, 3 * QUARTER);
+    playback.band.stop();
+    playback.band.update(&song, &Sounds::default()).unwrap();
+    assert!(loudest(&step(&mut playback, QUARTER)) > 0.001, "it is held");
+    let other = song.new_track_id();
+    let new = Track::new(song.new_track_info(), song.new_device_id());
+    song.apply(Command::AddTrack(other, 1, Box::new(new)))
+        .unwrap();
+    song.apply(Command::RemoveTrack(track)).unwrap();
+    for _ in 0..40 {
+        playback.band.update(&song, &Sounds::default()).unwrap();
+        step(&mut playback, QUARTER / 10);
+    }
+    assert!(loudest(&step(&mut playback, QUARTER)) < 1e-4);
+}

@@ -10,12 +10,13 @@ use common::{
     RATE, RATES, Random, Sound, check_safety, db, noise, prepare, run, set, sine, size_of,
 };
 use fq_devices::reverb::{
-    AMOUNT, BASS_IN_MIDDLE, ID, LENGTH, MAKE_WAY, RETURN, Reverb, SIZE, TONE, WAIT, WAIT_AS, WIDTH,
+    AMOUNT, BASS_IN_MIDDLE, HOLD, ID, LENGTH, MAKE_WAY, RETURN, Reverb, SIZE, TONE, WAIT, WAIT_AS,
+    WIDTH,
 };
 use fq_dsp::filter::{Filter, FilterMode};
 use fq_engine::device::{
     Curve, Device, DeviceKind, EventBuffer, ParameterId, ParameterKind, ProcessContext, Tail,
-    Transport,
+    TimedEvent, Transport,
 };
 use fq_engine::plan::{Stereo, StereoMut};
 
@@ -128,6 +129,7 @@ fn the_controls_are_permanent() {
         (WAIT_AS, "Wait as", [0.0, 4.0], 0.0, None),
         (WIDTH, "Width", [0.0, 100.0], 100.0, percent()),
         (BASS_IN_MIDDLE, "Bass in middle", [0.0, 1.0], 1.0, None),
+        (HOLD, "Hold the tail", [0.0, 1.0], 0.0, None),
         (AMOUNT, "Amount", [0.0, 100.0], 20.0, percent()),
         (MAKE_WAY, "Make way", [0.0, 24.0], 0.0, unit("dB", even)),
         (
@@ -138,7 +140,7 @@ fn the_controls_are_permanent() {
             unit("ms", by_ratio),
         ),
     ];
-    let ids = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    let ids = [1, 2, 3, 4, 5, 6, 7, 11, 8, 9, 10];
     assert_eq!(expected.each_ref().map(|c| c.0.0), ids);
     let expected =
         expected.map(|(id, name, ends, first, unit)| (id, name.into(), ends, first, unit));
@@ -579,4 +581,83 @@ fn the_tail_is_honest() {
 fn it_is_safe() {
     // It falls by 200 dB in 40 seconds, even at the longest.
     check_safety(|| Box::new(Reverb::new()), 4.0);
+}
+
+/// A second of noise, and then silence. The tail is held half a second after the noise, and let
+/// go `seconds` later.
+fn held_for(seconds: usize, more: &[TimedEvent]) -> Sound {
+    let rate = RATE as usize;
+    let mut sound = (noise(rate, 1), noise(rate, 2));
+    for side in [&mut sound.0, &mut sound.1] {
+        side.resize((seconds + 6) * rate, 0.0);
+    }
+    let mut device = Reverb::with_values(&[ONLY_ROOM]);
+    prepare(&mut device, RATE, 256);
+    let on = rate * 3 / 2;
+    let mut events = vec![set(on, HOLD, 1.0), set(on + seconds * rate, HOLD, 0.0)];
+    events.extend(more);
+    events.sort_by_key(|event| event.frame);
+    run(&mut device, &sound, &events, &[256])
+}
+
+fn second_of(sound: &[f32], from: f64) -> &[f32] {
+    &sound[(from * RATE) as usize..][..RATE as usize]
+}
+
+#[test]
+fn a_held_tail_neither_fades_nor_grows_and_then_fades_as_before() {
+    let out = held_for(60, &[]).0;
+    let first = energy(second_of(&out, 1.7));
+    assert!(first > 1e-4, "there is something to hold: {first}");
+    for from in [5.0, 20.0, 40.0, 60.0] {
+        let change = 10.0 * (energy(second_of(&out, from)) / first).log10();
+        assert!(change.abs() < 1.0, "{change} dB after {from} s");
+    }
+    let treble = |from| {
+        let mut filter = Filter::new(RATE as f32);
+        filter.set_mode(FilterMode::HighPass);
+        filter.set(4_000.0, 0.707);
+        let part: Vec<f32> = second_of(&out, from)
+            .iter()
+            .map(|s| filter.process(*s))
+            .collect();
+        energy(&part)
+    };
+    let change = 10.0 * (treble(60.0) / treble(3.0)).log10();
+    assert!(change.abs() < 1.0, "the treble changes by {change} dB");
+    // Its length is 1.2 seconds, so this is long after.
+    let left = 10.0 * (energy(second_of(&out, 64.5)) / first).log10();
+    assert!(left < -60.0, "{left} dB is left");
+}
+
+#[test]
+fn a_held_tail_takes_in_nothing_new_and_other_controls_leave_it_alone() {
+    let rate = RATE as usize;
+    let out = |new: f32| {
+        let mut left = noise(6 * rate, 1);
+        left[2 * rate..]
+            .iter_mut()
+            .for_each(|sample| *sample *= new);
+        let mut device = Reverb::with_values(&[ONLY_ROOM, (HOLD, 0.0), (WAIT, 0.0)]);
+        prepare(&mut device, RATE, 256);
+        let events = [set(rate, HOLD, 1.0)];
+        run(&mut device, &(left.clone(), left), &events, &[256]).0
+    };
+    assert!(same_bits(&out(0.0)[2 * rate..], &out(1.0)[2 * rate..]));
+
+    let plain = held_for(8, &[]).0;
+    let changes = [(SIZE, 100.0), (LENGTH, 12.0), (TONE, 500.0)];
+    let changes = changes.map(|(id, value)| set(4 * rate, id, value));
+    let changed = held_for(8, &changes).0;
+    let change = 10.0 * (energy(second_of(&changed, 7.0)) / energy(second_of(&plain, 7.0))).log10();
+    assert!(change.abs() < 0.5, "{change} dB");
+}
+
+#[test]
+fn a_held_tail_has_no_end() {
+    let mut device = Reverb::with_values(&[ONLY_ROOM, (HOLD, 1.0)]);
+    prepare(&mut device, RATE, 256);
+    assert_eq!(device.tail(), Tail::Infinite);
+    run(&mut device, &click(500, 0), &[set(100, HOLD, 0.0)], &[256]);
+    assert!(matches!(device.tail(), Tail::Samples(_)));
 }

@@ -33,8 +33,9 @@ pub const BASS_IN_MIDDLE: ParameterId = ParameterId(7);
 pub const AMOUNT: ParameterId = ParameterId(8);
 pub const MAKE_WAY: ParameterId = ParameterId(9);
 pub const RETURN: ParameterId = ParameterId(10);
+pub const HOLD: ParameterId = ParameterId(11);
 
-const CONTROLS: usize = 10;
+const CONTROLS: usize = 11;
 const LONGEST_WAIT_MS: f32 = 200.0;
 /// How many beats each choice of Wait as lasts, after the first.
 const BEATS: [f64; 4] = [0.0625, 0.125, 0.25, 0.5];
@@ -61,6 +62,9 @@ const DRIFT_MS: f64 = 0.35;
 const FADE_SECONDS: f64 = 0.03;
 /// How many samples pass before whatever moves slowly is worked out again.
 const EVERY: usize = 16;
+/// How fast a drift comes to rest on a whole sample when the tail is held, in [`PARTS`] for each
+/// sample. Any faster could be heard as a bend.
+const SETTLE: i64 = PARTS / 64;
 /// How finely the drift is counted: in parts of a sample.
 const PARTS: i64 = 1 << 16;
 /// Makes the room about as loud as the sound at 50% Amount.
@@ -161,7 +165,7 @@ impl Device for Reverb {
     }
 
     fn tail(&self) -> Tail {
-        Tail::Samples(self.sound.as_ref().map_or(0, Sound::tail))
+        self.sound.as_ref().map_or(Tail::Samples(0), Sound::tail)
     }
 
     /// How far Make way turns the room down.
@@ -190,6 +194,8 @@ struct Settings {
     /// In dB and in milliseconds.
     make_way: f32,
     return_ms: f32,
+    /// The room neither fades nor hears anything new.
+    hold: bool,
 }
 
 impl Settings {
@@ -202,6 +208,7 @@ impl Settings {
             wait_as,
             width,
             bass,
+            hold,
             amount,
             make_way,
             return_ms,
@@ -223,6 +230,7 @@ impl Settings {
             bass,
             make_way,
             return_ms,
+            hold: hold >= 0.5,
         }
     }
 
@@ -273,6 +281,9 @@ pub(crate) fn next_prime(from: usize) -> usize {
 struct Sound {
     rate: f64,
     settings: Settings,
+    /// How loud the room is. It stays the same while the tail is held, because neither Size nor
+    /// Length changes the sound then.
+    loud: f32,
     waiting: Memory,
     wait: Distance,
     spread: [[Spread; 4]; 2],
@@ -300,6 +311,7 @@ impl Sound {
         Self {
             rate,
             settings,
+            loud: 0.0,
             waiting: Memory::new((longest_wait * rate).round() as usize + 1),
             wait: Distance::new((FADE_SECONDS * rate).round() as usize),
             spread: SPREAD_MS.map(|side| side.map(|ms| Spread::new(ms, rate))),
@@ -347,7 +359,10 @@ impl Sound {
 
     fn controls(&mut self) -> [(&mut Smoother, f32); 5] {
         let settings = self.settings;
-        let loudness = settings.loudness(self.room.average_ms);
+        if !settings.hold || self.loud == 0.0 {
+            self.loud = settings.loudness(self.room.average_ms);
+        }
+        let loudness = self.loud;
         [
             (&mut self.loudness, loudness),
             (&mut self.dry, settings.dry),
@@ -370,6 +385,7 @@ impl Sound {
         self.room.forget();
         self.way.reset();
         self.filter.reset();
+        self.loud = 0.0;
         self.fresh = true;
     }
 
@@ -416,9 +432,12 @@ impl Sound {
     }
 
     /// Until the room is 60 dB quieter.
-    fn tail(&self) -> u64 {
+    fn tail(&self) -> Tail {
         if self.settings.wet == 0.0 && (self.fresh || !self.wet.is_moving()) {
-            return 0;
+            return Tail::Samples(0);
+        }
+        if self.settings.hold {
+            return Tail::Infinite;
         }
         let (wait, length) = if self.fresh {
             (self.wait_samples(), self.settings.length)
@@ -427,7 +446,7 @@ impl Sound {
             (self.wait.longest(), length)
         };
         let seconds = length.exp2() + SPREAD_SECONDS;
-        wait as u64 + (f64::from(seconds) * self.rate).ceil() as u64
+        Tail::Samples(wait as u64 + (f64::from(seconds) * self.rate).ceil() as u64)
     }
 }
 
@@ -560,6 +579,16 @@ pub(crate) fn kept_for(gain: f32, turn: f64) -> f32 {
     p.clamp(0.0, 0.9999) as f32
 }
 
+impl Shape {
+    /// Takes away this much of the fade and of the filters.
+    fn hold(&mut self, held: f32) {
+        for (gain, kept) in self.gains.iter_mut().zip(&mut self.kept) {
+            *gain += (1.0 - *gain) * held;
+            *kept *= 1.0 - held;
+        }
+    }
+}
+
 struct Room {
     rate: f64,
     /// How long each line is before Size, and on average.
@@ -577,6 +606,13 @@ struct Room {
     /// In octaves above 1 second and 1 Hz.
     length: Smoother,
     tone: Smoother,
+    /// How far the tail is held, from 0 to 1, and how far it will be.
+    hold: Smoother,
+    held: f32,
+    wants_hold: bool,
+    /// How much of a new sound comes in, and how that changes with each sample.
+    open: f32,
+    open_step: f32,
     /// The longest since `length` last arrived.
     longest_length: f32,
     filtered: [f32; LINES],
@@ -615,6 +651,11 @@ impl Room {
             wanted_size: 1.0,
             length: glide(),
             tone: glide(),
+            hold: glide(),
+            held: 0.0,
+            wants_hold: false,
+            open: 1.0,
+            open_step: 0.0,
             longest_length: 0.0,
             filtered: [0.0; LINES],
             drift: [0; LINES],
@@ -628,6 +669,8 @@ impl Room {
         self.wanted_size = settings.size;
         self.length.set_target(settings.length);
         self.tone.set_target(settings.tone);
+        self.hold.set_target(f32::from(settings.hold));
+        self.wants_hold = settings.hold;
         self.longest_length = self.longest_length.max(settings.length);
     }
 
@@ -638,6 +681,10 @@ impl Room {
         self.faded = self.fade_length;
         self.length.jump(settings.length);
         self.tone.jump(settings.tone);
+        self.held = f32::from(settings.hold);
+        self.hold.jump(self.held);
+        (self.open, self.open_step) = (1.0 - self.held, 0.0);
+        self.wants_hold = settings.hold;
         self.longest_length = settings.length;
         self.set_fade(settings.length, settings.tone);
         self.turns = std::array::from_fn(|line| (line as f64 * 0.169).fract());
@@ -665,25 +712,50 @@ impl Room {
         }
         let turn = (f64::from(tone.exp2()) / self.rate).min(0.49);
         self.shape.set_filters((TAU * turn).cos());
+        if self.held > 0.0 {
+            // Held all the way, whatever goes round comes back as it was.
+            self.shape.hold(self.held);
+            self.before.hold(self.held);
+        }
     }
 
     /// Works out whatever moves slowly, for the next [`EVERY`] samples.
     fn advance(&mut self) {
         // One fade always finishes before the next one starts.
-        let new_size = self.faded >= self.fade_length && self.size != self.wanted_size;
+        // Exact after each glide, so that nothing adds up.
+        self.open = 1.0 - self.held;
+        self.open_step = 0.0;
+        // The sound in a held room would not survive a new size, so that waits.
+        let holds = self.wants_hold || self.hold.is_moving();
+        let new_size = self.faded >= self.fade_length && self.size != self.wanted_size && !holds;
         if new_size {
             self.size = self.wanted_size;
             self.before = self.shape;
             self.shape.lengths = line_samples(&self.line_ms, self.size, self.rate);
             self.faded = 0;
         }
-        if new_size || self.length.is_moving() || self.tone.is_moving() {
+        if new_size || self.length.is_moving() || self.tone.is_moving() || self.hold.is_moving() {
             let later = |control: &mut Smoother| (0..EVERY).fold(0.0, |_, _| control.next_sample());
             let (length, tone) = (later(&mut self.length), later(&mut self.tone));
+            self.held = later(&mut self.hold);
+            self.open_step = (1.0 - self.held - self.open) / EVERY as f32;
             self.set_fade(length, tone);
             if !self.length.is_moving() {
                 self.longest_length = length;
             }
+        }
+        if self.wants_hold {
+            // Between two samples a little of the treble is lost each time round, so each line
+            // comes to rest on one.
+            for (drift, step) in self.drift.iter_mut().zip(&mut self.drift_step) {
+                let rest = (*drift + PARTS / 2) / PARTS * PARTS - *drift;
+                *step = (rest / EVERY as i64).clamp(-SETTLE, SETTLE);
+                if *step == 0 {
+                    // Less than a thousandth of a sample.
+                    *drift += rest;
+                }
+            }
+            return;
         }
         for line in 0..LINES {
             // Each has its own speed, from 0.31 to 0.83 turns a second.
@@ -691,7 +763,8 @@ impl Room {
             // `line` is below the length of these arrays.
             let turns = (self.turns[line] + speed * EVERY as f64 / self.rate).fract();
             self.turns[line] = turns;
-            self.drift_step[line] = (self.drift_at(turns) - self.drift[line]) / EVERY as i64;
+            let step = (self.drift_at(turns) - self.drift[line]) / EVERY as i64;
+            self.drift_step[line] = step.clamp(-SETTLE, SETTLE);
         }
     }
 
@@ -718,6 +791,8 @@ impl Room {
             *drift += step;
         }
 
+        self.open += self.open_step;
+
         let mut sound = self.read(&self.shape);
         if self.faded < self.fade_length {
             self.faded += 1;
@@ -739,6 +814,7 @@ impl Room {
             output[1] += four[1] - four[3];
         }
         mix(&mut sound);
+        let input = input.map(|sample| sample * self.open);
         for eight in sound.as_chunks_mut::<8>().0 {
             for (place, sample) in eight.iter_mut().enumerate() {
                 let input = input[place % 2];
@@ -835,6 +911,12 @@ fn descriptor() -> DeviceDescriptor {
                 "Bass in middle",
                 ParameterKind::Switch { default: true },
                 "Keeps the low notes of the room the same in both speakers, so they stay solid.",
+            ),
+            control(
+                HOLD,
+                "Hold the tail",
+                ParameterKind::Switch { default: false },
+                "While it is on, the room keeps sounding as it does now. It neither fades nor takes in anything new.",
             ),
             control(
                 AMOUNT,

@@ -978,7 +978,15 @@ fn the_other_effects_are_the_same_after_saving_quitting_and_opening() {
         let plain = render(t.studio.song());
         t.show_sound_tab();
         t.add_kind(EFFECTS[item].1, Mouse);
+        // Held from the start, a room takes in nothing, so it would not be heard.
+        let controls = t.studio.sound_panel.controls();
+        let mut holds = controls.filter(|(_, parameter)| parameter.name == "Hold the tail");
+        let hold = holds.next().map(|(id, _)| id);
+        drop(holds);
         for (widget, is_dial) in t.controls() {
+            if Some(widget) == hold {
+                continue;
+            }
             if is_dial {
                 t.turn(widget, 30.0);
             } else {
