@@ -44,6 +44,18 @@ impl Tempo {
     pub fn samples_per_tick(self, sample_rate: f64) -> f64 {
         sample_rate * 60.0 / (self.0 * TICKS_PER_QUARTER as f64)
     }
+
+    /// How long a stretch of this many ticks lasts.
+    pub fn seconds(self, ticks: i64) -> f64 {
+        ticks as f64 * 60.0 / (self.0 * TICKS_PER_QUARTER as f64)
+    }
+
+    /// The first tick that is this many seconds or more from the start.
+    pub fn ticks(self, seconds: f64) -> i64 {
+        let ticks = seconds * self.0 * TICKS_PER_QUARTER as f64 / 60.0;
+        // A whole number of ticks can come out a hair above itself.
+        (ticks - 1e-3).ceil() as i64
+    }
 }
 
 #[cfg(test)]
@@ -76,6 +88,26 @@ mod tests {
         };
         assert!((quarter(120.0, 48_000.0) - 24_000.0).abs() < 1e-6);
         assert!((quarter(60.0, 44_100.0) - 44_100.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn ticks_and_seconds_go_both_ways() {
+        let tempo = Tempo::new(120.0).unwrap();
+        assert_eq!(tempo.seconds(bar_start(16)), 32.0);
+        assert_eq!(tempo.ticks(32.0), bar_start(16));
+        assert_eq!(tempo.ticks(0.0), 0);
+        // Never before the time that was asked for, so that it reads back as that.
+        for bpm in [20.0, 97.0, 133.33, 300.0] {
+            let tempo = Tempo::new(bpm).unwrap();
+            for seconds in 0..600 {
+                let seconds = f64::from(seconds);
+                let back = tempo.seconds(tempo.ticks(seconds));
+                assert!(
+                    back >= seconds - 1e-9 && back - seconds < 1e-4,
+                    "{bpm} {seconds} {back}"
+                );
+            }
+        }
     }
 
     #[test]

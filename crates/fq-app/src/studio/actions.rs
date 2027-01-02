@@ -56,34 +56,54 @@ fn earlier_finder() -> Finder {
     .with_hint("↑ ↓ choose     Enter opens it     Esc closes")
 }
 
-/// What the menu behind the song's name has.
-pub const SONG_ACTIONS: [ActionId; 5] = [
-    ActionId::New,
-    ActionId::Open,
-    ActionId::Save,
-    ActionId::EarlierSaves,
-    ActionId::Export,
-];
+/// What the menu behind the song's name has. `start` is whether there is a starting song to
+/// give up.
+pub fn song_actions(start: bool) -> Vec<ActionId> {
+    let mut actions = vec![
+        ActionId::New,
+        ActionId::Open,
+        ActionId::Save,
+        ActionId::EarlierSaves,
+        ActionId::ImportMidi,
+        ActionId::SaveClipMidi,
+        ActionId::SaveSongMidi,
+        ActionId::UseAsStart,
+    ];
+    if start {
+        actions.push(ActionId::StartBlank);
+    }
+    actions.push(ActionId::Export);
+    actions
+}
 
-/// One for each of [`SONG_ACTIONS`]. `no_earlier` says why there is no earlier save to open,
-/// if there is none.
+/// One for each of [`song_actions`]. `no_earlier` says why there is no earlier save to open,
+/// if there is none. `has_notes` is whether the chosen clip, and then the song, has any.
 pub fn song_items(
     exporting: bool,
     no_earlier: Option<&str>,
+    start: bool,
+    has_notes: [bool; 2],
     shortcuts: &Shortcuts,
 ) -> Vec<MenuItem> {
-    let items = SONG_ACTIONS.map(|action| {
+    let items = song_actions(start).into_iter().map(|action| {
         let item = MenuItem::new(match action {
             ActionId::New => "New",
             ActionId::Open => "Open",
             ActionId::Save => "Save",
             ActionId::EarlierSaves => "Earlier saves",
+            ActionId::ImportMidi => "Import MIDI file…",
+            ActionId::SaveClipMidi => "Save clip as MIDI file…",
+            ActionId::SaveSongMidi => "Save song as MIDI file…",
+            ActionId::UseAsStart => "Use this song for new songs",
+            ActionId::StartBlank => "Start new songs blank again",
             _ if exporting => "Cancel export",
             _ => "Export",
         });
         let item = with_keys(item, action, shortcuts);
         match (action, no_earlier) {
-            (ActionId::Export, _) => item.line_above(),
+            (ActionId::ImportMidi | ActionId::UseAsStart | ActionId::Export, _) => {
+                item.line_above()
+            }
             // The reason is where keys would show, so there is room for only a few words.
             (ActionId::EarlierSaves, Some(why)) => {
                 let never_saved = why == crate::files::NEVER_SAVED;
@@ -94,10 +114,12 @@ pub fn song_items(
                 };
                 item.shortcut(why).disabled()
             }
+            (ActionId::SaveClipMidi, _) if !has_notes[0] => item.disabled(),
+            (ActionId::SaveSongMidi, _) if !has_notes[1] => item.disabled(),
             _ => item,
         }
     });
-    items.into()
+    items.collect()
 }
 
 /// What "More" beside the notes has. Quantise and Reshape are there while their own buttons
@@ -307,6 +329,9 @@ impl<O: Output> Studio<O> {
         let place = last.map_or(actions.len(), |place| place + 1);
         let recent = (0..self.files.recent().len()).map(|n| ActionId::OpenRecent(n as u8));
         actions.splice(place..place, recent);
+        if !self.files.has_start() {
+            actions.retain(|action| *action != ActionId::StartBlank);
+        }
         // Each after the others of its group.
         for (next, more) in [("Sounds", effects.collect()), ("Effects", tracks)] {
             let place = actions.iter().position(|action| action.group() == next);
@@ -347,6 +372,11 @@ impl<O: Output> Studio<O> {
             ActionId::Save => "Save",
             ActionId::SaveAs => "Save as",
             ActionId::EarlierSaves => "Earlier saves",
+            ActionId::UseAsStart => "Use this song for new songs",
+            ActionId::StartBlank => "Start new songs blank again",
+            ActionId::ImportMidi => "Import MIDI file",
+            ActionId::SaveClipMidi => "Save clip as MIDI file",
+            ActionId::SaveSongMidi => "Save song as MIDI file",
             ActionId::Metronome => {
                 let on = self.sound.has_metronome();
                 return either(on, "Turn the metronome off", "Turn the metronome on");
@@ -360,6 +390,7 @@ impl<O: Output> Studio<O> {
                     "Click only while recording",
                 );
             }
+            ActionId::GoToBar => "Go to a bar",
             ActionId::Loop => {
                 let on = self.song().loop_range().on;
                 return either(on, "Turn the loop off", "Turn the loop on");
@@ -562,6 +593,10 @@ impl<O: Output> Studio<O> {
                 "That song is no longer in the list.",
             ),
             ActionId::ClearRecent => (!self.files.recent().is_empty(), "The list is empty."),
+            ActionId::StartBlank => (self.files.has_start(), "New songs already start blank."),
+            // Cheap, because the menus ask this often.
+            ActionId::SaveClipMidi => (self.has_notes()[0], "Choose a clip with notes first."),
+            ActionId::SaveSongMidi => (self.has_notes()[1], "Add a note first."),
             ActionId::PlayOn => (!self.is_playing(), "The song is already playing."),
             ActionId::Undo => (self.history.can_undo(), "There is nothing to undo."),
             ActionId::Redo => (self.history.can_redo(), "There is nothing to redo."),
@@ -853,7 +888,9 @@ impl<O: Output> Studio<O> {
                 };
                 action.or_else(replace).or_else(preset)
             }
-            Action::Chosen(item) if id == ids.song_menu => SONG_ACTIONS.get(item).copied(),
+            Action::Chosen(item) if id == ids.song_menu => {
+                song_actions(self.files.has_start()).get(item).copied()
+            }
             Action::Chosen(item) if id == ids.length => match part_length::BARS.get(item) {
                 Some(bars) => Some(ActionId::PartLength(*bars)),
                 None if item == part_length::BARS.len() => Some(ActionId::DoublePart),
@@ -1010,6 +1047,7 @@ impl<O: Output> Studio<O> {
         let fields = [
             self.tracks.list.field(),
             self.ids.length_field,
+            self.ids.position_field,
             self.instruments.field(),
         ];
         self.tree.focused().is_some_and(|id| fields.contains(&id))
@@ -1083,6 +1121,21 @@ impl<O: Output> Studio<O> {
                 return renamed;
             }
             ActionId::EarlierSaves => return self.open_earlier_list(text),
+            ActionId::UseAsStart => {
+                let renamed = self.finish_renaming(true) | self.finish_typing_length(true);
+                // A recorded note may have just arrived.
+                self.record();
+                let done = self.files.use_for_new(self.history.song());
+                self.note_message = done.map(str::to_owned);
+                return renamed | done.is_some();
+            }
+            ActionId::StartBlank => {
+                let done = self.files.start_blank();
+                self.note_message = done.map(str::to_owned);
+            }
+            ActionId::ImportMidi => self.files.ask_for_midi(),
+            ActionId::SaveClipMidi => self.save_clip_midi(),
+            ActionId::SaveSongMidi => self.save_song_midi(),
             ActionId::Export => {
                 self.export_or_cancel();
                 return false;
@@ -1099,6 +1152,7 @@ impl<O: Output> Studio<O> {
                     ..clicks
                 });
             }
+            ActionId::GoToBar => self.start_going(text),
             ActionId::Loop => self.toggle_loop(),
             ActionId::LoopClip => self.loop_clip(),
             ActionId::LoopEdit(edit) => {
