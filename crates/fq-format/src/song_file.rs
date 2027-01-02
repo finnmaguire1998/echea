@@ -1014,7 +1014,13 @@ impl TrackData {
 pub fn write(song: &Song, identity: &Identity) -> String {
     let data = SongData {
         format: FORMAT,
-        version: VERSION,
+        // An older version refuses a file with a newer number, so a song keeps the older one
+        // unless it holds what that version cannot.
+        version: if song.details().is_empty() {
+            VERSION - 1
+        } else {
+            VERSION
+        },
         identity: IdentityData::new(identity),
         tempo: song.tempo().bpm(),
         main_volume_db: song.main_volume_db(),

@@ -4,7 +4,7 @@ mod common;
 
 use common::{Folder, create, open_text, text_of};
 use fq_format::Project;
-use fq_model::{Command, Song, SoundNote};
+use fq_model::{Command, Details, Song, SoundNote};
 
 const KICK: &str = "85944171f73967e8.wav";
 
@@ -42,6 +42,22 @@ fn without_notes_the_file_is_as_before() {
 fn notes_are_where_an_older_version_says_that_it_left_something_out() {
     let text = text_of(&song());
     assert!(!text.contains("\"scenes\": [],"), "{text}");
+}
+
+/// An older version refuses a file with a newer number, and so could not say that it left
+/// the notes out. Only what an older version cannot hold, the song's details, moves it on.
+#[test]
+fn only_song_details_give_the_file_a_number_that_older_versions_refuse() {
+    let mut song = song();
+    assert!(text_of(&song).contains("\"version\": 18,"));
+    assert!(text_of(&Song::default()).contains("\"version\": 18,"));
+    let details = Details {
+        artist: "Someone".into(),
+        ..Details::default()
+    };
+    song.apply(Command::SetDetails(Box::new(details))).unwrap();
+    assert!(text_of(&song).contains("\"version\": 19,"));
+    assert_eq!(open_text(&text_of(&song)).unwrap().song, song);
 }
 
 #[test]
