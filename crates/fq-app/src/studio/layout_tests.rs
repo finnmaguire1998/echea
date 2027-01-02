@@ -1302,6 +1302,7 @@ fn tab_visits_everything_in_order() {
     let [instruments, files] = [0, 1].map(|tab| t.studio.rail.button(tab));
     let sounds = t.studio.instruments.list();
     let (close, edge) = (t.studio.instruments.close(), t.studio.instruments.edge());
+    let show_lines = t.studio.tracks.list.lines.parts()[0];
     let large = vec![
         instruments,
         files,
@@ -1330,6 +1331,7 @@ fn tab_visits_everything_in_order() {
         menu,
         add,
         block,
+        show_lines,
         divider,
         tabs,
         length,

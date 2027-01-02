@@ -25,6 +25,7 @@ use fq_ui::{
     turn::Turn,
 };
 
+use crate::automation::area::Area;
 use crate::loudness::Line;
 use crate::movement;
 use crate::{
@@ -174,6 +175,8 @@ pub struct TrackList {
     strip_menu: WidgetId,
     strip_clips: WidgetId,
     turn_loop: WidgetId,
+    /// The lines below the tracks.
+    pub lines: Area,
     timeline: Shared,
     /// What is shown.
     infos: Vec<TrackInfo>,
@@ -211,6 +214,8 @@ impl TrackList {
         }
         let strip_menu = tree.add(song, TrackMenu::new());
         let strip_clips = tree.add(song, RowView::new(timeline.clone(), None, STRIP_INSET));
+        let lines = Area::add(tree, song, timeline.clone());
+        let [show_lines, lines_area] = lines.parts();
         let area = tree.get_mut::<SongArea>(song);
         area.expect("this widget is the song area").parts = Some(Parts {
             turn_loop,
@@ -218,6 +223,8 @@ impl TrackList {
             list: scroll,
             menu: strip_menu,
             clips: strip_clips,
+            show_lines,
+            lines: lines_area,
         });
         Self {
             song,
@@ -230,6 +237,7 @@ impl TrackList {
             strip_menu,
             strip_clips,
             turn_loop,
+            lines,
             timeline,
             infos: Vec::new(),
             solo: BTreeSet::new(),

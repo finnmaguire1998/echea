@@ -572,6 +572,7 @@ impl<O: Output> Studio<O> {
             ActionId::Note(action) => note_name(action),
             ActionId::Timing(strength) => return timing_name(strength),
             ActionId::Touch(touch) => touch.name(),
+            ActionId::Automation(what) => return self.automation_name(what),
             ActionId::ConnectKnob => "Connect a knob",
             ActionId::DisconnectKnob => "Disconnect knob",
             ActionId::Grid(size) => return format!("Grid: {}", size.name()),
@@ -792,6 +793,7 @@ impl<O: Output> Studio<O> {
             ActionId::AddPanel(panel) => {
                 (!self.sound_panel.has_panel(panel), "It is already added.")
             }
+            ActionId::Automation(what) => return self.why_not_automate(what),
             ActionId::ConnectKnob => return self.knob_refusal(false),
             ActionId::DisconnectKnob => return self.knob_refusal(true),
             ActionId::AddWave if !self.sound_panel.is_synth() => {
@@ -1030,6 +1032,9 @@ impl<O: Output> Studio<O> {
                 _ => None,
             };
         }
+        if let Some(meaning) = self.line_meaning(id, action) {
+            return Some(meaning);
+        }
         if id == self.ids.find_file {
             return Some(ActionId::FindSound);
         }
@@ -1222,7 +1227,8 @@ impl<O: Output> Studio<O> {
             reshape,
             own_window,
         ];
-        if !finds && from_button.contains(&id) {
+        let about_lines = matches!(meaning, ActionId::Automation(_));
+        if !finds && (about_lines || from_button.contains(&id)) {
             self.free_space(event, text);
         }
         // For the arrows and shortcuts that come next.
@@ -1321,7 +1327,8 @@ impl<O: Output> Studio<O> {
             && (self.notes_have_keys()
                 || self.zooms_song(action)
                 || self.acts_on_clips(action)
-                || self.effect_with_keys(action).is_some())
+                || self.effect_with_keys(action).is_some()
+                || self.line_with_keys(action).is_some())
     }
 
     /// The only way to do any of them, apart from the buttons in a row of tracks or effects.
@@ -1329,6 +1336,11 @@ impl<O: Output> Studio<O> {
     pub(super) fn run(&mut self, action: ActionId, repeat: bool, text: &mut TextSystem) -> bool {
         if repeat && !action.repeats() {
             return false;
+        }
+        // And the line of automation while that has it.
+        if let Some(what) = self.line_with_keys(action) {
+            self.do_to_line(what);
+            return true;
         }
         // Copy and Paste mean the effect while its card has the keyboard.
         if let Some((place, note)) = self.effect_with_keys(action) {
@@ -1556,6 +1568,7 @@ impl<O: Output> Studio<O> {
                 }
             }
             ActionId::Touch(touch) => self.choose_touch(touch),
+            ActionId::Automation(what) => self.automate(what),
             ActionId::ConnectKnob => self.knob_action(false),
             ActionId::DisconnectKnob => self.knob_action(true),
             ActionId::Timing(strength) => {

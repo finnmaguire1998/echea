@@ -22,6 +22,7 @@ use fq_ui::{
 };
 
 use crate::{
+    automation::Do,
     effect_row,
     move_lane::Lane,
     pads::{Choice as PadChoice, Way},
@@ -283,6 +284,8 @@ pub enum ActionId {
     /// Link a knob of a MIDI keyboard to the dial or slider that has the keyboard.
     ConnectKnob,
     DisconnectKnob,
+    /// Something about the lines that move controls.
+    Automation(Do),
     Grid(GridSize),
     /// Makes the grid's size go by the zoom.
     AutoGrid(Auto),
@@ -484,6 +487,7 @@ pub fn all() -> Vec<ActionId> {
     ]);
     all.extend(crate::touch::Touch::ALL.map(Touch));
     all.extend([ConnectKnob, DisconnectKnob]);
+    all.extend(Do::all().map(Automation));
     all.extend(Panel::ALL.map(AddPanel));
     all.push(AddWave);
     all.extend(effect_row::Choice::ALL.map(Effect));
@@ -620,6 +624,7 @@ impl ActionId {
             Self::Timing(Some(strength)) => return Some(format!("notes.timing_{strength}")),
             Self::Reshape(kind) => kind.id(),
             Self::Touch(touch) => return Some(format!("keyboard.{}", touch.id())),
+            Self::Automation(what) => what.id(),
             Self::ConnectKnob => "keyboard.connect_knob",
             Self::DisconnectKnob => "keyboard.disconnect_knob",
             Self::AddTrack(kind) if kind == SongTrack::SYNTH => "track.add_synth",
@@ -815,6 +820,7 @@ impl ActionId {
             | Self::ShowEffect(_) => "Effects",
             Self::Preset(_) | Self::AddPanel(_) | Self::AddWave | Self::MoreInstruments => "Sounds",
             Self::Touch(_) | Self::ConnectKnob | Self::DisconnectKnob => "MIDI keyboard",
+            Self::Automation(_) => "Automation",
         }
     }
 
@@ -938,6 +944,7 @@ impl ActionId {
             },
             Self::Timing(_) => "quantize quantise loose tight groove",
             Self::Touch(_) => "velocity sensitivity curve loudness",
+            Self::Automation(what) => what.other_names(),
             Self::ConnectKnob => "midi learn map controller link",
             Self::DisconnectKnob => "midi learn unmap unlink",
             Self::Reshape(kind) => kind.other_names(),
@@ -1794,6 +1801,30 @@ mod tests {
             "keyboard.same",
             "keyboard.connect_knob",
             "keyboard.disconnect_knob",
+            "automation.toggle",
+            "automation.show_control",
+            "automation.resume",
+            "automation.resume_when_let_go",
+            "automation.pin",
+            "automation.view_touched",
+            "automation.view_all",
+            "automation.view_moving",
+            "automation.sine",
+            "automation.triangle",
+            "automation.saw",
+            "automation.square",
+            "automation.ramp",
+            "automation.each_beat",
+            "automation.each_half_bar",
+            "automation.each_bar",
+            "automation.once",
+            "automation.copy",
+            "automation.paste",
+            "automation.select_all",
+            "automation.hold",
+            "automation.longer",
+            "automation.shorter",
+            "automation.remove",
             "sound.add_movement",
             "sound.add_filter",
             "sound.add_spread",

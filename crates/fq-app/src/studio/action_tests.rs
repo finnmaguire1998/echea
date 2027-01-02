@@ -267,6 +267,8 @@ fn check_every_button(t: &mut Test) {
     left_out.push(t.studio.instruments.add_folder());
     // The sound output is a list of values too, of whatever is plugged in.
     left_out.push(t.studio.ids.output);
+    // The list of lines that wait is about what was moved by hand. Resuming all is an action.
+    left_out.push(t.studio.ids.resume[0]);
     // How that tab plays files.
     let instruments = &t.studio.instruments;
     // How the files are heard is chosen in their own menu.

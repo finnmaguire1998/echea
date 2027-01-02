@@ -16,6 +16,7 @@ use crate::{
         Action, Event, EventCtx, Handled, Key, LayoutCtx, PaintCtx, PointerShape, Pointing, Size,
         Widget,
     },
+    turn::{self, Moves},
 };
 
 const ROW: f32 = 26.0;
@@ -260,6 +261,8 @@ pub struct MenuButton {
     /// The usual name for it. Can be empty.
     also: Cow<'static, str>,
     faint: bool,
+    /// Whether a line moves it. See [`Self::set_moves`].
+    moves: Moves,
     /// What the button itself shows, unless it is an icon.
     face: Option<TextLayout>,
     /// Shown fainter after the label, unless it is empty. See [`Self::set_note`].
@@ -306,6 +309,7 @@ impl MenuButton {
             about: Cow::Borrowed(""),
             also: Cow::Borrowed(""),
             faint: false,
+            moves: Moves::No,
             face: None,
             note: String::new(),
             note_face: None,
@@ -351,6 +355,11 @@ impl MenuButton {
     /// Returns whether that is a change.
     pub fn set_faint(&mut self, faint: bool) -> bool {
         std::mem::replace(&mut self.faint, faint) != faint
+    }
+
+    /// Shows whether a line of automation moves it. Returns whether that is a change.
+    pub fn set_moves(&mut self, moves: Moves) -> bool {
+        std::mem::replace(&mut self.moves, moves) != moves
     }
 
     /// Fixes the button's width, so that nothing moves when the choice changes.
@@ -1038,6 +1047,7 @@ impl Widget for MenuButton {
         if ctx.shows_ring() {
             look::ring(scene, theme, rect, look::RADIUS);
         }
+        turn::line_mark(scene, theme, rect, self.moves);
         if let Some(icon) = self.icon {
             let middle = [rect.x + rect.w / 2.0, rect.y + rect.h / 2.0];
             let color = theme.faint_text().mix(theme.text(), over.max(pressed));

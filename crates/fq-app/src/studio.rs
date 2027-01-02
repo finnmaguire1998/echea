@@ -77,6 +77,7 @@ use crate::{
 
 mod actions;
 mod arrange;
+mod automation;
 mod browser;
 #[cfg(test)]
 mod browser_tests;
@@ -254,6 +255,8 @@ struct Ids {
     /// The menu of what was right-clicked.
     context: WidgetId,
     /// Beside the news of an export.
+    /// Lists the controls whose lines wait, and resumes them all.
+    resume: [WidgetId; 2],
     share: WidgetId,
     share_menu: WidgetId,
     expand: WidgetId,
@@ -351,6 +354,7 @@ impl Ids {
             show_keys: self.show_keys,
             status: self.status,
             context: self.context,
+            resume: self.resume,
             share: self.share,
             share_menu: self.share_menu,
             start_empty: self.start_empty,
@@ -533,6 +537,7 @@ pub struct Studio<O> {
     /// An email to open, until the window takes it.
     mail: Option<String>,
     sharing: share::Sharing,
+    automation: automation::Automation,
 }
 
 impl<O: Output> Studio<O> {
@@ -667,6 +672,7 @@ impl<O: Output> Studio<O> {
             show_keys: tree.add(root, show_keys),
             context: tree.add(root, MenuButton::at_pointer("Right-click menu")),
             status: tree.add(root, Label::new("")),
+            resume: automation::add_resume(&mut tree, root),
             share: tree.add(root, Button::new("Share").width(SHARE_WIDTH)),
             share_menu: tree.add(root, MenuButton::at_pointer("Share")),
             start_empty: tree.add(root, Button::new("Start empty").width(START_EMPTY_WIDTH)),
@@ -790,6 +796,7 @@ impl<O: Output> Studio<O> {
             has_address: crate::feedback::has_address(),
             mail: None,
             sharing: share::Sharing::default(),
+            automation: automation::Automation::load(folder),
         };
         if files_tab {
             let tab = crate::instruments::FILES_TAB;
@@ -1131,6 +1138,7 @@ impl<O: Output> Studio<O> {
         self.resets_input_method |= outcome.reset_input_method;
         self.live.note_use(event, outcome.used);
         let mut redraw = outcome.redraw;
+        self.follow_touch(event);
         self.follow_renaming(event);
         self.follow_typing_length(event);
         self.follow_going();
@@ -1196,6 +1204,10 @@ impl<O: Output> Studio<O> {
                 continue;
             }
             if self.answer_typed_length(id, &action) {
+                redraw = true;
+                continue;
+            }
+            if self.follow_paused(id, &action, event, text) {
                 redraw = true;
                 continue;
             }
@@ -1310,7 +1322,9 @@ impl<O: Output> Studio<O> {
                     self.pad_turned |= !edits.is_empty()
                         && self.sound_panel.pad().is_some()
                         && !matches!(action, Action::Pressed | Action::Chosen(_));
-                    sound_edits.extend(edits);
+                    if !self.grab_widget(id, &action) {
+                        sound_edits.extend(edits);
+                    }
                     let is_list = matches!(action, Action::Chosen(_));
                     if is_list && self.sound_panel.is_in_effect(id) {
                         // An effect's lists are often clicked while the song plays.
@@ -1333,6 +1347,7 @@ impl<O: Output> Studio<O> {
             self.history.end_step();
         }
         redraw |= self.follow_timeline(text);
+        redraw |= self.follow_lanes();
         if let Event::SecondaryDown { point, .. } = *event {
             redraw |= self.open_context(point, outcome.used, text);
         }
@@ -1371,7 +1386,9 @@ impl<O: Output> Studio<O> {
                 ..
             }
         );
-        if escape && self.tracks.list.timeline().is_dragging() {
+        let lanes = self.tracks.list.lines.lanes(&mut self.tree);
+        let drags_line = lanes.is_dragging();
+        if escape && (drags_line || self.tracks.list.timeline().is_dragging()) {
             // The timeline may not have the keyboard yet.
             return self.cancel_drag(text);
         }
@@ -1647,8 +1664,9 @@ impl<O: Output> Studio<O> {
         let loading = loading.then_some(CHECK_SOUNDS);
         let reading = self.reading_shows_in();
         let output = self.outputs.message_ends_in(now);
+        let moves = self.controls_move_in();
         let soonest = [
-            live, midi, sound, opening, export, notice, help, loading, output, reading,
+            moves, live, midi, sound, opening, export, notice, help, loading, output, reading,
         ];
         let soonest = soonest.into_iter().flatten().min();
         soonest.map_or(Wake::Never, Wake::After)
@@ -1953,6 +1971,7 @@ impl<O: Output> Studio<O> {
         if edits.is_empty() {
             return false;
         }
+        let edits = self.grab_edits(edits);
         let mut changed = false;
         for edit in edits {
             let undo = self.history.apply(edit.clone());
@@ -1961,6 +1980,7 @@ impl<O: Output> Studio<O> {
         // Even if nothing changed, because a control may show what was refused.
         self.show_sound();
         if changed {
+            self.automation.stale = true;
             let song = self.history.song();
             self.sound.song_changed(song);
             // It says which preset each track has.
@@ -2108,6 +2128,7 @@ impl<O: Output> Studio<O> {
             .restart(self.export_wait.as_ref().map(|(wait, _)| wait));
         self.forget_preview();
         self.sound.start_another_song();
+        self.automation.restart();
         // It may have an effect with the same id, whose picture is of the old song.
         self.sound_panel.choose(None);
         self.copied_effects.clear();
@@ -2203,6 +2224,7 @@ impl<O: Output> Studio<O> {
     fn show_notes(&mut self) {
         let song = self.history.song().clone();
         let track = self.tracks.chosen;
+        self.automation.stale = true;
         self.loader.follow(&song, || self.files.media());
         self.sound.choose_track(track, &song);
         self.sound.set_sounds(self.loader.sounds().clone(), &song);
@@ -2566,6 +2588,7 @@ impl<O: Output> Studio<O> {
             *button.expect("this widget is a button") = export_button(exporting, &self.shortcuts);
         }
         changed |= self.show_knob_marks();
+        changed |= self.show_automation();
         changed |= self.show_length();
         changed |= self.show_key();
         changed |= self.show_lanes();
@@ -2589,6 +2612,7 @@ impl<O: Output> Studio<O> {
                 quantise_button(can_quantise, &self.shortcuts);
         }
         let words = self.words_hint();
+        let paused = self.paused_text();
         let progress = self.export.as_ref().map(Export::percent);
         let progress = progress.map(|percent| format!("Exporting: {percent}%"));
         let exported = self.exported.as_ref().map(|(text, _)| text.clone());
@@ -2632,7 +2656,7 @@ impl<O: Output> Studio<O> {
         let news = message.or(export.as_deref()).or(reading.as_deref());
         let news = news.or(self.unknown.as_deref());
         let soloed = self.solo_text();
-        let news = news.or(unkept).or(soloed.as_deref());
+        let news = news.or(unkept).or(paused.as_deref()).or(soloed.as_deref());
         let crowded = self.crowded_text();
         let news = news.or(crowded.as_deref());
         let text = news.or(hidden.as_deref().filter(|_| !recording)).or(hint);
@@ -3185,6 +3209,8 @@ impl<O: Output> Studio<O> {
 mod action_tests;
 #[cfg(test)]
 mod auto_grid_tests;
+#[cfg(test)]
+mod automation_tests;
 #[cfg(test)]
 mod card_tests;
 #[cfg(test)]

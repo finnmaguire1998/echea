@@ -9,7 +9,7 @@ use crate::{
         Action, Event, EventCtx, Handled, Key, LayoutCtx, PaintCtx, PointerShape, Pointing, Size,
         Widget,
     },
-    turn::{self, Turn},
+    turn::{self, Moves, Turn},
 };
 
 /// The quietest, which is off, and the loudest, in decibels.
@@ -61,6 +61,8 @@ pub struct Fader {
     value: f64,
     /// A knob is linked to it.
     linked: bool,
+    /// Whether a line moves it.
+    moves: Moves,
     drag: Option<Drag>,
 }
 
@@ -70,6 +72,7 @@ impl Fader {
             label: label.into(),
             value: 0.0,
             linked: false,
+            moves: Moves::No,
             drag: None,
         };
         fader.set_value(value);
@@ -116,6 +119,14 @@ impl Fader {
 }
 
 impl Turn for Fader {
+    fn show(&mut self, value: f64) -> bool {
+        self.set_value(value)
+    }
+
+    fn set_moves(&mut self, moves: Moves) -> bool {
+        std::mem::replace(&mut self.moves, moves) != moves
+    }
+
     fn place(&self) -> f64 {
         f64::from(along(self.value as f32))
     }
@@ -207,6 +218,7 @@ impl Widget for Fader {
         if self.linked {
             turn::mark(scene, theme, area);
         }
+        turn::line_mark(scene, theme, area, self.moves);
         if ctx.shows_ring() {
             look::ring(scene, theme, knob, KNOB / 2.0);
         }

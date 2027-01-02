@@ -18,6 +18,7 @@ use fq_ui::{
 use super::in_key::PlayMode;
 use super::*;
 use crate::{
+    automation::Do,
     effect_row::{self, Request as AskedOfRow},
     instruments::{Item as Sound, Request as AskedOfPanel},
     knobs::Target,
@@ -57,6 +58,8 @@ pub(super) enum Subject {
         target: Target,
         place: Option<usize>,
     },
+    /// A control that no knob can be linked to, such as a list.
+    Control(WidgetId),
     Notes {
         clip: ClipId,
         ids: Vec<NoteId>,
@@ -98,6 +101,7 @@ enum Does {
     Chord(ChordChange),
     ConnectKnob,
     DisconnectKnob,
+    ShowAutomation,
 }
 
 #[derive(Default)]
@@ -317,7 +321,9 @@ impl<O: Output> Studio<O> {
     /// The dial or slider under the pointer.
     fn clicked_knob(&mut self, point: [f32; 2]) -> Option<Subject> {
         let widget = self.tree.hit_test(point)?;
-        let (target, place) = self.knob_target(widget)?;
+        let Some((target, place)) = self.knob_target(widget) else {
+            return (self.automation_target(widget).is_some()).then_some(Subject::Control(widget));
+        };
         Some(Subject::Knob {
             widget,
             target,
@@ -532,7 +538,17 @@ impl<O: Output> Studio<O> {
                     }
                 }
             }
-            Subject::Knob { ref target, .. } => {
+            Subject::Control(_) => {
+                let action = Some(ActionId::Automation(Do::ShowControl));
+                menu.add("Show automation", Does::ShowAutomation, action, true);
+            }
+            Subject::Knob {
+                widget, ref target, ..
+            } => {
+                if self.automation_target(widget).is_some() {
+                    let action = Some(ActionId::Automation(Do::ShowControl));
+                    menu.add("Show automation", Does::ShowAutomation, action, true);
+                }
                 let linked = self.is_knob_linked(target);
                 let action = Some(ActionId::ConnectKnob);
                 menu.add("Connect a knob", Does::ConnectKnob, action, true);
@@ -593,10 +609,12 @@ impl<O: Output> Studio<O> {
         };
         let knob = self.context.knob.take();
         let subject = match chosen {
-            Some(Does::ConnectKnob | Does::DisconnectKnob) => knob.unwrap_or(subject),
+            Some(Does::ConnectKnob | Does::DisconnectKnob | Does::ShowAutomation) => {
+                knob.unwrap_or(subject)
+            }
             _ => subject,
         };
-        if let Subject::Knob { widget, .. } = subject {
+        if let Subject::Knob { widget, .. } | Subject::Control(widget) = subject {
             self.focus(widget, text);
         } else if matches!(
             subject,
@@ -711,6 +729,12 @@ impl<O: Output> Studio<O> {
                 Does::UsualForNewTracks => self.choose_new_sound(None),
                 _ => {}
             },
+            Subject::Control(widget) | Subject::Knob { widget, .. }
+                if matches!(does, Does::ShowAutomation) =>
+            {
+                self.show_control(widget);
+            }
+            Subject::Control(_) => {}
             Subject::Knob { target, .. } => match does {
                 Does::ConnectKnob => self.connect_knob(target),
                 Does::DisconnectKnob => self.disconnect_knob(&target),

@@ -478,6 +478,16 @@ impl Timeline {
         self.grid().before(tick)
     }
 
+    /// The place in the song this far into the timeline, in ticks.
+    pub fn tick_at(&self, x: f32) -> f64 {
+        self.across.at(x)
+    }
+
+    /// The playhead, or the cursor while the song is stopped.
+    pub fn here(&self) -> i64 {
+        self.playhead.unwrap_or(self.cursor)
+    }
+
     /// How far into the timeline a tick is drawn.
     pub fn place(&self, tick: i64) -> f32 {
         self.across.place(tick as f64) as f32

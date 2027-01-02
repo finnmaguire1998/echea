@@ -359,7 +359,9 @@ impl<O: Output> Studio<O> {
             | Target::PadPan => {
                 let place = (self.history.song(), self.tracks.chosen);
                 let edits = self.sound_panel.respond(widget, action, place);
-                self.change_sound(edits);
+                if !self.grab_widget(widget, action) {
+                    self.change_sound(edits);
+                }
             }
             Target::TrackVolume | Target::TrackPan | Target::MainVolume => {
                 match self.mixer.respond(widget, action) {

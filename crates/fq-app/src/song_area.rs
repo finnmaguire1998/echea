@@ -26,6 +26,8 @@ pub const MUTED: f32 = 0.5;
 const GAP: f32 = 8.0;
 /// The height of the button above the list. The rest is for the ring around it.
 const CORNER: f32 = RULER - 2.0 * 2.0;
+/// The width of "Automation" in the corner.
+const SHOW_LINES: f32 = 96.0;
 /// A strip's menu of tracks.
 const MENU_WIDTH: f32 = LEFT - GAP - MARGIN;
 
@@ -40,12 +42,19 @@ pub struct Parts {
     /// In a strip, these take the place of all of those.
     pub menu: WidgetId,
     pub clips: WidgetId,
+    /// Shows and hides the lines below the tracks. It is beside the first.
+    pub show_lines: WidgetId,
+    pub lines: WidgetId,
 }
 
 /// Shows either the list of tracks or a strip, depending on its height.
 pub struct SongArea {
     timeline: Shared,
     pub parts: Option<Parts>,
+    /// How tall the lines below the tracks would like to be. 0 hides them.
+    pub lines: f32,
+    /// How tall they are.
+    below: f32,
 }
 
 impl SongArea {
@@ -53,6 +62,8 @@ impl SongArea {
         Self {
             timeline,
             parts: None,
+            lines: 0.0,
+            below: 0.0,
         }
     }
 }
@@ -63,13 +74,24 @@ impl Widget for SongArea {
             return max;
         };
         let across = (max.w - LEFT - MARGIN).max(0.0);
+        self.below = 0.0;
         if max.h > STRIP {
+            if self.lines > 0.0 {
+                // The tracks keep half of the room.
+                self.below = self.lines.min((max.h / 2.0).floor());
+                ctx.layout_child(parts.lines, Size::new(max.w, self.below));
+                ctx.place_child(parts.lines, 0.0, max.h - self.below);
+            }
+            let width = (LEFT - 3.0 * MARGIN - ICON_BUTTON_WIDTH).min(SHOW_LINES);
+            ctx.layout_child(parts.show_lines, Size::new(width, CORNER));
+            let left = MARGIN + ICON_BUTTON_WIDTH + GAP;
+            ctx.place_child(parts.show_lines, left, (RULER - CORNER) / 2.0);
             let size = Size::new(ICON_BUTTON_WIDTH, CORNER);
             ctx.layout_child(parts.turn_loop, size);
             ctx.place_child(parts.turn_loop, MARGIN, (RULER - CORNER) / 2.0);
             ctx.layout_child(parts.ruler, Size::new(across, RULER));
             ctx.place_child(parts.ruler, LEFT, 0.0);
-            let list = Size::new(max.w, max.h - RULER);
+            let list = Size::new(max.w, max.h - RULER - self.below);
             // The timeline goes all the way down, however few tracks there are.
             self.timeline.borrow_mut().height = list.h;
             ctx.layout_child(parts.list, list);
@@ -98,7 +120,7 @@ impl Widget for SongArea {
             // The list leaves room for a ring above and below. The lines go on there.
             let room = look::RING_REACH;
             let across = (area.w - LEFT - MARGIN).max(0.0);
-            for top in [area.y + RULER, area.y + area.h - room] {
+            for top in [area.y + RULER, area.y + area.h - self.below - room] {
                 let part = Rect::new(area.x + LEFT, top, across, room);
                 let timeline = self.timeline.borrow();
                 let leaving = timeline.playhead_strength(ctx);

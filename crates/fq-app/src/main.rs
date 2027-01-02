@@ -4,6 +4,7 @@
 mod about;
 mod actions;
 mod auto_grid;
+mod automation;
 mod card;
 mod carry_over;
 mod chain;
@@ -38,6 +39,7 @@ mod kept_list;
 mod keys;
 mod knobs;
 mod label;
+mod lets_go_file;
 mod level;
 mod limiter_panel;
 mod loader;

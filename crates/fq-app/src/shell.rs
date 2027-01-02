@@ -37,6 +37,8 @@ const STATUS_HEIGHT: f32 = 28.0;
 const STATUS_CONTROL: f32 = STATUS_HEIGHT - 2.0 * look::RING_REACH;
 pub const START_EMPTY_WIDTH: f32 = 88.0;
 pub const SHARE_WIDTH: f32 = 52.0;
+/// The list of paused controls, and "Resume" before it.
+pub const RESUME_WIDTHS: [f32; 2] = [88.0, 68.0];
 /// The button at the left of the status line.
 pub const KEYS_WIDTH: f32 = 46.0;
 /// The button that shows the sound output, in a window this wide or wider.
@@ -129,6 +131,9 @@ pub struct Parts {
     pub share: WidgetId,
     /// The menu of ways to share, which opens there.
     pub share_menu: WidgetId,
+    /// At the right of the status line while lines of automation wait: resumes them all, and
+    /// lists them.
+    pub resume: [WidgetId; 2],
     /// At the right of the status line while the starter loop's note is shown.
     pub start_empty: WidgetId,
     /// Chooses the sound output, at the right end of the status line.
@@ -154,6 +159,8 @@ pub struct Shell {
     window_buttons: f32,
     starter: bool,
     share: bool,
+    /// Lines of automation wait.
+    paused: bool,
     panel: usize,
     expanded: bool,
     /// The height the user chose for the song. What is shown can be less.
@@ -195,6 +202,7 @@ impl Shell {
             window_buttons: 0.0,
             starter: false,
             share: false,
+            paused: false,
             panel: 0,
             expanded: false,
             song_height: SONG_HEIGHT,
@@ -232,6 +240,10 @@ impl Shell {
     }
 
     /// Shows the "Share" button in the status line.
+    pub fn set_paused(&mut self, shown: bool) {
+        self.paused = shown;
+    }
+
     pub fn set_share(&mut self, shown: bool) {
         self.share = shown;
     }
@@ -657,6 +669,13 @@ impl Shell {
             let button = START_EMPTY_WIDTH.min(room);
             place(ctx, parts.start_empty, left + room - button, button);
             room = (room - GAP - button).max(0.0);
+        }
+        if self.paused {
+            for (id, width) in parts.resume.into_iter().zip(RESUME_WIDTHS) {
+                let width = width.min(room);
+                place(ctx, id, left + room - width, width);
+                room = (room - LEAST_GAP - width).max(0.0);
+            }
         }
         // Where the button is, or would be, which is where its menu opens.
         let button = SHARE_WIDTH.min(room);

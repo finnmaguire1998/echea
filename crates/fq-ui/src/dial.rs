@@ -11,7 +11,7 @@ use crate::{
         Action, Event, EventCtx, Handled, Key, LayoutCtx, PaintCtx, PointerShape, Pointing, Size,
         Widget,
     },
-    turn::{self, Turn},
+    turn::{self, Moves, Turn},
 };
 
 /// How far the pointer moves to cross the whole range, in points.
@@ -142,6 +142,8 @@ pub struct Dial {
     faint: bool,
     /// A knob is linked to it.
     linked: bool,
+    /// Whether a line moves it.
+    moves: Moves,
     drag: Option<Drag>,
     shaped_label: Option<TextLayout>,
     shaped_value: Option<TextLayout>,
@@ -184,6 +186,7 @@ impl Dial {
             shape: &LARGE,
             faint: false,
             linked: false,
+            moves: Moves::No,
             drag: None,
             shaped_label: None,
             shaped_value: None,
@@ -293,6 +296,14 @@ fn on_circle(circle: Rect, radius: f32, along: f32) -> [f32; 2] {
 }
 
 impl Turn for Dial {
+    fn show(&mut self, value: f64) -> bool {
+        self.set_value(value)
+    }
+
+    fn set_moves(&mut self, moves: Moves) -> bool {
+        std::mem::replace(&mut self.moves, moves) != moves
+    }
+
     fn place(&self) -> f64 {
         self.range.along(self.value)
     }
@@ -415,6 +426,7 @@ impl Widget for Dial {
         if self.linked {
             turn::mark(scene, theme, rect);
         }
+        turn::line_mark(scene, theme, rect, self.moves);
         if ctx.shows_ring() {
             // Close in, to stay clear of the text.
             let inner = Rect::new(

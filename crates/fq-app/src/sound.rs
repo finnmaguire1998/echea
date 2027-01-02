@@ -8,6 +8,7 @@ use std::ops::RangeInclusive;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
+use fq_compiler::automation::Hands;
 use fq_compiler::{
     Band, Fault, FilePlay, FileStart, Playback, Sounds, TrackError, playback_with_workers,
 };
@@ -230,6 +231,10 @@ pub struct Sound<O> {
     rubbing_unsent: bool,
     /// The tracks to hear instead of all.
     solo: BTreeSet<TrackId>,
+    /// What was set by hand on controls with a line, which is not part of the song.
+    hands: Hands,
+    /// Where lines rest while the song is stopped.
+    rest: i64,
     /// Keep the device open, because someone may play at any moment.
     ready: bool,
     /// It closed all the same, because nobody has done anything for a long time.
@@ -386,6 +391,8 @@ impl<O: Output> Sound<O> {
             rubbing: false,
             rubbing_unsent: false,
             solo: BTreeSet::new(),
+            hands: Hands::new(),
+            rest: 0,
             ready: false,
             dozing: false,
             chosen: None,
@@ -742,6 +749,27 @@ impl<O: Output> Sound<O> {
             link.unsent = true;
         }
         self.send(song);
+    }
+
+    /// The controls that were moved by hand, whose lines of automation wait.
+    pub fn set_hands(&mut self, hands: Hands, song: &Song) {
+        if self.hands == hands {
+            return;
+        }
+        self.hands.clone_from(&hands);
+        if let Some(link) = &mut self.link {
+            link.band.set_hands(hands);
+            link.unsent = true;
+        }
+        self.send(song);
+    }
+
+    /// While the song is stopped, lines of automation give the values that they have here.
+    pub fn set_rest(&mut self, tick: i64) {
+        self.rest = tick;
+        if let Some(link) = &mut self.link {
+            link.band.set_rest(tick);
+        }
     }
 
     /// The highest level of this track since the last call, after its volume and pan.
@@ -1270,6 +1298,8 @@ impl<O: Output> Sound<O> {
     pub fn start_another_song(&mut self) {
         self.stopped_at = None;
         self.listen = None;
+        self.hands.clear();
+        self.rest = 0;
         self.forget_phrase();
         self.file = None;
         if let Some(link) = &mut self.link {
@@ -1631,6 +1661,8 @@ impl<O: Output> Sound<O> {
         // A new engine has no players yet, so there is nothing to refuse it.
         let _ = band.set_rubbing(self.rubbing);
         band.set_solo(self.solo.clone());
+        band.set_hands(self.hands.clone());
+        band.set_rest(self.rest);
         if let Some((id, track, pitch, velocity)) = self.unsent_audition.take() {
             band.audition(id, track, pitch, velocity);
         }

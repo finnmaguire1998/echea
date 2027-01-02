@@ -1,7 +1,7 @@
 //! What the Mixer tab does to the song, and what it hears.
 
 use fq_engine::meter::Peak;
-use fq_model::TrackInfo;
+use fq_model::{TrackInfo, automation::PAN};
 
 use super::*;
 use crate::{
@@ -54,6 +54,9 @@ impl<O: Output> Studio<O> {
     }
 
     pub(super) fn set_pan(&mut self, place: usize, pan: f32) {
+        if self.grab_mix(place, PAN, pan) {
+            return;
+        }
         self.change_info(place, |info| info.pan = pan);
         self.tracks.volume_changed();
         let track = self.song().tracks().nth(place);

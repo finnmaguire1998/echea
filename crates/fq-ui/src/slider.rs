@@ -12,7 +12,7 @@ use crate::{
         Action, Event, EventCtx, Handled, Key, LayoutCtx, PaintCtx, PointerShape, Pointing, Size,
         Widget,
     },
-    turn::{self, Turn},
+    turn::{self, Moves, Turn},
 };
 
 const TEXT_HEIGHT: f32 = 22.0;
@@ -41,6 +41,8 @@ pub struct Slider {
     disabled: bool,
     /// A knob is linked to it.
     linked: bool,
+    /// Whether a line moves it.
+    moves: Moves,
     /// Its name and value show while the pointer rests on it.
     tells: bool,
     /// Filled from the middle instead of from the left.
@@ -88,6 +90,7 @@ impl Slider {
             bare: false,
             disabled: false,
             linked: false,
+            moves: Moves::No,
             tells: false,
             centered: false,
             value_width: None,
@@ -269,6 +272,14 @@ impl Slider {
 }
 
 impl Turn for Slider {
+    fn show(&mut self, value: f64) -> bool {
+        self.set_value(value)
+    }
+
+    fn set_moves(&mut self, moves: Moves) -> bool {
+        std::mem::replace(&mut self.moves, moves) != moves
+    }
+
     fn place(&self) -> f64 {
         let (min, max) = (*self.range.start(), *self.range.end());
         // A range of a single value has no length to divide by.
@@ -404,6 +415,7 @@ impl Widget for Slider {
         if self.linked {
             turn::mark(scene, theme, rect);
         }
+        turn::line_mark(scene, theme, rect, self.moves);
         let track = self.track(rect);
         let x = track.x + along * (track.w - KNOB).max(0.0);
         scene.fill(track, TRACK / 2.0, theme.slider_track());

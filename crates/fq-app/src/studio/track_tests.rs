@@ -505,6 +505,7 @@ fn tab_goes_through_the_chosen_track_only() {
         menu,
         add,
         block,
+        t.studio.tracks.list.lines.parts()[0],
         t.studio.ids.divider,
     ];
     t.focus(name);
@@ -520,7 +521,7 @@ fn tab_goes_through_the_chosen_track_only() {
         },
         repeat: false,
     };
-    for next in order[..7].iter().rev() {
+    for next in order[..order.len() - 1].iter().rev() {
         t.send(back.clone());
         assert_eq!(t.focused(), Some(*next));
     }

@@ -4,6 +4,7 @@ use fq_devices::drum_kit;
 use fq_format::SongId;
 
 use crate::muted_file;
+use fq_model::automation::VOLUME;
 use fq_model::{
     Clip, ClipId, ClipTimes, LoopRange, Placed, PlacedSound, SoundTimes, Track, TrackId, TrackInfo,
     What, WhatSound,
@@ -803,6 +804,9 @@ impl<O: Output> Studio<O> {
     }
 
     pub(super) fn set_volume(&mut self, place: usize, volume_db: f32) {
+        if self.grab_mix(place, VOLUME, volume_db) {
+            return;
+        }
         self.change_info(place, |info| info.volume_db = volume_db);
         self.tracks.volume_changed = true;
         let track = self.song().tracks().nth(place);

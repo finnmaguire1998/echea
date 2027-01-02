@@ -25,6 +25,7 @@ use fq_engine::{
     device::{DeviceDescriptor, ParameterDescriptor, ParameterId},
     meter::{Peak, Piece, Reading},
 };
+use fq_model::automation;
 use fq_model::{Command, ControlId, DeviceId, PresetId, Song, Sound, SoundFile, Track, TrackId};
 use fq_model::{Effect, Pad as ModelPad, PadId, Recorded};
 use fq_ui::{
@@ -1513,6 +1514,47 @@ impl SoundPanel {
             }
         }
         targets
+    }
+
+    /// Every control that shows, with its address for automation.
+    pub fn automation_controls(
+        &self,
+        song: &Song,
+        track: TrackId,
+    ) -> Vec<(WidgetId, automation::Target)> {
+        let mut found = Vec::new();
+        if let Some(pad) = self.pad {
+            let owner = automation::Owner::Pad(pad);
+            for (id, control) in [
+                (self.pad_card.volume, automation::VOLUME),
+                (self.pad_card.pan, automation::PAN),
+            ] {
+                found.push((id, automation::Target::new(owner, control)));
+            }
+        }
+        let mut add = |device: DeviceId, controls: &mut dyn Iterator<Item = &Control>| {
+            found.extend(controls.map(|control| {
+                let number = ControlId(control.parameter.id.0);
+                (control.id, automation::Target::device(device, number))
+            }));
+        };
+        if self.has_instrument() {
+            let shown = song.track(track);
+            let pad = self.pad.and_then(|id| pad_of(shown?, id));
+            let (device, _) = pad.map_or_else(|| instrument(song, track), |pad| pad.instrument());
+            let controls = self.now().shown.controls.iter();
+            add(
+                device,
+                &mut controls.filter(|control| !self.is_taken_out(control.parameter.id)),
+            );
+        }
+        for place in &self.row {
+            let card = &self.effects[*place];
+            if let Some(effect) = card.effect {
+                add(effect, &mut card.controls().iter());
+            }
+        }
+        found
     }
 
     /// The edits that an action asks for, in the order to make them. Empty if
