@@ -158,3 +158,16 @@ fn half_a_sample_at_the_end_is_left_out() {
     assert_eq!(audio.left, [0.5]);
     assert_eq!(audio.right, Some(vec![-1.0]));
 }
+
+#[test]
+fn the_form_for_long_files_is_the_same_sound() {
+    let mut file = wav(48_000, 1, 24, &[0, 0x40_0000, 0x80_0000]);
+    let ordinary = read(&file).unwrap();
+    // The real lengths are in a part of their own, and these only say so.
+    file[..8].copy_from_slice(b"RF64\xFF\xFF\xFF\xFF");
+    // Three samples and a spare byte.
+    let length = file.len() - 10 - 4;
+    assert_eq!(file[length - 4..length], *b"data");
+    file[length..length + 4].fill(0xFF);
+    assert_eq!(read(&file).unwrap(), ordinary);
+}

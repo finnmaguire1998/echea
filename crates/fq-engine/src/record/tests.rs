@@ -404,6 +404,21 @@ fn recording_can_be_switched_on_and_off_while_playing() {
 }
 
 #[test]
+fn arming_while_it_plays_says_where_the_song_is() {
+    let mut rig = Rig::new();
+    rig.song.play_from(960).unwrap();
+    rig.song.commit();
+    rig.run(100);
+    let from = rig.start();
+    rig.controls.arm(true).unwrap();
+    rig.song.commit();
+    rig.run(1);
+    let marks = rig.marks_after(from);
+    let tick = 960 + 6_400 / 25;
+    assert_eq!(marks[1], (0, Mark::Play { tick, count: 0 }));
+}
+
+#[test]
 fn who_is_heard_depends_on_the_button() {
     let clips_and_live = |sample: f32| (101.0..101.1).contains(&sample);
     let nothing = |sample: f32| sample == 0.0;

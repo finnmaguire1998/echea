@@ -73,7 +73,7 @@ pub fn read_long(file: &[u8]) -> Result<LongAudio, Refused> {
 /// Each side can have `most` samples.
 fn read_within(file: &[u8], most: usize) -> Result<LongAudio, Refused> {
     match (file.get(..4), file.get(8..12)) {
-        (Some(b"RIFF"), Some(b"WAVE")) => wav::read(file, most),
+        (Some(b"RIFF" | b"RF64"), Some(b"WAVE")) => wav::read(file, most),
         (Some(b"FORM"), Some(b"AIFF")) => aiff::read(file, false, most),
         (Some(b"FORM"), Some(b"AIFC")) => aiff::read(file, true, most),
         _ => compressed::read(file, most),

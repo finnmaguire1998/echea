@@ -29,13 +29,23 @@ pub fn write_stereo(
     out.write_all(&header(sample_rate, left.len())?)?;
     for (left, right) in left.iter().zip(right) {
         for sample in [left, right] {
-            // The cast turns what is not a number into 0.
-            let stored = (sample * FULL_LEVEL).round() as i32;
-            let stored = stored.clamp(-LARGEST - 1, LARGEST);
-            out.write_all(&stored.to_le_bytes()[..3])?;
+            out.write_all(&in_24_bits(*sample))?;
         }
     }
     Ok(())
+}
+
+/// Limits a sample to full level. One that is not a number becomes silence.
+pub(crate) fn in_24_bits(sample: f32) -> [u8; 3] {
+    // The cast turns what is not a number into 0.
+    let stored = (sample * FULL_LEVEL).round() as i32;
+    let [low, middle, high, _] = stored.clamp(-LARGEST - 1, LARGEST).to_le_bytes();
+    [low, middle, high]
+}
+
+/// What [`in_24_bits`] stored.
+pub(crate) fn from_24_bits([low, middle, high]: [u8; 3]) -> f32 {
+    (i32::from_le_bytes([0, low, middle, high]) >> 8) as f32 / FULL_LEVEL
 }
 
 /// Writes a WAV that holds these 16-bit samples exactly, with one channel, or two if there is

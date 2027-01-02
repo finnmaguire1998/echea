@@ -19,6 +19,7 @@ mod media;
 pub mod midi_file;
 pub mod pack;
 mod project;
+pub mod recording_file;
 mod safe_file;
 mod settings;
 mod song_file;

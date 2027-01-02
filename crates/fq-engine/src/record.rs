@@ -70,7 +70,7 @@ pub enum Mark {
     Begin,
     /// The track is no longer armed, so no more sound comes. What came before is over.
     End,
-    /// The song started here. It waits for `count` samples before it plays from `tick`.
+    /// The song started here, or the track was armed while it played. It waits for `count` samples before it plays from `tick`.
     Play { tick: i64, count: u64 },
     /// It went back from the end of its loop to the start.
     Jump { from: i64, to: i64 },
@@ -410,7 +410,14 @@ impl RecordNode {
                 self.mark_song(first, Mark::Stop { tick });
             }
             if let Some(course) = &course {
-                let (tick, count) = (course.from(), course.count_left() as u64);
+                let count = course.count_left() as u64;
+                // It may have begun before the track was armed.
+                let has_begun = course.total() > 0.0;
+                let tick = if has_begun {
+                    course.position(&span)
+                } else {
+                    course.from()
+                };
                 self.mark_song(first, Mark::Play { tick, count });
             }
             self.play = play;
