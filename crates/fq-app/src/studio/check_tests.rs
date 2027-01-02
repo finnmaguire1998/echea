@@ -322,3 +322,60 @@ fn a_line_about_an_effect_brings_the_sounds_own_window_forward() {
     t.click_on(t.studio.check_window.line(0));
     assert_eq!(t.studio.take_to_front(), Some(Place::Sound));
 }
+
+#[test]
+fn tab_stays_in_the_list() {
+    let folder = Folder::new();
+    let mut t = song(&folder);
+    t.mute_track(0);
+    t.export();
+    let [export, cancel, tick] = t.studio.check_window.buttons();
+    let inside = [t.studio.check_window.line(0), tick, export, cancel];
+    for _ in 0..8 {
+        t.key(Key::Tab);
+        let on = t.focused().expect("something has the keyboard");
+        assert!(inside.contains(&on), "Tab left the list");
+    }
+    // A click on the card itself, then Tab again.
+    let line = t.studio.tree.rect(t.studio.check_window.line(0));
+    t.drag([line.x, line.y - 20.0], [line.x, line.y - 20.0]);
+    t.key(Key::Tab);
+    assert!(inside.contains(&t.focused().expect("back in the list")));
+    t.key(Key::Escape);
+    assert_eq!(t.check_view(), None);
+}
+
+#[test]
+fn a_line_about_a_drum_pad_shows_that_pad() {
+    let mut t = super::pad_tests::rack();
+    let track = t.studio.tracks.chosen;
+    let (pad, mut info) = {
+        let mut pads = t.studio.song().track(track).unwrap().pads();
+        let (id, pad) = pads.find(|(_, pad)| pad.info().note == 38).unwrap();
+        (id, pad.info().clone())
+    };
+    t.put(38, 0, 240);
+    info.muted = true;
+    t.studio.apply(Command::ChangePad(pad, info));
+    t.studio.refresh();
+    t.studio.choose_place(0, &mut t.text);
+    t.studio.layout(t.size, &mut t.text);
+    t.export();
+    t.click_on(t.studio.check_window.line(0));
+    assert_eq!(t.check_view(), None);
+    assert_eq!(t.studio.tracks.chosen, track);
+    assert_eq!(t.studio.sound_panel.pad(), Some(pad));
+    assert_eq!(t.studio.shell().shown_panel(), SOUND);
+}
+
+#[test]
+fn a_line_about_a_place_moves_the_cursor_there() {
+    let folder = Folder::new();
+    let mut t = song(&folder);
+    t.studio.over_at = Some(fq_time::bar_start(2) + 5);
+    t.export();
+    t.click_on(t.studio.check_window.line(0));
+    assert_eq!(t.check_view(), None);
+    let cursor = t.studio.tracks.list.timeline().cursor();
+    assert_eq!(cursor, fq_time::bar_start(2));
+}
