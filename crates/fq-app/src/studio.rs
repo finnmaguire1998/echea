@@ -14,8 +14,8 @@ use fq_format::{Settings, SettingsFile};
 use fq_gfx::{Rect, Scene, TextSystem};
 use fq_model::Key as SongKey;
 use fq_model::{
-    Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, EditError, History, Song, StepId,
-    Timing, Track, TrackId,
+    Clip, ClipId, ClipTimes, Command, ControlId, DeviceId, EditError, Effect, History, Song,
+    StepId, Timing, Track, TrackId,
 };
 use fq_platform::audio::StreamStats;
 use fq_platform::outputs::OutputList;
@@ -76,6 +76,7 @@ mod browser;
 mod browser_tests;
 mod context;
 mod dropping;
+mod effect_drag;
 mod effects;
 mod feedback;
 #[cfg(test)]
@@ -342,6 +343,12 @@ pub struct Studio<O> {
     note_step: Option<StepId>,
     /// The same for the clips.
     clip_step: Option<StepId>,
+    /// The effects that were copied. They belong to the song, and go when it does.
+    copied_effects: Vec<Effect>,
+    /// A card that is held over another track.
+    effect_drag: Option<effect_drag::Held>,
+    /// Whether Option is held, which makes a dragged effect a copy.
+    option_held: bool,
     /// The clips that were cut or copied. They stay when another song opens.
     copied: Vec<arrange::Copied>,
     /// The pointer's button is down, so there may be a drag.
@@ -592,6 +599,9 @@ impl<O: Output> Studio<O> {
             history,
             note_step: None,
             clip_step: None,
+            copied_effects: Vec::new(),
+            effect_drag: None,
+            option_held: false,
             copied: Vec::new(),
             pressed: false,
             files,
@@ -794,6 +804,7 @@ impl<O: Output> Studio<O> {
     pub fn paint(&self, scene: &mut Scene) -> Option<Rect> {
         let caret = self.tree.paint(scene);
         self.paint_drop(scene);
+        self.paint_effect_drag(scene);
         caret
     }
 
@@ -853,6 +864,7 @@ impl<O: Output> Studio<O> {
             self.silence();
             return true;
         }
+        let option_changed = self.follow_option(event, text);
         // A held key carries on with the same undo step. So does a drag,
         // whatever else arrives before it ends, such as scrolling.
         let continues = matches!(
@@ -898,7 +910,7 @@ impl<O: Output> Studio<O> {
         };
         self.skip_other_tracks(event, &mut outcome, text);
         // What the box said may be gone, even if nothing else changed.
-        self.respond(event, outcome, text) || added || said
+        self.respond(event, outcome, text) || added || said || option_changed
     }
 
     /// Whether Space must play or stop, even if what has the keyboard would use it. After
@@ -960,6 +972,10 @@ impl<O: Output> Studio<O> {
             }
             if let Some(asked) = self.sound_panel.asked(&self.tree, id, &action) {
                 self.change_effects(asked, Some(event), text);
+                redraw = true;
+                continue;
+            }
+            if self.follow_effect_drag(id, &action, event, text) {
                 redraw = true;
                 continue;
             }
@@ -1828,6 +1844,8 @@ impl<O: Output> Studio<O> {
         self.sound.start_another_song();
         // It may have an effect with the same id, whose picture is of the old song.
         self.sound_panel.choose(None);
+        self.copied_effects.clear();
+        self.sound_panel.can_paste = false;
         self.sound_panel.rest_levels(&mut self.tree);
         self.tracks.list.timeline().restart();
         self.solo.clear();
@@ -1891,6 +1909,7 @@ impl<O: Output> Studio<O> {
         // The list is told, but what it answers is not heard here.
         self.dragged = None;
         self.cancel_file_drag();
+        self.effect_drag = None;
         self.tracks.list.show_drop(&mut self.tree, None);
         let mut services = Services {
             text,

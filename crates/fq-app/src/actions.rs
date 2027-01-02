@@ -230,6 +230,8 @@ pub enum ActionId {
     DoublePart,
     /// Of this type, to the chosen track.
     AddEffect(&'static str),
+    /// What was copied, to the chosen track.
+    PasteEffect,
     /// To the synth of the chosen track.
     AddPanel(Panel),
     /// To the synth of the chosen track.
@@ -375,6 +377,7 @@ pub fn all() -> Vec<ActionId> {
         AddEffect(drive::ID),
         AddEffect(compressor::ID),
         AddEffect(arpeggiator::ID),
+        PasteEffect,
         ShowInstrument,
         MoreInstruments,
     ]);
@@ -534,10 +537,13 @@ impl ActionId {
             Self::Effect(choice) => match choice {
                 effect_row::Choice::Switch => "effects.switch",
                 effect_row::Choice::Duplicate => "effects.duplicate",
+                effect_row::Choice::Copy => "effects.copy",
+                effect_row::Choice::CopyAll => "effects.copy_all",
                 effect_row::Choice::Earlier => "effects.earlier",
                 effect_row::Choice::Later => "effects.later",
                 effect_row::Choice::Remove => "effects.remove",
             },
+            Self::PasteEffect => "effects.paste",
             Self::ShowInstrument => "effects.show_instrument",
             Self::MoreInstruments => "sound.more_instruments",
             Self::AddDrum(drum) => {
@@ -655,9 +661,11 @@ impl ActionId {
             | Self::Height(_)
             | Self::AllHeights(_)
             | Self::ChooseTrack(_) => "Tracks",
-            Self::AddEffect(_) | Self::Effect(_) | Self::ShowInstrument | Self::ShowEffect(_) => {
-                "Effects"
-            }
+            Self::AddEffect(_)
+            | Self::Effect(_)
+            | Self::PasteEffect
+            | Self::ShowInstrument
+            | Self::ShowEffect(_) => "Effects",
             Self::Preset(_) | Self::AddPanel(_) | Self::AddWave | Self::MoreInstruments => "Sounds",
         }
     }
@@ -817,9 +825,11 @@ impl ActionId {
             Self::Effect(choice) => match choice {
                 effect_row::Choice::Switch => "bypass fx",
                 effect_row::Choice::Duplicate => "copy double clone fx",
+                effect_row::Choice::Copy | effect_row::Choice::CopyAll => "clipboard fx",
                 effect_row::Choice::Earlier | effect_row::Choice::Later => "order fx",
                 effect_row::Choice::Remove => "delete erase fx",
             },
+            Self::PasteEffect => "clipboard fx",
             Self::ShowInstrument => "synth drums envelope adsr lfo oscillator portamento",
             Self::MoreInstruments => "download packs orchestra piano guitar recorded",
             Self::ShowEffect(_) => "show fx",
@@ -1530,6 +1540,7 @@ mod tests {
             "effects.add_drive",
             "effects.add_compressor",
             "effects.add_arpeggiator",
+            "effects.paste",
             "effects.show_instrument",
             "sound.more_instruments",
             "sound.add_movement",
@@ -1539,6 +1550,8 @@ mod tests {
             "sound.add_wave",
             "effects.switch",
             "effects.duplicate",
+            "effects.copy",
+            "effects.copy_all",
             "effects.earlier",
             "effects.later",
             "effects.remove",
