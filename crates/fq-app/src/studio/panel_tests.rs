@@ -332,7 +332,7 @@ fn typing_searches_and_plays_no_note_and_escape_clears() {
     assert!(!t.hears_a_note(), "a letter is text");
     t.lift('a');
     t.key(Key::Escape);
-    assert_eq!(t.listed_names().len(), KITS.len() + PRESETS.len());
+    assert_eq!(t.listed_names().len(), fq_devices::presets::all().count());
     assert_eq!(t.studio.song(), &before);
 }
 

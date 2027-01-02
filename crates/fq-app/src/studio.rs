@@ -2916,6 +2916,7 @@ fn unknown_text(song: &Song) -> Option<String> {
         [
             Track::SYNTH,
             drum_kit::ID,
+            fq_devices::electric_piano::ID,
             Track::RACK,
             sampler::ID,
             Track::RECORDED,

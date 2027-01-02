@@ -15,7 +15,7 @@ use fq_devices::{
     },
     drum::{self, Drum, Hit},
     drum_kit::PLACES,
-    echo, filter, reverb,
+    echo, electric_piano, filter, reverb,
     synth::{self, EnvelopeSettings, Heard, heard},
     tone,
 };
@@ -49,6 +49,8 @@ pub enum Picture {
     Bands,
     /// How the Reverb effect fades.
     Room,
+    /// How a note of the electric piano rings.
+    Ringing,
     /// The one at this place in [`PLACES`].
     Drum(usize),
 }
@@ -114,6 +116,16 @@ const LOWEST_NOTE: f32 = 0.08;
 /// rooms are short. It holds the longest wait and the longest room.
 const ROOM_SECONDS: f32 = 12.5;
 const ROOM_STEPS: usize = 60;
+/// How long the picture of a ringing note is, in seconds. The start has more space, as in the
+/// picture of a room, and it holds the longest note.
+const RING_SECONDS: f32 = 20.0;
+const RING_STEPS: usize = 480;
+/// How many ripples Growl draws. They are not the note's waves, which would be a solid block.
+const RING_WAVES: f32 = 26.0;
+/// How far from the middle a note starts without its bell, and what Bell at 100 % adds.
+const RING_HEIGHT: f32 = 0.6;
+const RING_BELL: f32 = 0.35;
+
 /// How long the choices of [`reverb::WAIT_AS`] are after the first, in seconds. The picture
 /// does not know the tempo, so this is at 120 beats a minute.
 const ROOM_WAITS: [f32; 4] = [0.031_25, 0.062_5, 0.125, 0.25];
@@ -164,6 +176,7 @@ impl Picture {
             Self::Filter => ("What the filter keeps", ["Low", "High"]),
             Self::Bands => ("Lows, mids and highs", ["Low", "High"]),
             Self::Room => ("How the room fades", ["Now", "12 seconds later"]),
+            Self::Ringing => ("A note ringing", ["Now", "20 seconds later"]),
             Self::Drum(_) => ("The drum", ["Drag the points, or turn the dials", ""]),
         }
     }
@@ -194,7 +207,7 @@ impl Picture {
         match self {
             Self::Wave(_) | Self::Steps => 0,
             Self::Kept | Self::Sweep | Self::Filter => 1,
-            Self::Echo | Self::Room | Self::Drum(_) => 2,
+            Self::Echo | Self::Room | Self::Ringing | Self::Drum(_) => 2,
             Self::Note | Self::NoteFilter | Self::Bands => 3,
         }
     }
@@ -220,6 +233,8 @@ impl Picture {
             (Self::Bands, _) => [None, Some(tone::HIGH)],
             (Self::Room, 0) => [None, Some(reverb::AMOUNT)],
             (Self::Room, _) => [Some(reverb::LENGTH), None],
+            (Self::Ringing, 0) => [None, Some(electric_piano::BELL)],
+            (Self::Ringing, _) => [Some(electric_piano::LENGTH), None],
             (Self::Drum(place), 0) => [None, Some(of_drum(place, LEVEL))],
             (Self::Drum(place), _) => [Some(of_drum(place, LENGTH)), None],
         };
@@ -246,6 +261,7 @@ impl Picture {
             Self::Filter => filtered(value, |id| named(find(id), value(id))),
             Self::Bands => bands(value, |id| named(find(id), value(id))),
             Self::Room => room(value, words),
+            Self::Ringing => ringing(value, words),
             Self::Drum(place) => {
                 let Some(hit) = hit else {
                     return (Drawing::Empty, Vec::new());
@@ -395,6 +411,14 @@ impl Picture {
                 let end = ROOM_SECONDS * part * part;
                 set(reverb::LENGTH, Some(end - room_wait(value)));
             }
+            (Self::Ringing, 0) => {
+                let bell = ((2.0 * y - 1.0) - RING_HEIGHT) / RING_BELL;
+                set(electric_piano::BELL, Some(100.0 * bell.clamp(0.0, 1.0)));
+            }
+            (Self::Ringing, _) => {
+                let part = ((x - FIRST_AT) / (LAST_AT - FIRST_AT)).max(0.0);
+                set(electric_piano::LENGTH, Some(RING_SECONDS * part * part));
+            }
             (Self::Drum(place), 0) => {
                 let id = of_drum(place, LEVEL);
                 let level = find(id).and_then(range);
@@ -429,6 +453,8 @@ impl Picture {
             (Self::Bands, _) => &[tone::HIGH.0],
             (Self::Room, 0) => &[reverb::AMOUNT.0],
             (Self::Room, _) => &[reverb::LENGTH.0],
+            (Self::Ringing, 0) => &[electric_piano::BELL.0],
+            (Self::Ringing, _) => &[electric_piano::LENGTH.0],
             (Self::Drum(_), 0) => &[LEVEL],
             (Self::Drum(_), _) => &[LENGTH],
         }
@@ -932,6 +958,44 @@ fn room(value: Values, words: impl Fn(ParameterId) -> String) -> (Drawing, Vec<P
     (Drawing::Line(line.collect()), points)
 }
 
+/// Where this many seconds are, from left to right.
+fn ring_at(seconds: f32) -> f32 {
+    FIRST_AT + (LAST_AT - FIRST_AT) * (seconds / RING_SECONDS).clamp(0.0, 1.0).sqrt()
+}
+
+/// How loud the note is as it rings: the bell's quick start, then a slow fall that Growl makes
+/// ragged. It is a drawing of what the dials do, not of the sound itself.
+fn ringing(value: Values, words: impl Fn(ParameterId) -> String) -> (Drawing, Vec<Point>) {
+    let bell = value(electric_piano::BELL) / 100.0;
+    let growl = value(electric_piano::GROWL) / 100.0;
+    let length = value(electric_piano::LENGTH);
+    let heights = (0..=RING_STEPS).map(|step| {
+        let x = step as f32 / RING_STEPS as f32;
+        let part = ((x - FIRST_AT) / (LAST_AT - FIRST_AT)).max(0.0);
+        let seconds = RING_SECONDS * part * part;
+        // Half as steep as the sound falls, so that the quiet end can be seen.
+        let left = (-3.45 * seconds / length).exp();
+        let rough = 1.0 - 0.3 * growl * (TAU * RING_WAVES * part).sin().abs() * left;
+        let ting = RING_BELL * bell * (-seconds / 0.15).exp();
+        if x < FIRST_AT {
+            0.0
+        } else {
+            RING_HEIGHT * left * rough + ting
+        }
+    });
+    let points = vec![
+        Point {
+            at: [FIRST_AT, 0.5 + (RING_HEIGHT + RING_BELL * bell) / 2.0],
+            words: words(electric_piano::BELL),
+        },
+        Point {
+            at: [ring_at(length), 0.5],
+            words: words(electric_piano::LENGTH),
+        },
+    ];
+    (Drawing::Wave(heights.collect()), points)
+}
+
 fn level_along(place: usize, value: Values, find: Find) -> f32 {
     let id = of_drum(place, LEVEL);
     let range = find(id).and_then(range);
@@ -1073,6 +1137,7 @@ mod tests {
                 Picture::Filter => filter::ID,
                 Picture::Bands => tone::ID,
                 Picture::Room => reverb::ID,
+                Picture::Ringing => electric_piano::ID,
                 Picture::Drum(_) => drum_kit::ID,
             };
             let device = create(kind).unwrap().descriptor();
@@ -1123,7 +1188,8 @@ mod tests {
         }
     }
 
-    const ALL: [Picture; 19] = [
+    const ALL: [Picture; 20] = [
+        Picture::Ringing,
         Picture::Steps,
         Picture::Filter,
         Picture::Bands,
@@ -1166,6 +1232,8 @@ mod tests {
             (Picture::Bands, 2, [0.1, 0.6], [false, true]),
             (Picture::Room, 0, [0.9, 0.7], [false, true]),
             (Picture::Room, 1, [0.5, 0.7], [true, false]),
+            (Picture::Ringing, 0, [0.9, 0.9], [false, true]),
+            (Picture::Ringing, 1, [0.5, 0.7], [true, false]),
         ];
         for (picture, point, to, ways) in cases {
             let mut test = Test::new(picture);

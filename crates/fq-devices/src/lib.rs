@@ -11,6 +11,7 @@ pub mod drum_kit;
 pub mod echo;
 mod effect;
 pub mod effect_presets;
+pub mod electric_piano;
 pub mod equaliser;
 pub mod filter;
 mod level;
@@ -38,6 +39,7 @@ pub fn create(kind: &str) -> Option<Box<dyn Device>> {
         drum_kit::ID => Box::new(drum_kit::DrumKit::new()),
         sampler::ID => Box::new(sampler::Sampler::new()),
         recorded::ID => Box::new(recorded::Recorded::new()),
+        electric_piano::ID => Box::new(electric_piano::ElectricPiano::new()),
         sound_track::ID => Box::new(sound_track::SoundTrack::new()),
         echo::ID => Box::new(echo::Echo::new()),
         filter::ID => Box::new(filter::Filter::new()),
@@ -75,6 +77,7 @@ mod tests {
             reverb::ID,
             crush::ID,
             arpeggiator::ID,
+            electric_piano::ID,
         ] {
             let device = create(id).unwrap_or_else(|| panic!("{id} makes nothing"));
             assert_eq!(device.descriptor().id, id);

@@ -5,7 +5,7 @@
 
 use fq_engine::device::ParameterId;
 
-use crate::{controls::*, drum_kit, synth};
+use crate::{controls::*, drum_kit, electric_piano as piano, synth};
 
 /// Permanent. Never reuse or renumber one, because saved songs refer to it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -3980,11 +3980,59 @@ pub const KITS: &[Preset] = &[
     },
 ];
 
+/// The electric piano's sounds. The first is its default, and has no values.
+#[rustfmt::skip]
+pub const PIANOS: &[Preset] = &[
+    Preset {
+        id: PresetId(301),
+        name: "Quiet Lantern",
+        category: Category::Keys,
+        about: "Warm, soft",
+        also: "electric piano ep",
+        values: &[],
+    },
+    Preset {
+        id: PresetId(302),
+        name: "Silver Spoon",
+        category: Category::Keys,
+        about: "Bright, ringing",
+        also: "electric piano ep",
+        values: &[(piano::BELL, 85.0), (piano::GROWL, 45.0), (piano::LENGTH, 5.0)],
+    },
+    Preset {
+        id: PresetId(303),
+        name: "Rusty Hinge",
+        category: Category::Keys,
+        about: "Rough, growling",
+        also: "electric piano ep dirty",
+        values: &[(piano::BELL, 30.0), (piano::GROWL, 90.0), (piano::LEVEL, -3.0)],
+    },
+    Preset {
+        id: PresetId(304),
+        name: "Wind-up Duck",
+        category: Category::Keys,
+        about: "Toy, short",
+        also: "electric piano ep music box",
+        values: &[
+            (piano::BELL, 100.0),
+            (piano::GROWL, 10.0),
+            (piano::LENGTH, 0.9),
+            (piano::RELEASE, 90.0),
+        ],
+    },
+];
+
+/// Every ready-made sound of every instrument.
+pub fn all() -> impl Iterator<Item = &'static Preset> {
+    PRESETS.iter().chain(KITS).chain(PIANOS)
+}
+
 /// The sounds that come with this kind of instrument. Empty if it has none.
 pub fn of(kind: &str) -> &'static [Preset] {
     match kind {
         synth::ID => PRESETS,
         drum_kit::ID => KITS,
+        piano::ID => PIANOS,
         _ => &[],
     }
 }
