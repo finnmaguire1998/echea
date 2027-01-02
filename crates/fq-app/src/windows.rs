@@ -130,6 +130,9 @@ pub struct Windows {
     pub front: Place,
     /// The one that has to come to the front.
     pub to_front: Option<Place>,
+    /// Windows have come back, and the main one is to have the keyboard once they are
+    /// open. Unlike `to_front`, its having the keyboard already does not settle this.
+    pub restored: bool,
     /// What had the keyboard in each window that is not in front. In the order of [`Place`].
     pub back: [Option<WidgetId>; 4],
     /// The tabs, with the one that showed last first.
@@ -143,6 +146,7 @@ impl Default for Windows {
             came_from: [[0.0; 2]; 3],
             front: Place::Main,
             to_front: None,
+            restored: false,
             back: [None; 4],
             recent: [0, 1, 2],
         }

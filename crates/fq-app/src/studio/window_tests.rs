@@ -797,6 +797,9 @@ fn the_sections_that_had_windows_get_them_again_and_the_main_window_has_the_keyb
     for (place, open) in Place::OWN.into_iter().zip([true, false, true]) {
         assert_eq!(t.studio.has_window(place), open);
     }
+    // The main window says that it has the keyboard before the others have opened, and
+    // they take it as they open. It still has to be given back.
+    t.studio.set_front(Place::Main, &mut t.text);
     assert_eq!(t.follow_windows(), Some(Place::Main));
     assert_eq!(t.shown_tab(), SOUND);
     assert_eq!(t.focused(), Some(t.studio.ids.sound.focus));

@@ -22,7 +22,8 @@ impl<O: Output> Studio<O> {
         for (place, open) in Place::OWN.into_iter().zip(open) {
             if open && !self.has_window(place) {
                 self.toggle_window(place, text);
-                self.windows.to_front = Some(Place::Main);
+                self.windows.to_front = None;
+                self.windows.restored = true;
                 // What had it may be in the other window now.
                 self.to_panel = true;
             }
@@ -39,6 +40,9 @@ impl<O: Output> Studio<O> {
 
     /// The window that has to come to the front, since this was last asked.
     pub fn take_to_front(&mut self) -> Option<Place> {
+        if std::mem::take(&mut self.windows.restored) {
+            return Some(Place::Main);
+        }
         self.windows.to_front.take()
     }
 
